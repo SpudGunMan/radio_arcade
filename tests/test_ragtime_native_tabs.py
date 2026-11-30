@@ -3,7 +3,7 @@
 import tempfile
 import unittest
 
-from radio_arcade.ragtime_tabs import grid_action, grid_geometry
+from radio_arcade.ragtime_tabs import ARCADE, grid_action, grid_geometry
 from radio_arcade.ragtime_integration import RagtimeArcade, fragment, MAX_FRAME
 from radio_arcade.wire import Packet, Kind, encode, encode_compact
 
@@ -313,6 +313,60 @@ class NativeTabTests(unittest.TestCase):
             self.assertLessEqual(x + width, 360)
             self.assertLessEqual(y + height, 480)
 
+    def test_arcade_visual_identity_is_in_native_canvas(self):
+        # Ragtime owns the tabs/controls, while the canvas keeps Arcade's
+        # own midnight/mint/violet visual language in either Ragtime theme.
+        self.assertEqual(self.a.tabs["arcade"]["canvas"]["background"], ARCADE["bg"])
+        before = len(self.a.sent)
+        for dark in (False, True):
+            self.a.set_theme(dark=dark)
+            pump(self.a, self.b)
+            ops = self.a.paint("arcade", width=900, height=720)
+            self.assertTrue(
+                any(
+                    op[0] == "brush" and isinstance(op[1], dict) and "linear" in op[1]
+                    for op in ops
+                )
+            )
+            self.assertIn("RADIO ARCADE", [op[3] for op in ops if op[0] == "text"])
+            self.assertIn("CHOOSE YOUR GAME", [op[3] for op in ops if op[0] == "text"])
+            self.assertTrue(
+                any(op[0] == "brush" and op[1] == ARCADE["mint"] for op in ops)
+            )
+        self.assertEqual(len(self.a.sent), before)
+        self.assertEqual(self.a.errors, [])
+
+        sid = self._invite("hexxagon")
+        self._accept(sid)
+        tab = "game:" + sid
+        self.assertEqual(self.a.tabs[tab]["canvas"]["background"], ARCADE["bg"])
+        ops = self.a.paint(tab, width=800, height=640)
+        strings = [op[3] for op in ops if op[0] == "text"]
+        self.assertIn("Hexxagon", strings)
+        self.assertTrue(any("RADIO ARCADE" in s for s in strings))
+        self.assertTrue(any("YOUR MOVE" in s for s in strings))
+        self.assertTrue(
+            any(op[0] == "brush" and op[1] == ARCADE["violet"] for op in ops)
+        )
+        self.assertEqual(self.a.errors, [])
+
+    def test_dashboard_continue_game_opens_existing_tab_without_radio_send(self):
+        sid = self._invite()
+        self._accept(sid)
+        tab = "game:" + sid
+        self.a.close_tab(tab)
+        pump(self.a, self.b)
+        self.assertNotIn(tab, self.a.tabs)
+        before = (len(self.a.sent), len(self.b.sent))
+        self.a.paint("arcade", width=900, height=850)
+        previews = self.aa.tabs.home_session_hitboxes
+        self.assertEqual([hit[4] for hit in previews], [sid])
+        x, y, width, height, _sid = previews[0]
+        self.a.pointer("arcade", "down", x + width / 2, y + height / 2)
+        pump(self.a, self.b)
+        self.assertIn(tab, self.a.tabs)
+        self.assertEqual((len(self.a.sent), len(self.b.sent)), before)
+
     def test_native_nim_board_and_slider_action(self):
         sid = self._invite("nim")
         self._accept(sid)
@@ -403,6 +457,43 @@ class NativeTabTests(unittest.TestCase):
         self.b.control("arcade", "filter", "active")
         pump(self.a, self.b)
         self.assertEqual(self.b.find_control("arcade", "sessions")["rows"], [])
+
+    def test_received_chat_shows_unread_count_until_chat_panel_is_opened(self):
+        sid = self._invite()
+        self._accept(sid)
+        tab = "game:" + sid
+
+        self.ab.engine.send_chat(sid, "A message while the other station is away")
+        pump(self.a, self.b)
+        panel = self.a.find_control(tab, "panel")
+        labels = [option["label"] for option in panel["options"]]
+        self.assertIn("Chat (1)", labels)
+
+        # Closing a tab does not count as reading its messages.
+        self.a.close_tab(tab)
+        pump(self.a, self.b)
+        self.a.control("arcade", "sessions", sid, "open")
+        pump(self.a, self.b)
+        panel = self.a.find_control(tab, "panel")
+        self.assertIn("Chat (1)", [option["label"] for option in panel["options"]])
+
+        self.a.control(tab, "panel", "chat")
+        pump(self.a, self.b)
+        panel = self.a.find_control(tab, "panel")
+        self.assertIn("Chat", [option["label"] for option in panel["options"]])
+        self.assertNotIn("Chat (1)", [option["label"] for option in panel["options"]])
+
+        self.ab.engine.send_chat(sid, "A message while chat is open")
+        pump(self.a, self.b)
+        panel = self.a.find_control(tab, "panel")
+        self.assertNotIn("Chat (1)", [option["label"] for option in panel["options"]])
+        history = self.a.find_control(tab, "chat-history")
+        self.assertTrue(
+            any(
+                "A message while chat is open" in row["label"]
+                for row in history["rows"]
+            )
+        )
 
     def test_cancel_new_game_form_does_not_transmit(self):
         self.a.control("arcade", "new")

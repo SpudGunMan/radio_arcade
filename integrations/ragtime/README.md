@@ -12,7 +12,10 @@ Siege have playable native boards and controls. More specialized games use
 **Full UI** to open the existing Qt desktop window or localhost browser
 interface. Old Ragtime builds without plugin tabs fall back to that same
 desktop/browser frontend. All views share the existing v6 game engine; the
-plugin never opens Data2G itself.
+plugin never opens Data2G itself. The native canvas deliberately retains
+Radio Arcade's midnight-blue arena, mint/violet/amber visual identity, branded
+game cards and turn banners, while Ragtime renders its own tabs, menus, lists
+and input controls. Game boards stay readable in both Ragtime themes.
 
 **Ragtime PR #229 (notice links):** On Ragtime builds supporting
 `notice.opened`, clicking **Radio Arcade** after a game-invitation notice
@@ -161,10 +164,15 @@ terminate its owning Ragtime process; use `stop` when finished.
 To play: use **Radio Arcade → New game...** in the native Ragtime tab (or
 station A's Ragtime callsign menu) to invite station B. Station B can accept
 from its Arcade lobby, game tab, full window or Ragtime's station menu. Native
-Tic-tac-toe and Connect Four boards send moves only on a deliberate click on
-an available square/column during the player's turn. Ragtime owns
-PTT, airtime scheduling, and connection/session state; the game window uses
-the same Radio Arcade engine, not a second KISS socket.
+Tic-tac-toe, Connect Four, Nim, Hexxagon and Signal Siege boards expose only
+their game-specific actions, and only when the local station can play. The
+per-table side panel shows players, turn state, last move, move history, chat
+and instructions; incoming chat gets an unread count until the Chat panel is
+opened. Ragtime chat notes announce invitations, received messages and turns
+that pass to your station. Clicking an invitation's Radio Arcade notice opens
+the corresponding game tab. Ragtime owns PTT, airtime scheduling, and
+connection/session state; the game window uses the same Radio Arcade engine,
+not a second KISS socket.
 
 ## No-RF verification
 
@@ -182,12 +190,19 @@ pipes. A real-radio field test remains separate and opt-in.
 
 ## Capabilities
 
-- Native Ragtime tabs: Games lobby, invitation acceptance, per-table chat,
-  readiness/sync/status actions, and mouse-driven Tic-tac-toe and Connect Four.
-- Existing full desktop/browser game UI remains available for advanced games,
-  preserving their specialized controls without duplicating their rules.
-- Ragtime callsign menu: open game lobby, invite to six installed games, ask the
-  operator to start a Ragtime ragchew.
+- Native Ragtime home: activity counters, quick-start game cards, game
+  library, and filters for all tables, invitations, active games, your turn,
+  and match history.
+- Per-game native tabs: player/turn status, contextual accept/start/invite,
+  sync and pending-action resend, move history, table chat with unread count,
+  game guides, and archive/restore/forfeit actions.
+- Native boards and game-specific controls for Tic-tac-toe, Connect Four, Nim,
+  Hexxagon and Signal Siege. Specialized games keep their existing full
+  desktop/browser interfaces rather than being forced into a generic board.
+- Ragtime notice links open the matching saved game; Ragtime chat notes cover
+  invitations, game CQ, received table chat, and transitions into your turn.
+- Ragtime callsign menu: open the lobby, invite to any installed multiplayer
+  game, and ask the operator to start a Ragtime ragchew.
 - Shared Radio Arcade engine: turns, sessions, two-player and hosted tables,
   chat, persistence, application ACK/retry, and game recovery.
 - Broadcast App records and the partner's Ragtime session path where supported.

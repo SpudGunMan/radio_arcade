@@ -123,6 +123,36 @@ class FakeAirTests(unittest.TestCase):
             self.assertEqual(bridge.engine.session(sid)["revision"], 1)
             self.assertEqual(bridge.engine.session(sid)["view"]["cells"][0], "X")
 
+    def test_turn_changes_create_deduplicated_ragtime_notes(self):
+        self.a.invoke_menu("game:tic-tac-toe", "K7ABC")
+        pump(self.a, self.b)
+        sid = self.ab.engine.sessions()[0]["id"]
+        self.ab.engine.accept_invite(sid)
+        pump(self.a, self.b)
+
+        def turn_notes(host):
+            return [item for item in host.notes if "Your turn in" in item[1]]
+
+        self.assertEqual(len(turn_notes(self.a)), 1)
+        self.assertEqual(len(turn_notes(self.b)), 0)
+        self.assertIn("Tic-tac-toe", turn_notes(self.a)[0][1])
+        self.assertIn("K7ABC", turn_notes(self.a)[0][1])
+
+        # Duplicate state/sync updates must not create duplicate notifications.
+        self.aa.engine._emit("session_updated", sid, session=self.aa.engine.session(sid))
+        pump(self.a, self.b)
+        self.assertEqual(len(turn_notes(self.a)), 1)
+
+        # After the first station moves, the other station gets the turn note.
+        self.aa.engine.legal_action(sid, bytes([0]))
+        pump(self.a, self.b)
+        self.assertEqual(len(turn_notes(self.a)), 1)
+        self.assertEqual(len(turn_notes(self.b)), 1)
+        self.assertIn("AG7SU", turn_notes(self.b)[0][1])
+        self.ab.engine._emit("session_updated", sid, session=self.ab.engine.session(sid))
+        pump(self.a, self.b)
+        self.assertEqual(len(turn_notes(self.b)), 1)
+
     def test_table_chat_gets_local_ragtime_note(self):
         self.a.invoke_menu("game:tic-tac-toe", "K7ABC")
         pump(self.a, self.b)

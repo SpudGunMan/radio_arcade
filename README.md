@@ -4,12 +4,15 @@
 
 Radio Arcade runs as a **Ragtime plugin** on Ragtime's current `main` branch,
 with a native dashboard, game library, filterable table list, individual game
-tabs, move history, guides and table chat. Tic-tac-toe, Connect Four, Nim,
-Hexxagon and Signal Siege have playable native Ragtime boards and controls;
+tabs, move history, guides, table chat with unread counts, and Ragtime turn
+notifications. Tic-tac-toe, Connect Four, Nim, Hexxagon and Signal Siege have
+playable native Ragtime boards and controls;
 games with more specialized interfaces retain the optional Qt/browser UI.
 Ragtime manages the Data2G radio, session lifecycle, airtime and safety;
 Arcade supplies games, turn/commit logic, chat and synchronization. The
-callsign menu can invite a station directly.
+callsign menu can invite a station directly. The native game canvases retain
+Radio Arcade's midnight-blue arena, mint/violet accents, game glyphs and
+turn-status banners; surrounding controls remain Ragtime-native.
 
 **Install from source, using Ragtime's native Plugins UI:** Clone this
 repository, then in Ragtime select **Settings > Plugins > Install plugin...**

@@ -396,6 +396,10 @@ class RagtimeArcade:
         self.window = None
         self.qt_app = None
         self._last_note = 0.0
+        # Last observed (status, current player, revision) per session. Turn
+        # notices are emitted only on a transition into our turn.
+        self._turn_notice_state = {}
+        self._turn_notice_lock = threading.Lock()
         self._station_menus = {}
         from .ragtime_tabs import NativeArcadeTabs
         self.tabs = NativeArcadeTabs(plugin, self)
@@ -433,6 +437,11 @@ class RagtimeArcade:
         self.transport = RagtimeTransport(self.plugin)
         self.engine = ArcadeService(self.plugin.call, self.transport,
                     store=SessionStore(self.data_dir / ("arcade-" + self.plugin.call + ".db")))
+        with self._turn_notice_lock:
+            self._turn_notice_state = {
+                row["id"]: (row.get("status"), row.get("current_player"), row.get("revision"))
+                for row in self.engine.sessions()
+            }
         self.engine.subscribe(self._engine_event)
         settings = Settings(callsign=self.plugin.call, transport="broadcast",
                             host="Ragtime", group="RAGTIME",
@@ -492,9 +501,14 @@ class RagtimeArcade:
             return
         if event.name in ("invitation", "session_updated"):
             self.plugin.call_soon(self._refresh_station_menus)
-        self.plugin.call_soon(self.tabs.changed, event.session, event.name)
+        self.plugin.call_soon(self.tabs.changed, event.session, event.name, event.data)
         if event.name == "session_updated":
+            self.plugin.call_soon(
+                self._turn_changed, event.session, event.data.get("session")
+            )
             return
+        if event.name == "invitation" and event.session:
+            self.plugin.call_soon(self._remember_turn_state, event.session)
         def note():
             now = time.monotonic()
             if now - self._last_note < 2.1:
@@ -521,6 +535,49 @@ class RagtimeArcade:
                 self.plugin.note(("%s (Radio Arcade): %s" % (sender, body))[:200],
                                  tab=path, call=sender)
         self.plugin.call_soon(note)
+
+    def _remember_turn_state(self, sid):
+        if not self.engine or not sid:
+            return
+        try:
+            row = self.engine.session(sid)
+        except (KeyError, ValueError):
+            self._turn_notice_state.pop(str(sid), None)
+            return
+        with self._turn_notice_lock:
+            self._turn_notice_state[str(sid)] = (
+                row.get("status"), row.get("current_player"), row.get("revision")
+            )
+
+    def _turn_changed(self, sid, row):
+        """Add a Ragtime chat note only when a table transitions into our turn."""
+        if not sid or not isinstance(row, dict):
+            return
+        sid = str(sid)
+        state = (row.get("status"), row.get("current_player"), row.get("revision"))
+        with self._turn_notice_lock:
+            previous = self._turn_notice_state.get(sid)
+            self._turn_notice_state[sid] = state
+        if (
+            previous is None
+            or state[0] != "active"
+            or state[1] != self.plugin.call
+            or row.get("pending_action")
+            or (previous[0] == "active" and previous[1] == self.plugin.call)
+        ):
+            return
+        peers = [call for call in row.get("players", []) if call != self.plugin.call]
+        peer = peers[0] if len(peers) == 1 else None
+        in_session = bool(peer and self.plugin.partner == peer)
+        path = "session" if in_session else "broadcast"
+        target = self.plugin.partner if in_session else peer
+        game = row.get("game", "your game")
+        self.plugin.note(
+            ("Your turn in %s%s; open Radio Arcade to play" %
+             (game, " with " + peer if peer else "")),
+            tab=path,
+            call=target,
+        )
 
     def _refresh_station_menus(self):
         if not self.engine or not self.plugin.ready:
@@ -700,6 +757,8 @@ class RagtimeArcade:
         elif self.engine:
             self.engine.close()
         self.engine = None
+        with self._turn_notice_lock:
+            self._turn_notice_state.clear()
         self.transport.close()
 
     def shutdown(self):

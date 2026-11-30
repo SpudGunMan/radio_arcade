@@ -10,9 +10,10 @@ from __future__ import annotations
 from math import cos, pi, sin, sqrt
 
 try:
-    from ragtime_plugin import ui
+    from ragtime_plugin import ui, linear, radial
 except ImportError:  # Running against an older SDK without native tabs.
     ui = None
+    linear = radial = None
 
 from .game_guides import guide_for
 from .games.hexxagon import pack_move as pack_hex_move
@@ -49,17 +50,125 @@ GAME_COPY = {
     "signal-siege": "Cooperative card combat against interference.",
     "sea-warfare": "A tactical naval battle with special abilities.",
 }
-GAME_ACCENTS = {
-    "tic-tac-toe": "#3987cf",
-    "connect-four": "#d69b36",
-    "nim": "#398f78",
-    "open-word-tiles": "#b47a46",
-    "battleship-classic": "#4c86a8",
-    "scorched-earth": "#bc7549",
-    "hexxagon": "#8a78bd",
-    "signal-siege": "#5d9b8b",
-    "sea-warfare": "#4d88a4",
+# Exact visual family of Radio Arcade's web/Qt clients (web_assets/style.css).
+# These are canvas colours only; the surrounding menus, fields and tabs remain
+# Ragtime's native, accessible widgets and follow its system theme.
+ARCADE = {
+    "bg": "#070b12",
+    "panel": "#101826",
+    "raised": "#131d2e",
+    "surface": "#0a111c",
+    "surface-hover": "#152336",
+    "line": "#29384c",
+    "text": "#f1f5f9",
+    "muted": "#94a3b8",
+    "quiet": "#71819a",
+    "mint": "#00f5c4",
+    "violet": "#b9a8fc",
+    "amber": "#fbbf24",
+    "red": "#f87171",
+    "blue": "#7dd3fc",
 }
+GAME_GLYPHS = {
+    "tic-tac-toe": "✕○",
+    "connect-four": "●四",
+    "nim": "◆",
+    "open-word-tiles": "▤",
+    "battleship-classic": "⚓",
+    "sea-warfare": "⚔",
+    "scorched-earth": "✷",
+    "hexxagon": "⬡",
+    "signal-siege": "▤",
+}
+GAME_ACCENTS = {
+    "tic-tac-toe": ARCADE["mint"],
+    "connect-four": ARCADE["amber"],
+    "nim": "#61dfb8",
+    "open-word-tiles": ARCADE["violet"],
+    "battleship-classic": ARCADE["blue"],
+    "scorched-earth": "#fb923c",
+    "hexxagon": ARCADE["violet"],
+    "signal-siege": ARCADE["mint"],
+    "sea-warfare": ARCADE["blue"],
+}
+
+
+def _arcade_backdrop(canvas):
+    """Paint Radio Arcade's midnight arena within Ragtime's native tab frame."""
+    w, h = canvas.width, canvas.height
+    canvas.pen(None)
+    canvas.brush(
+        linear(
+            0,
+            0,
+            max(1, w),
+            max(1, h),
+            ((0.0, "#141f32"), (0.48, "#0b111b"), (1.0, "#06090e")),
+        )
+    )
+    canvas.rect(0, 0, w, h)
+    # The glow echoes the original Arcade hero without taking the focus from
+    # game state; the whole background is readable in light Ragtime themes.
+    canvas.brush(
+        radial(w * 0.77, 0, max(170, w * 0.7), ((0.0, "#1c3043"), (1.0, "#0b111b")))
+    )
+    canvas.rect(0, 0, w, min(h, 90))
+    canvas.pen("#263448", 1)
+    canvas.line(0, min(h, 79), w, min(h, 79))
+
+
+def _arcade_panel(canvas, x, y, w, h, *, accent=None, selected=False, radius=12):
+    """A slightly raised game card, like the desktop and browser clients."""
+    canvas.pen(
+        accent if selected and accent else ARCADE["line"], 1.5 if selected else 1
+    )
+    canvas.brush(
+        linear(
+            x,
+            y,
+            x + max(1, w),
+            y + max(1, h),
+            ((0.0, ARCADE["raised"]), (1.0, ARCADE["surface"])),
+        )
+    )
+    canvas.rect(x, y, w, h, radius=radius)
+    if accent:
+        canvas.pen(None)
+        canvas.brush(accent)
+        canvas.rect(x + 1, y + 9, 3, max(4, h - 18), radius=1.5)
+
+
+def _arcade_brand_mark(canvas, x, y, size=27):
+    """Radio Arcade's small diamond / signal-bar identity, no image assets."""
+    c = size / 2
+    canvas.pen("#8273b9", 1.5)
+    canvas.brush("#1f203b")
+    canvas.polygon(((x + c, y), (x + size, y + c), (x + c, y + size), (x, y + c)))
+    canvas.pen(None)
+    for dx, height, colour in (
+        (-6, 9, ARCADE["violet"]),
+        (0, 15, ARCADE["mint"]),
+        (6, 6, ARCADE["violet"]),
+    ):
+        canvas.brush(colour)
+        canvas.rect(x + c + dx - 1.2, y + c - height / 2, 2.4, height, radius=1)
+
+
+def _arcade_eyebrow(canvas, x, y, words, colour=None):
+    canvas.text_colour(colour or ARCADE["muted"])
+    canvas.font(10, bold=True, family="sans")
+    canvas.text(x, y, words)
+
+
+def _arcade_status_colour(row, call):
+    status = row.get("status")
+    if status == "active":
+        return ARCADE["mint"] if row.get("current_player") == call else ARCADE["violet"]
+    if status in ("invited", "joining"):
+        return ARCADE["amber"]
+    if status == "finished":
+        return ARCADE["blue"]
+    return ARCADE["muted"]
 
 
 def grid_geometry(width, height, columns, rows):
@@ -158,9 +267,13 @@ class NativeArcadeTabs:
         self.filter = "all"
         self.lobby_view = "tables"
         self.panels = {}
+        # Unread chat is keyed by session, so it survives closing/reopening a
+        # native tab. Opening the Chat panel clears that session's count.
+        self.unread_chat = {}
         self.drafts = {}
         self.hitboxes = {}
         self.home_hitboxes = {}
+        self.home_session_hitboxes = []
         self.nim_pile = {}
         self.nim_amount = {}
         self.hex_source = {}
@@ -189,7 +302,8 @@ class NativeArcadeTabs:
         for tab in list(self.opened):
             if tab != LOBBY:
                 self.plugin.close_tab(tab)
-                self._forget(tab)
+                self._forget(tab, clear_unread=True)
+        self.unread_chat.clear()
         self.selected = None
         self.selected_game = "tic-tac-toe"
         self.changed()
@@ -265,12 +379,16 @@ class NativeArcadeTabs:
             old.update(changed)
             self.plugin.update_tab(tab, focus=focus, **changed)
 
-    def _forget(self, tab):
+    def _forget(self, tab, *, clear_unread=False):
         self.opened.discard(tab)
+        if clear_unread and tab.startswith("game:"):
+            self.unread_chat.pop(tab[5:], None)
         self.sent.pop(tab, None)
         self.drafts.pop(tab, None)
         self.hitboxes.pop(tab, None)
         self.home_hitboxes.pop(tab, None)
+        if tab == LOBBY:
+            self.home_session_hitboxes = []
         self.panels.pop(tab, None)
         self.nim_pile.pop(tab, None)
         self.nim_amount.pop(tab, None)
@@ -302,20 +420,32 @@ class NativeArcadeTabs:
         self.plugin.refresh(tab)
         return True
 
-    def changed(self, sid=None, name=None):
+    def changed(self, sid=None, name=None, data=None):
         """Called on the plugin thread, never on ArcadeService's worker thread."""
         if not self.available():
             return
         if LOBBY in self.opened:
             self._layout(LOBBY, self._lobby_layout())
             self.plugin.refresh(LOBBY)
+        if name == "chat_message" and sid:
+            message = (data or {}).get("message", {})
+            sender = message.get("sender") if isinstance(message, dict) else None
+            tab = "game:" + str(sid)
+            if (
+                sender
+                and sender != self.plugin.call
+                and self.panels.get(tab, "overview") != "chat"
+            ):
+                self.unread_chat[str(sid)] = min(
+                    99, self.unread_chat.get(str(sid), 0) + 1
+                )
         for tab in tuple(self.opened):
             if not tab.startswith("game:"):
                 continue
             row = self._session(tab[5:])
             if row is None:
                 self.plugin.close_tab(tab)
-                self._forget(tab)
+                self._forget(tab, clear_unread=True)
             else:
                 self._layout(tab, self._game_layout(row, tab))
                 self.plugin.refresh(tab)
@@ -511,7 +641,7 @@ class NativeArcadeTabs:
                     history_count,
                 )
             ),
-            "canvas": ui.canvas(background="@window", hover=True),
+            "canvas": ui.canvas(background=ARCADE["bg"]),
         }
 
     def _session_summary(self, row):
@@ -635,9 +765,11 @@ class NativeArcadeTabs:
         try:
             self._engine().archive_game(sid, archived)
             tab = "game:" + sid
+            if archived:
+                self.unread_chat.pop(sid, None)
             if archived and tab in self.opened:
                 self.plugin.close_tab(tab)
-                self._forget(tab)
+                self._forget(tab, clear_unread=True)
                 self.show_lobby()
             else:
                 if not archived:
@@ -696,13 +828,13 @@ class NativeArcadeTabs:
             moves = self._engine().move_history(sid)[-60:]
         except (KeyError, ValueError):
             moves = []
-        side = [
-            ui.choice(
-                "panel",
-                [ui.option(value, label) for value, label in GAME_PANELS],
-                value=panel,
-            )
-        ]
+        panel_options = []
+        unread = self.unread_chat.get(sid, 0)
+        for value, label in GAME_PANELS:
+            if value == "chat" and unread:
+                label = "%s (%d)" % (label, unread)
+            panel_options.append(ui.option(value, label))
+        side = [ui.choice("panel", panel_options, value=panel)]
         if panel == "moves":
             side += [
                 ui.label("MOVE HISTORY"),
@@ -913,7 +1045,7 @@ class NativeArcadeTabs:
             "side": side,
             "bottom": bottom,
             "status": status,
-            "canvas": ui.canvas(background="@window", hover=True, keys=True),
+            "canvas": ui.canvas(background=ARCADE["bg"]),
         }
 
     def _error(self, message):
@@ -987,6 +1119,8 @@ class NativeArcadeTabs:
             self.show_lobby()
         elif control == "panel" and value in {v for v, _ in GAME_PANELS}:
             self.panels[tab] = value
+            if value == "chat":
+                self.unread_chat[sid] = 0
             self._layout(tab, self._game_layout(row, tab))
             self.plugin.refresh(tab)
         elif control == "more":
@@ -1071,6 +1205,7 @@ class NativeArcadeTabs:
         tab = canvas.tab
         if tab not in self.opened:
             return
+        _arcade_backdrop(canvas)
         if tab == LOBBY:
             self._paint_lobby(canvas)
             return
@@ -1083,7 +1218,8 @@ class NativeArcadeTabs:
         self._paint_game(canvas, row, tab)
 
     def _paint_lobby(self, canvas):
-        width = canvas.width
+        """The recognizable Radio Arcade launcher in Ragtime's canvas."""
+        w, h = canvas.width, canvas.height
         sessions = self._sessions()
         active = [
             r for r in sessions if r["status"] == "active" and not r.get("archived")
@@ -1099,130 +1235,200 @@ class NativeArcadeTabs:
             for r in sessions
             if r.get("archived") or r["status"] in ("finished", "cancelled")
         ]
-        canvas.text_colour("@text")
-        canvas.font(25, bold=True)
-        canvas.text(24, 24, "RADIO ARCADE")
-        canvas.font(13)
-        canvas.text_colour("@grey")
-        canvas.text(
-            25,
-            57,
-            "Play together over radio  ·  "
-            + (self.plugin.call or "Station not configured"),
+        _arcade_brand_mark(canvas, 24, 20, 28)
+        canvas.text_colour(ARCADE["text"])
+        canvas.font(20, bold=True)
+        canvas.text(65, 18, "RADIO ARCADE")
+        _arcade_eyebrow(canvas, 65, 47, "PLAY TOGETHER · OVER THE AIR")
+        if w >= 490:
+            canvas.brush(ARCADE["mint"])
+            canvas.pen(None)
+            canvas.circle(w - 144, 33, 4)
+            _arcade_eyebrow(
+                canvas, w - 131, 26, self.plugin.call or "NO STATION", ARCADE["mint"]
+            )
+
+        stats = (
+            ("IN PLAY", len(active), ARCADE["mint"]),
+            ("INVITATIONS", len(invites), ARCADE["amber"]),
+            ("YOUR TURN", len(turns), ARCADE["violet"]),
+            ("HISTORY", len(history), ARCADE["blue"]),
         )
-        stats = [
-            ("IN PLAY", len(active), "#398f78"),
-            ("INVITATIONS", len(invites), "#d69b36"),
-            ("YOUR TURN", len(turns), "#3987cf"),
-            ("HISTORY", len(history), "#8a78bd"),
-        ]
+        cols = 4 if w >= 535 else 2
         gap, margin = 10, 24
-        stat_columns = 4 if width >= 540 else 2
-        stat_w = max(78, (width - 2 * margin - gap * (stat_columns - 1)) / stat_columns)
-        for i, (label, value, accent) in enumerate(stats):
-            col, line = i % stat_columns, i // stat_columns
-            x, y = margin + col * (stat_w + gap), 82 + line * 76
-            canvas.brush("@face")
-            canvas.pen(None)
-            canvas.rect(x, y, stat_w, 66, radius=8)
-            canvas.brush(accent)
-            canvas.rect(x, y, 4, 66, radius=2)
-            canvas.text_colour("@grey")
-            canvas.font(10, bold=True)
-            canvas.text(x + 14, y + 11, label)
-            canvas.text_colour("@text")
-            canvas.font(22, bold=True)
-            canvas.text(x + 14, y + 31, str(value))
-        section_y = 82 + ((len(stats) + stat_columns - 1) // stat_columns) * 76 + 12
-        canvas.text_colour("@text")
+        stat_w = max(70, (w - 2 * margin - gap * (cols - 1)) / cols)
+        for i, (label, count, accent) in enumerate(stats):
+            col, row = i % cols, i // cols
+            x, y = margin + col * (stat_w + gap), 94 + row * 76
+            _arcade_panel(canvas, x, y, stat_w, 66, accent=accent)
+            _arcade_eyebrow(canvas, x + 14, y + 12, label, ARCADE["muted"])
+            canvas.text_colour(ARCADE["text"])
+            canvas.font(24, bold=True)
+            canvas.text(x + 14, y + 31, str(count))
+        section_y = 94 + ((len(stats) + cols - 1) // cols) * 76 + 10
+        canvas.text_colour(ARCADE["text"])
         canvas.font(16, bold=True)
-        canvas.text(24, section_y, "START SOMETHING NEW")
-        canvas.text_colour("@grey")
-        canvas.font(12)
-        canvas.text(
-            24,
-            section_y + 23,
-            "Choose a game below, or browse the full library in the side panel.",
+        canvas.text(24, section_y, "CHOOSE YOUR GAME")
+        _arcade_eyebrow(
+            canvas, 24, section_y + 24, "INVITE A STATION · OPEN A GAME TABLE"
         )
+
         catalog = self._catalog()
-        columns = 3 if width >= 690 else 2 if width >= 430 else 1
-        gap_x, gap_y, left, card_h = 12, 12, 24, 92
-        top = section_y + 50
-        available_rows = max(
-            1, int((canvas.height - top - 28 + gap_y) // (card_h + gap_y))
-        )
-        visible = catalog[: min(6, columns * available_rows)]
-        card_w = max(110, (width - 2 * left - gap_x * (columns - 1)) / columns)
+        game_cols = 3 if w >= 690 else 2 if w >= 430 else 1
+        left, gap_x, gap_y, card_h = 24, 12, 12, 98
+        card_w = max(100, (w - 2 * left - gap_x * (game_cols - 1)) / game_cols)
+        top = section_y + 51
+        # Leave some space for a context card if there is enough real estate.
+        max_rows = max(0, int((h - top - 16 + gap_y) // (card_h + gap_y)))
+        visible = catalog[: min(6, game_cols * max_rows)]
         self.home_hitboxes[LOBBY] = []
-        for index, info in enumerate(visible):
-            col, line = index % columns, index // columns
-            x, y = left + col * (card_w + gap_x), top + line * (card_h + gap_y)
-            accent = GAME_ACCENTS.get(info.key, "#65869a")
-            native = info.key in NATIVE_GAMES
-            canvas.brush("@face")
-            canvas.pen(accent, 1.5)
-            canvas.rect(x, y, card_w, card_h, radius=9)
-            canvas.brush(accent)
-            canvas.pen(None)
-            canvas.rect(x, y, 4, card_h, radius=2)
-            canvas.text_colour("@text")
-            canvas.font(14, bold=True)
-            canvas.text(x + 14, y + 12, info.name[:26])
-            canvas.text_colour("@grey")
+        self.home_session_hitboxes = []
+        for i, info in enumerate(visible):
+            col, row = i % game_cols, i // game_cols
+            x, y = left + col * (card_w + gap_x), top + row * (card_h + gap_y)
+            accent = GAME_ACCENTS.get(info.key, ARCADE["mint"])
+            selected = info.key == self.selected_game and self.lobby_view == "games"
+            _arcade_panel(
+                canvas, x, y, card_w, card_h, accent=accent, selected=selected
+            )
+            canvas.brush("#192638")
+            canvas.pen("#334c5e", 1)
+            canvas.rect(x + 13, y + 12, 38, 38, radius=10)
+            canvas.text_colour(accent)
+            canvas.font(20, bold=True)
+            canvas.text(x + 32, y + 19, GAME_GLYPHS.get(info.key, "◈"), anchor="n")
+            available = max(6, int((card_w - 72) / 7.3))
+            canvas.text_colour(ARCADE["text"])
+            canvas.font(13, bold=True)
+            canvas.text(x + 60, y + 12, info.name[:available])
+            _arcade_eyebrow(
+                canvas,
+                x + 60,
+                y + 33,
+                ("PLAY IN RAGTIME" if info.key in NATIVE_GAMES else "FULL GAME UI"),
+                accent,
+            )
+            canvas.text_colour(ARCADE["muted"])
             canvas.font(11)
             canvas.text(
-                x + 14, y + 37, GAME_COPY.get(info.key, "A game for your station.")
-            )
-            canvas.font(10, bold=True)
-            support = "NATIVE TAB" if native else "FULL UI"
-            canvas.text(
                 x + 14,
-                y + 68,
-                "%d–%d PLAYERS  ·  %s" % (info.min_players, info.max_players, support),
+                y + 58,
+                GAME_COPY.get(info.key, "Play over radio.")[
+                    : max(9, int((card_w - 22) / 6.5))
+                ],
+            )
+            _arcade_eyebrow(
+                canvas,
+                x + 14,
+                y + 80,
+                "%d–%d STATIONS  ·  CLICK TO INVITE"
+                % (info.min_players, info.max_players),
             )
             self.home_hitboxes[LOBBY].append((x, y, card_w, card_h, info.key))
-        if len(catalog) > len(visible):
-            note_y = (
-                top + ((len(visible) + columns - 1) // columns) * (card_h + gap_y) + 4
+
+        used_rows = (len(visible) + game_cols - 1) // game_cols
+        note_y = top + used_rows * (card_h + gap_y) + 2
+        if len(catalog) > len(visible) and note_y + 13 < h:
+            _arcade_eyebrow(
+                canvas,
+                24,
+                note_y,
+                "%d MORE GAMES IN THE LIBRARY →" % (len(catalog) - len(visible)),
+                ARCADE["violet"],
             )
-            if note_y <= canvas.height - 14:
-                canvas.text_colour("@grey")
-                canvas.font(11)
-                canvas.text(
-                    24,
-                    note_y,
-                    "%d more games in the Game library →"
-                    % (len(catalog) - len(visible)),
-                )
-        if not catalog:
-            canvas.text_colour("@grey")
-            canvas.font(14)
-            canvas.text(
-                24, top, "No games are currently available in this installation."
+        if not catalog and top + 28 < h:
+            _arcade_eyebrow(canvas, 24, top, "NO GAMES AVAILABLE IN THIS INSTALLATION")
+
+        # The game list remains a native Ragtime table; this preview is a
+        # shortcut to the most actionable game, not a competing session store.
+        next_table = next(
+            (
+                r
+                for r in sessions
+                if not r.get("archived")
+                and (r["status"] == "invited" or r in turns or r in active)
+            ),
+            None,
+        )
+        preview_y = note_y + (24 if len(catalog) > len(visible) else 4)
+        if next_table and h - preview_y >= 91:
+            _arcade_panel(
+                canvas,
+                24,
+                preview_y,
+                max(100, w - 48),
+                79,
+                accent=_arcade_status_colour(next_table, self.plugin.call),
+            )
+            _arcade_eyebrow(
+                canvas, 39, preview_y + 10, "CONTINUE PLAYING", ARCADE["mint"]
+            )
+            canvas.text_colour(ARCADE["text"])
+            canvas.font(14, bold=True)
+            canvas.text(39, preview_y + 29, next_table.get("game", "Game")[:28])
+            _arcade_eyebrow(
+                canvas,
+                39,
+                preview_y + 54,
+                (self._status(next_table) + "  ·  OPEN TABLE →")[:65],
+            )
+            self.home_session_hitboxes.append(
+                (24, preview_y, max(100, w - 48), 79, next_table["id"])
             )
 
     def _paint_game(self, canvas, row, tab):
+        """Radio Arcade's game-room identity surrounding Ragtime's controls."""
         info = self._engine().registry.by_id(row["game_id"])
-        view = row.get("view") or {}
-        canvas.text_colour("@text")
-        canvas.font(20, bold=True)
-        canvas.text(22, 18, info.name)
-        canvas.font(12)
-        canvas.text_colour("@grey")
-        canvas.text(23, 48, self._status(row))
+        width = canvas.width
+        _arcade_brand_mark(canvas, 22, 12, 24)
+        _arcade_eyebrow(
+            canvas, 56, 14, "RADIO ARCADE  /  LIVE GAME TABLE", ARCADE["violet"]
+        )
+        canvas.text_colour(ARCADE["text"])
+        canvas.font(22, bold=True)
+        canvas.text(22, 36, info.name[: max(11, int((width - 48) / 12))])
         players = row.get("players", [])
-        marks = view.get("marks", {})
-        x = 23
-        for index, call in enumerate(players):
-            label = "%s  %s" % (marks.get(call, "•"), call)
-            box_w = max(105, min(190, 16 + len(label) * 7))
-            canvas.brush("@face")
-            canvas.pen(None)
-            canvas.rect(x, 70, box_w, 30, radius=7)
-            canvas.text_colour("@text")
-            canvas.font(11, bold=True)
-            canvas.text(x + 9, 79, label)
-            x += box_w + 8
+        if players:
+            _arcade_eyebrow(
+                canvas,
+                24,
+                63,
+                ("  vs  ".join(players))[: max(12, int((width - 48) / 7.1))],
+            )
+        # Match the source UI's turn banner: mint for actions, violet while
+        # waiting, amber for radio confirmation. The copy is derived only
+        # from the authoritative session, never an optimistic local turn.
+        status_color = (
+            _arcade_status_colour(row, self.plugin.call)
+            if not row.get("pending_action")
+            else ARCADE["amber"]
+        )
+        _arcade_panel(
+            canvas,
+            22,
+            87,
+            max(100, width - 44),
+            35,
+            accent=status_color,
+            selected=True,
+            radius=7,
+        )
+        banner = (
+            "MOVE PENDING · AWAIT RADIO CONFIRMATION"
+            if row.get("pending_action")
+            else self._status(row).upper()
+        )
+        canvas.text_colour(status_color)
+        canvas.font(12, bold=True)
+        canvas.text(37, 97, banner[: max(12, int((width - 104) / 7.0))])
+        if width >= 465:
+            _arcade_eyebrow(
+                canvas,
+                width - 34,
+                101,
+                "REV %s" % row.get("revision", 0),
+                ARCADE["muted"],
+            )
         self.hitboxes.pop(tab, None)
         if row["status"] not in ("active", "finished"):
             self._paint_waiting(canvas, row)
@@ -1241,31 +1447,32 @@ class NativeArcadeTabs:
 
     def _paint_waiting(self, canvas, row):
         width = canvas.width
-        y = 150
-        canvas.brush("@face")
-        canvas.pen(None)
-        canvas.rect(24, y, max(200, width - 48), 140, radius=10)
-        canvas.text_colour("@text")
-        canvas.font(17, bold=True)
+        x, y, w = 24, 158, max(120, width - 48)
+        _arcade_panel(canvas, x, y, w, 149, accent=ARCADE["violet"])
         title = (
-            "Invitation received"
+            "A CHALLENGER APPROACHES"
             if row["status"] == "invited"
-            else "Waiting for players"
+            else "WAITING FOR STATIONS"
             if row["status"] == "lobby"
-            else "Joining the table"
+            else "CONNECTING THE TABLE"
             if row["status"] == "joining"
-            else "Table not started"
+            else "TABLE NOT STARTED"
         )
-        canvas.text(42, y + 22, title)
-        canvas.font(13)
-        canvas.text_colour("@grey")
+        _arcade_eyebrow(canvas, x + 19, y + 14, "THE NEXT MOVE", ARCADE["violet"])
+        canvas.text_colour(ARCADE["text"])
+        canvas.font(17, bold=True)
+        canvas.text(x + 19, y + 38, title)
         players = ", ".join(row.get("players", []) + row.get("invited", []))
-        canvas.text(42, y + 55, players or "No other stations have joined yet")
-        canvas.text(
-            42,
-            y + 82,
-            "Use the toolbar to accept, invite another station, or start when ready.",
-        )
+        canvas.font(12)
+        canvas.text_colour(ARCADE["muted"])
+        canvas.text(x + 19, y + 72, (players or "No other stations yet")[:57])
+        if row["status"] == "invited":
+            prompt = "ACCEPT INVITATION in the toolbar to join this game."
+        elif row["status"] == "joining":
+            prompt = "Your acceptance is on the radio. Awaiting the dealer."
+        else:
+            prompt = "Use INVITE / START in the toolbar when your table is ready."
+        canvas.text(x + 19, y + 101, prompt[: max(20, int((w - 36) / 6))])
 
     def _paint_grid(self, canvas, row, tab, game):
         view = row.get("view") or {}
@@ -1274,7 +1481,7 @@ class NativeArcadeTabs:
             return
         geometry = grid_geometry(canvas.width, canvas.height, columns, rows)
         if geometry is None:
-            canvas.text_colour("@grey")
+            canvas.text_colour(ARCADE["muted"])
             canvas.font(14)
             canvas.text(24, 135, "Expand the tab to see the board.")
             return
@@ -1290,30 +1497,32 @@ class NativeArcadeTabs:
             return
         if game == "connect-four":
             board_w, board_h = columns * cell, rows * cell
-            canvas.brush("#245b8a")
+            canvas.brush("#1e334a")
             canvas.pen(None)
             canvas.rect(ox - 8, oy - 8, board_w + 16, board_h + 16, radius=12)
         for index, mark in enumerate(cells):
             r, c = divmod(index, columns)
             x, y = ox + c * cell, oy + r * cell
             if game == "connect-four":
-                canvas.brush("#173e62")
+                canvas.brush("#0c1929")
                 canvas.pen(None)
                 canvas.circle(x + cell / 2, y + cell / 2, cell * 0.39)
             else:
-                canvas.brush("@face" if (r + c) % 2 == 0 else "@window")
-                canvas.pen("@grey", 1)
+                canvas.brush(
+                    ARCADE["raised"] if (r + c) % 2 == 0 else ARCADE["surface"]
+                )
+                canvas.pen(ARCADE["muted"], 1)
                 canvas.rect(x + 1, y + 1, cell - 2, cell - 2, radius=5)
             if mark == "X":
-                canvas.pen("#3987cf", max(3, cell * 0.085), cap="round")
+                canvas.pen(ARCADE["mint"], max(3, cell * 0.085), cap="round")
                 inset = cell * 0.28
                 canvas.line(x + inset, y + inset, x + cell - inset, y + cell - inset)
                 canvas.line(x + cell - inset, y + inset, x + inset, y + cell - inset)
             elif mark == "O":
                 canvas.brush(None)
-                canvas.pen("#e3a33b", max(3, cell * 0.085))
+                canvas.pen(ARCADE["amber"], max(3, cell * 0.085))
                 canvas.circle(x + cell / 2, y + cell / 2, cell * 0.25)
-        canvas.text_colour("@grey")
+        canvas.text_colour(ARCADE["muted"])
         canvas.font(12)
         if row["status"] == "active":
             canvas.text(
@@ -1348,7 +1557,7 @@ class NativeArcadeTabs:
         for index, count in enumerate(piles):
             cx = margin + col_w * (index + 0.5)
             rects.append((cx - col_w * 0.43, top - 16, col_w * 0.86, bottom - top + 38))
-            canvas.text_colour("@text")
+            canvas.text_colour(ARCADE["text"])
             canvas.font(13, bold=True)
             canvas.text(cx, top - 10, "Pile %d" % (index + 1), anchor="s")
             for stone in range(count):
@@ -1356,12 +1565,12 @@ class NativeArcadeTabs:
                 canvas.brush(GAME_ACCENTS["nim"] if index != selected else "#d69b36")
                 canvas.pen(None)
                 canvas.circle(cx, cy, radius)
-                canvas.brush("@face")
+                canvas.brush(ARCADE["raised"])
                 canvas.pen(None)
                 canvas.ellipse(
                     cx - radius * 0.52, cy - radius * 0.65, radius * 0.9, radius * 0.38
                 )
-            canvas.text_colour("@grey")
+            canvas.text_colour(ARCADE["muted"])
             canvas.font(11)
             canvas.text(cx, bottom + 17, "%d stones" % count, anchor="n")
         self.hitboxes[tab] = {
@@ -1371,7 +1580,7 @@ class NativeArcadeTabs:
             "rects": rects,
         }
         if selected is not None and 0 <= selected < len(piles):
-            canvas.text_colour("@text")
+            canvas.text_colour(ARCADE["text"])
             canvas.font(13, bold=True)
             canvas.text(
                 width / 2,
@@ -1381,7 +1590,7 @@ class NativeArcadeTabs:
                 anchor="n",
             )
         else:
-            canvas.text_colour("@grey")
+            canvas.text_colour(ARCADE["muted"])
             canvas.font(13)
             canvas.text(width / 2, 116, "Select a pile to make your move", anchor="n")
 
@@ -1390,7 +1599,7 @@ class NativeArcadeTabs:
         cells = view.get("cells", [])
         centres, radius = hex_geometry(canvas.width, canvas.height, cells)
         if not centres:
-            canvas.text_colour("@grey")
+            canvas.text_colour(ARCADE["muted"])
             canvas.font(14)
             canvas.text(24, 135, "Expand the tab to see the board.")
             return
@@ -1405,7 +1614,7 @@ class NativeArcadeTabs:
             "legal": legal,
         }
         scores = view.get("scores", {})
-        canvas.text_colour("@grey")
+        canvas.text_colour(ARCADE["muted"])
         canvas.font(12)
         canvas.text(
             24,
@@ -1424,15 +1633,24 @@ class NativeArcadeTabs:
             is_target = selected is not None and any(
                 a == selected and b == cell_id for a, b in legal
             )
-            if owner == 1:
-                fill = "#3987cf"
-            elif owner == 2:
-                fill = "#d69b36"
+            mine = (
+                row["players"].index(self.plugin.call) + 1
+                if self.plugin.call in row["players"]
+                else 1
+            )
+            if owner == mine:
+                fill = ARCADE["mint"]
+            elif owner:
+                fill = ARCADE["violet"]
             else:
-                fill = "@face"
+                fill = ARCADE["raised"]
             canvas.brush(fill)
             canvas.pen(
-                "#e2bd67" if is_target else "#ffffff" if is_source else "@grey",
+                ARCADE["amber"]
+                if is_target
+                else "#ffffff"
+                if is_source
+                else ARCADE["muted"],
                 3 if is_target or is_source else 1.0,
             )
             points = [
@@ -1459,10 +1677,10 @@ class NativeArcadeTabs:
         view = row.get("view") or {}
         width = canvas.width
         x, y, w, h = 28, 144, max(180, width - 56), 74
-        canvas.brush("@face")
+        canvas.brush(ARCADE["raised"])
         canvas.pen(None)
         canvas.rect(x, y, w, h, radius=10)
-        canvas.text_colour("@text")
+        canvas.text_colour(ARCADE["text"])
         canvas.font(16, bold=True)
         canvas.text(
             x + 16,
@@ -1471,7 +1689,7 @@ class NativeArcadeTabs:
             % (view.get("wave", 1), view.get("waves", 3)),
         )
         canvas.font(12)
-        canvas.text_colour("@grey")
+        canvas.text_colour(ARCADE["muted"])
         canvas.text(
             x + 16,
             y + 39,
@@ -1479,12 +1697,12 @@ class NativeArcadeTabs:
             % (view.get("boss_hp", 0), view.get("boss_max_hp", 0)),
         )
         bar_x, bar_y, bar_w = x + 180, y + 43, max(40, w - 205)
-        canvas.brush("@window")
+        canvas.brush(ARCADE["surface"])
         canvas.rect(bar_x, bar_y, bar_w, 10, radius=5)
         ratio = _clamp(
             view.get("boss_hp", 0) / max(1, view.get("boss_max_hp", 1)), 0, 1
         )
-        canvas.brush("#c56d54")
+        canvas.brush(ARCADE["red"])
         canvas.rect(bar_x, bar_y, bar_w * ratio, 10, radius=5)
         stations = view.get("stations", [])
         gap = 12
@@ -1492,21 +1710,21 @@ class NativeArcadeTabs:
         for i, station in enumerate(stations):
             sx = x + i * (card_w + gap)
             sy = y + h + 20
-            canvas.brush("@face")
+            canvas.brush(ARCADE["raised"])
             canvas.pen(None)
             canvas.rect(sx, sy, card_w, 105, radius=9)
-            canvas.text_colour("@text")
+            canvas.text_colour(ARCADE["text"])
             canvas.font(13, bold=True)
             canvas.text(sx + 12, sy + 12, station["callsign"][:12])
             canvas.font(11)
-            canvas.text_colour("@grey")
+            canvas.text_colour(ARCADE["muted"])
             canvas.text(
                 sx + 12, sy + 36, "HP  %s / %s" % (station["hp"], station["max_hp"])
             )
             canvas.text(sx + 12, sy + 56, "Shield  %s" % station["shield"])
             canvas.text(sx + 12, sy + 76, "Focus  %s" % station["focus"])
         phase = view.get("phase", "battle").upper()
-        canvas.text_colour("@text")
+        canvas.text_colour(ARCADE["text"])
         canvas.font(14, bold=True)
         canvas.text(
             width / 2,
@@ -1514,7 +1732,7 @@ class NativeArcadeTabs:
             "DRAFT A CARD" if phase == "DRAFT" else "TEAM BATTLE",
             anchor="n",
         )
-        canvas.text_colour("@grey")
+        canvas.text_colour(ARCADE["muted"])
         canvas.font(12)
         canvas.text(
             width / 2,
@@ -1530,24 +1748,37 @@ class NativeArcadeTabs:
     def _paint_game_summary(self, canvas, row, info):
         view = row.get("view") or {}
         y = 150
-        canvas.brush("@face")
+        canvas.brush(ARCADE["raised"])
         canvas.pen(None)
-        canvas.rect(24, y, max(200, canvas.width - 48), 160, radius=10)
-        canvas.text_colour("@text")
+        canvas.rect(24, y, max(120, canvas.width - 48), 180, radius=10)
+        canvas.text_colour(ARCADE["text"])
         canvas.font(17, bold=True)
         canvas.text(42, y + 22, info.name)
         canvas.font(13)
-        canvas.text_colour("@grey")
+        canvas.text_colour(ARCADE["muted"])
         details = []
         for key in ("phase", "round", "wave", "map_name", "turn"):
             if view.get(key) is not None:
                 details.append("%s: %s" % (key.replace("_", " ").title(), view[key]))
         if row.get("last_move"):
             details.append("Last move: " + row["last_move"].get("description", ""))
-        for index, line in enumerate(guide_for(info.key)[:3]):
-            canvas.text(42, y + 58 + index * 22, line[:100])
+        _arcade_eyebrow(
+            canvas,
+            42,
+            y + 53,
+            "SPECIALIZED GAME CONTROLS  ·  FULL UI IN TOOLBAR",
+            ARCADE["violet"],
+        )
+        for index, line in enumerate(guide_for(info.key)[:2]):
+            canvas.text(
+                42, y + 79 + index * 24, line[: max(16, int((canvas.width - 85) / 6.8))]
+            )
         if details:
-            canvas.text(42, y + 130, "  ·  ".join(details)[:110])
+            canvas.text(
+                42,
+                y + 143,
+                "  ·  ".join(details)[: max(16, int((canvas.width - 85) / 6.8))],
+            )
 
     def _session_for_hit(self, tab, hit):
         row = self._session(hit.get("sid"))
@@ -1565,6 +1796,10 @@ class NativeArcadeTabs:
         if e.what != "down" or e.button != "left":
             return
         if e.tab == LOBBY:
+            for x, y, w, h, sid in self.home_session_hitboxes:
+                if x <= e.x <= x + w and y <= e.y <= y + h:
+                    self.show_game(sid)
+                    return
             for x, y, w, h, game in self.home_hitboxes.get(LOBBY, []):
                 if x <= e.x <= x + w and y <= e.y <= y + h:
                     self._create(game)
@@ -1625,4 +1860,6 @@ class NativeArcadeTabs:
             self.plugin.refresh(e.tab)
 
     def closed(self, tab):
+        # Closing a tab is not the same as reading its messages. Preserve its
+        # unread count so it is still visible when the table is reopened.
         self._forget(tab)
