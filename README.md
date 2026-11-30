@@ -10,19 +10,24 @@ supplies games, turn/commit logic,
 chat, synchronization, the Qt game window, and a local browser fallback.
 The callsign menu can invite a station directly.
 
-**Install in Ragtime (no source checkout needed):** Download the
-[Linux/macOS plugin ZIP](https://github.com/tcarwash/radio_arcade/releases/download/ragtime-plugin-v0.2.1/radio-arcade-ragtime-0.2.1.zip)
-or the [Windows plugin ZIP](https://github.com/tcarwash/radio_arcade/releases/download/ragtime-plugin-v0.2.1/radio-arcade-ragtime-0.2.1-windows.zip).
-With Python 3.10+ installed, open Ragtime **Settings > Plugins > Install
-plugin...**, select the ZIP, then enable **Radio Arcade**. No separate
-Radio Arcade or Ragtime source checkout is required; the archive includes
-Ragtime's Python plugin SDK. The full Qt game window is optional, and
-native Ragtime tabs work without PySide6. **Install the release ZIP, not
-`integrations/ragtime/plugin.json` from a source checkout**: that file alone
-lacks the bundled Python SDK and game engine.
+**Install from source, using Ragtime's native Plugins UI:** Clone this
+repository, then in Ragtime select **Settings > Plugins > Install plugin...**
+and choose **`integrations/ragtime/plugin.json`** from the checkout. Enable
+**Radio Arcade**. That source folder is self-contained: it includes the game
+engine, assets, and Ragtime Python SDK. No separate Ragtime source checkout,
+pip installation, or preparation command is required.
 
-For development, install from a source checkout with
-`python3 integrations/ragtime/install.py --ragtime ../ragtime`.
+**Install without cloning:** Download the
+[Linux/macOS plugin ZIP](https://github.com/tcarwash/radio_arcade/releases/download/ragtime-plugin-v0.2.2/radio-arcade-ragtime-0.2.2.zip)
+or the [Windows plugin ZIP](https://github.com/tcarwash/radio_arcade/releases/download/ragtime-plugin-v0.2.2/radio-arcade-ragtime-0.2.2-windows.zip).
+Choose the downloaded ZIP in the **same Ragtime installation dialog**.
+Python 3.10+ is required. The full Qt game window is optional; native
+Ragtime tabs work without PySide6.
+
+For maintainers: after editing `radio_arcade/`, run
+`python3 scripts/sync_ragtime_plugin.py` before committing. Packaging and
+tests reject an out-of-sync source plugin. An optional terminal installer is
+also available at `integrations/ragtime/install.py`.
 For a no-RF two-station test with native tabs, run
 `python3 scripts/ragtime_two_station.py start --native-tabs` (two Ragtime
 windows). Omit `--native-tabs` for the original four-window layout. Use `stop`

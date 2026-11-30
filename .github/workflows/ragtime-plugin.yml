@@ -1,0 +1,42 @@
+name: Ragtime source plugin
+
+on:
+  push:
+    paths:
+      - "radio_arcade/**"
+      - "integrations/ragtime/**"
+      - "scripts/build_ragtime_plugin.py"
+      - "scripts/sync_ragtime_plugin.py"
+      - "tests/test_ragtime*.py"
+      - ".github/workflows/ragtime-plugin.yml"
+  pull_request:
+    paths:
+      - "radio_arcade/**"
+      - "integrations/ragtime/**"
+      - "scripts/build_ragtime_plugin.py"
+      - "scripts/sync_ragtime_plugin.py"
+      - "tests/test_ragtime*.py"
+      - ".github/workflows/ragtime-plugin.yml"
+  workflow_dispatch:
+
+jobs:
+  source-install:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Verify Ragtime source plugin is synchronized
+        run: python3 scripts/sync_ragtime_plugin.py --check
+      - name: Test direct source install, native tabs, and transport
+        env:
+          PYTHONPATH: "integrations/ragtime:."
+        run: python3 -m unittest discover -s tests -p 'test_ragtime*.py' -q
+      - name: Build distribution ZIP from same source plugin
+        run: |
+          python3 scripts/build_ragtime_plugin.py
+          python3 scripts/build_ragtime_plugin.py --platform windows

@@ -14,7 +14,8 @@ def incomplete_install(missing):
         "Download the Radio Arcade plugin ZIP for your operating system from:\n"
         "%s\n"
         "In Ragtime choose Settings > Plugins > Install plugin... and select "
-        "the downloaded ZIP, NOT plugin.json from the source checkout.\n"
+        "integrations/ragtime/plugin.json from a current source checkout, "
+        "or the complete release ZIP.\n"
         "The installed radio-arcade folder must include both ragtime_plugin/ "
         "and radio_arcade/." % (missing, INSTALL_URL)
     )
@@ -36,7 +37,7 @@ except ModuleNotFoundError as exc:
 
 
 def main():
-    plugin = Plugin(app=1, name="Radio Arcade", version="0.2.1", max_data=240)
+    plugin = Plugin(app=1, name="Radio Arcade", version="0.2.2", max_data=240)
     bridge = RagtimeArcade(plugin)
     # Explicitly opt in only for the no-RF two-station bench. Normal Ragtime
     # starts with the game window hidden until the operator chooses it.

@@ -1,54 +1,106 @@
 #!/usr/bin/env python3
-"""Install the self-contained Radio Arcade plugin using Ragtime's API v1 SDK.
+"""Optional CLI installer for the self-contained Radio Arcade Ragtime plugin.
 
-No external radio access or Python package installation is required; the
-plugin keeps a local copy of Radio Arcade and Ragtime's Python SDK. Optional
-PySide6 must be available in the interpreter used to run this installer for
-native Qt; the browser interface works with Python's standard library.
+The preferred source install uses Ragtime's own Settings > Plugins >
+Install plugin... UI with this folder's plugin.json. This helper is only
+for scripting or installations with a custom Ragtime config location.
+No Ragtime source checkout or external Python package is required.
 """
 from __future__ import annotations
 
 import argparse
-import importlib.util
+import json
+import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 
+HERE = Path(__file__).resolve().parent
 
-def install(ragtime: Path, config: Path | None = None, to: Path | None = None) -> Path:
-    here = Path(__file__).resolve().parent
-    source = here.parents[1]
-    sdk_installer = ragtime / "plugins" / "python" / "install.py"
-    if not sdk_installer.is_file():
-        raise FileNotFoundError("Ragtime's plugin API v1 Python installer was not found: " + str(sdk_installer))
-    spec = importlib.util.spec_from_file_location("_ragtime_python_install", sdk_installer)
-    if spec is None or spec.loader is None:
-        raise RuntimeError("Cannot load Ragtime's Python plugin installer")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    destination_root = to or Path(module.plugins_dir(str(config) if config else None))
+
+def plugins_dir(config: Path | None = None) -> Path:
+    if config is not None:
+        return Path(str(config.resolve()) + ".plugins")
+    if sys.platform == "win32":
+        return Path(os.environ.get("APPDATA") or Path.home()) / "Ragtime" / "plugins"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Ragtime" / "plugins"
+    xdg = Path(os.environ.get("XDG_DATA_HOME", "~/.local/share")).expanduser()
+    if not xdg.is_absolute():
+        xdg = Path.home() / ".local" / "share"
+    return xdg / "ragtime" / "plugins"
+
+
+def install(ragtime: Path | None = None, config: Path | None = None,
+            to: Path | None = None) -> Path:
+    """Install the exact contents that Ragtime's Plugins UI would copy.
+
+    `ragtime` is accepted for compatibility with earlier CLI invocations.
+    Source dependencies are checked in, so no Ragtime checkout is needed.
+    """
+    _ = ragtime
+    manifest = json.loads((HERE / "plugin.json").read_text(encoding="utf-8"))
+    if manifest.get("id") != "radio-arcade":
+        raise ValueError("Unexpected plugin ID")
+    for directory in ("ragtime_plugin", "radio_arcade"):
+        if not (HERE / directory / "__init__.py").is_file():
+            raise FileNotFoundError(f"Source checkout missing bundled {directory}/")
+    destination_root = (to or plugins_dir(config)).resolve()
     destination_root.mkdir(parents=True, exist_ok=True)
-    manifest, destination = module.install(str(here), str(destination_root))
-    destination = Path(destination)
-    # Use the same interpreter for SDK, Radio Arcade, and optional PySide6.
-    # Avoid requiring a project-specific editable pip install or PYTHONPATH.
-    shutil.copytree(source / "radio_arcade", destination / "radio_arcade",
-                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", ".pytest_cache"))
+    destination = destination_root / manifest["id"]
+    if destination == HERE.resolve():
+        raise ValueError("Already installing from this plugin directory")
+
+    stage = destination_root / ".radio-arcade.installing"
+    backup = destination_root / ".radio-arcade.old"
+    if stage.exists():
+        shutil.rmtree(stage)
+    if backup.exists():
+        raise ValueError(f"Refusing to replace plugin with an unrecovered backup at {backup}")
+
+    shutil.copytree(HERE, stage, ignore=shutil.ignore_patterns(
+        "__pycache__", "*.pyc", "*.pyo", "*.log", ".git", ".pytest_cache"))
+    manifest["run"] = [sys.executable, "main.py"]
+    try:
+        revision = subprocess.check_output(
+            ["git", "-C", str(HERE), "rev-parse", "HEAD"],
+            stderr=subprocess.DEVNULL, text=True).strip()
+        if len(revision) == 40:
+            manifest["commit"] = revision
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        pass
+    (stage / "plugin.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+    replaced = False
+    try:
+        if destination.exists():
+            destination.replace(backup)
+            replaced = True
+        stage.replace(destination)
+    except OSError:
+        if replaced and backup.exists() and not destination.exists():
+            backup.replace(destination)
+        raise
+    finally:
+        if stage.exists():
+            shutil.rmtree(stage)
+    if replaced:
+        shutil.rmtree(backup)
     return destination
 
 
-def main():
-    here = Path(__file__).resolve()
-    ap = argparse.ArgumentParser(description="Install Ragtime's Radio Arcade App 1 plugin")
-    ap.add_argument("--ragtime", type=Path, default=here.parents[3] / "ragtime",
-                    help="path to Ragtime source checkout (must contain plugins/python/install.py)")
-    ap.add_argument("--config", type=Path, help="install next to a specific Ragtime --config file")
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--ragtime", type=Path,
+                    help="legacy option (no longer needed; source plugin bundles SDK)")
+    ap.add_argument("--config", type=Path, help="install beside a specific Ragtime --config file")
     ap.add_argument("--to", type=Path, help="install to a custom Ragtime plugins directory")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     try:
-        destination = install(args.ragtime.resolve(), args.config, args.to)
-    except (OSError, ValueError, RuntimeError) as exc:
-        ap.exit(1, "Radio Arcade installation failed: %s\n" % exc)
+        destination = install(args.ragtime, args.config, args.to)
+    except (OSError, ValueError) as exc:
+        ap.exit(1, f"Radio Arcade installation failed: {exc}\n")
     print("Installed Radio Arcade App 1 at", destination)
     print("Enable it in Ragtime Settings > Plugins. Newly installed plugins start disabled.")
     print("Interpreter:", sys.executable)

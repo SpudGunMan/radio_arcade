@@ -12,67 +12,73 @@ or localhost browser interface. Old Ragtime builds without plugin tabs fall
 back to that same desktop/browser frontend. All views share the existing v6
 game engine; the plugin never opens Data2G itself.
 
-## Install from a downloadable ZIP
+## Install from a source checkout (Ragtime's intended workflow)
 
-Download a ready-to-install archive from the
-[Radio Arcade Ragtime plugin release](https://github.com/tcarwash/radio_arcade/releases/tag/ragtime-plugin-v0.2.1):
+1. Clone [Radio Arcade](https://github.com/tcarwash/radio_arcade) or download
+   the repository's source archive and extract it.
+2. Open Ragtime **Settings > Plugins > Install plugin...**.
+3. Select **`integrations/ragtime/plugin.json`** within the checkout, then
+   enable **Radio Arcade** in the Plugins dialog.
 
-- **Linux/macOS:** `radio-arcade-ragtime-0.2.1.zip` (Python command `python3`)
-- **Windows:** `radio-arcade-ragtime-0.2.1-windows.zip` (Python Launcher command `py -3`)
+That's it. Ragtime copies the entire folder containing `plugin.json`. This
+source folder already contains `main.py`, `radio_arcade/` (all games and
+assets), `ragtime_plugin/` (Jeff's MIT-licensed Python SDK), and both MIT
+licenses. No separate Ragtime checkout, `pip install`, plugin build script,
+or SDK setup is needed. The radio and modem remain owned by Ragtime.
 
-Install Python **3.10 or newer** and ensure the appropriate launcher is
-available in the environment from which Ragtime starts. In Ragtime, open
-**Settings > Plugins > Install plugin...**, choose the downloaded ZIP and
-enable **Radio Arcade**. The ZIP includes the game engine and assets,
-Ragtime's compatible Python SDK, and both projects' MIT licenses; there is
-no requirement to clone either repository or install a second modem host.
-**Do not select `integrations/ragtime/plugin.json` from the GitHub source
-checkout or the GitHub-generated source archive**: that development folder
-alone lacks the bundled SDK and engine. Install the **release plugin ZIP**
-using Ragtime's ZIP chooser; it must contain `ragtime_plugin/` and
-`radio_arcade/` next to `main.py` and `plugin.json`. If Ragtime logs
-`No module named 'ragtime_plugin'` or `No module named 'radio_arcade'`,
-reinstall from the release ZIP (which replaces the incomplete plugin).
-Native Ragtime tabs need no GUI Python packages. The optional **Full UI**
-button opens a PySide6 window when available, or a localhost browser UI.
+## Install from a downloadable ZIP (no source checkout)
 
-When Ragtime reports a missing Python launcher, install Python 3.10+ and
-restart Ragtime so it can find the command. To update, install the newer ZIP
-over the existing plugin; saved tables remain in Ragtime's separate plugin
-data directory.
+Download an archive from the
+[Radio Arcade Ragtime plugin release](https://github.com/tcarwash/radio_arcade/releases/tag/ragtime-plugin-v0.2.2):
 
-## Install from a working tree (development)
+- **Linux/macOS:** `radio-arcade-ragtime-0.2.2.zip` (`python3`)
+- **Windows:** `radio-arcade-ragtime-0.2.2-windows.zip` (`py -3`)
 
-The installer copies the Ragtime Python SDK and Radio Arcade's engine, rules,
-web assets, and Qt frontend into Ragtime's plugin directory. It uses the Python
-interpreter that runs the installer, so pick one with PySide6 installed if you
-want the full native desktop window. The browser fallback requires no GUI deps.
+Use the **same** Ragtime **Settings > Plugins > Install plugin...** dialog to
+select the release ZIP and enable it. The ZIP is built from the exact source
+plugin directory described above. Install Python 3.10+ first. Native Ragtime
+tabs need no GUI packages; optional **Full UI** launches a PySide6 desktop
+window if available, otherwise a localhost browser interface. Reinstalling
+from a newer checkout/ZIP replaces plugin code but retains Ragtime's separate
+per-plugin data directory.
+
+If the Plugins log says `No module named 'ragtime_plugin'` or
+`No module named 'radio_arcade'`, you likely installed an older/incomplete
+checkout. Select `integrations/ragtime/plugin.json` from an up-to-date
+source checkout or the latest release ZIP again. The installed folder must
+contain both Python packages beside `plugin.json`.
+
+## Development and optional command-line installation
+
+The source plugin's `radio_arcade/` directory is a generated, checked-in mirror
+of the main `radio_arcade/` package, to satisfy Ragtime's folder-copy installer
+without requiring changes to Ragtime. Before committing engine changes, run:
 
 ```sh
-cd /storage5/dev/radio_arcade
-python3 integrations/ragtime/install.py --ragtime ../ragtime
+python3 scripts/sync_ragtime_plugin.py
+python3 scripts/sync_ragtime_plugin.py --check
 ```
 
-To build the same self-contained distribution ZIPs from source, run:
+The second command and ZIP builder fail if the source plugin is stale.
+Ragtime's Python SDK is vendored with its MIT license; update it explicitly
+with `python3 scripts/sync_ragtime_plugin.py --sdk ../ragtime` if needed.
+Build the two release ZIPs with no Ragtime checkout required:
 
 ```sh
-python3 scripts/build_ragtime_plugin.py --ragtime ../ragtime
-python3 scripts/build_ragtime_plugin.py --ragtime ../ragtime --platform windows
+python3 scripts/build_ragtime_plugin.py
+python3 scripts/build_ragtime_plugin.py --platform windows
 ```
 
-Files are written under `dist/`, with reproducible ordering and file dates.
-For deployment, use the release ZIP rather than a checkout-specific install.
+For scripted installs, instead of using the UI:
 
-Optionally specify `--config /path/to/settings.json` to install beside a
-Ragtime `--config` file, or `--to /path/to/plugin/directory` for a test
-installation. No extra Data2G host connection or standalone Radio Arcade
-process is required.
+```sh
+python3 integrations/ragtime/install.py
+```
 
-Open Ragtime **Settings > Plugins**, enable **Radio Arcade**, and restart the
-plugin if already running. On current Ragtime `main`, use Settings > Plugins'
-**Install plugin...** or the installer above. `ragtime --plugin
-/path/to/installed/radio-arcade` temporarily runs a development plugin
-without enabling the installed copy. Game history is kept in
+The optional `--config /path/to/ragtime.ini` or `--to /path/to/plugins`
+sets a custom target. The old `--ragtime` flag is accepted but no longer
+needed. To test without installation use `ragtime --plugin
+/path/to/radio_arcade/integrations/ragtime`. Game history is kept in
 `RAGTIME_DATA_DIR`, separate from standalone Radio Arcade.
 
 ## Two-station mock (native tabs or four windows, no RF)

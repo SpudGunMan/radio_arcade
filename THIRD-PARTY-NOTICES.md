@@ -5,6 +5,15 @@ source code, documentation, and assets unless a file or component is identified
 here as third-party material. This project license does not change the separate
 terms of third-party material.
 
+## Ragtime Python plugin SDK
+
+`integrations/ragtime/ragtime_plugin/` is the Python plugin SDK from
+[Jeff Baitis's Ragtime](https://github.com/baitisj/ragtime), redistributed
+under its MIT License. The original Ragtime license is included at
+[`integrations/ragtime/LICENSE-RAGTIME-SDK`](integrations/ragtime/LICENSE-RAGTIME-SDK).
+This SDK is bundled so Ragtime can install Radio Arcade directly from
+`integrations/ragtime/plugin.json`, following Ragtime's standard Plugins UI.
+
 ## ENABLE1 word list
 
 `radio_arcade/games/data/enable1.txt` is the public-domain ENABLE1 list. Its
