@@ -3,10 +3,14 @@
 Ragtime plugin API v1, **App number 1**. Ragtime alone owns Data2G, the
 radio, PTT, CW identification, gear, budgets and whether the plugin may send.
 
-This plugin uses the existing Radio Arcade v6 game engine and Qt desktop
-interface. If PySide6 or a graphical display is unavailable, it serves the
-existing Radio Arcade browser UI on an ephemeral localhost port and opens it
-from Ragtime's **Open Radio Arcade** command. It never opens Data2G itself.
+On current Ragtime `main`, Radio Arcade opens as a **native plugin tab** inside
+Ragtime: the Games lobby lists active tables and invitations, and each table
+can open in its own tab with status, chat, and action controls. Tic-tac-toe and
+Connect Four have playable canvases (mouse-to-move) within Ragtime. Games with
+specialized interfaces use **Full UI** to open the existing Qt desktop window
+or localhost browser interface. Old Ragtime builds without plugin tabs fall
+back to that same desktop/browser frontend. All views share the existing v6
+game engine; the plugin never opens Data2G itself.
 
 ## Install (working tree)
 
@@ -26,15 +30,13 @@ installation. No extra Data2G host connection or standalone Radio Arcade
 process is required.
 
 Open Ragtime **Settings > Plugins**, enable **Radio Arcade**, and restart the
-plugin if already running. On the `dev/extensibility` Ragtime branch, `ragtime
---plugin /path/to/installed/radio-arcade` also runs a temporary enabled plugin
-for development.
+plugin if already running. On current Ragtime `main`, use Settings > Plugins'
+**Install plugin...** or the installer above. `ragtime --plugin
+/path/to/installed/radio-arcade` temporarily runs a development plugin
+without enabling the installed copy. Game history is kept in
+`RAGTIME_DATA_DIR`, separate from standalone Radio Arcade.
 
-Ragtime currently implements API v1 on `dev/extensibility`; until it merges to
-`main`, run the plugin against that branch's Ragtime build. Game history is
-kept in `RAGTIME_DATA_DIR`, separate from standalone Radio Arcade.
-
-## Two-station desktop mock (four windows, no RF)
+## Two-station mock (native tabs or four windows, no RF)
 
 From the Radio Arcade checkout on a Linux desktop:
 
@@ -43,6 +45,15 @@ python3 scripts/ragtime_two_station.py start
 python3 scripts/ragtime_two_station.py status
 python3 scripts/ragtime_two_station.py stop
 ```
+
+For the **native tabs** layout (two Ragtime windows, embedded Radio Arcade):
+
+```sh
+python3 scripts/ragtime_two_station.py start --native-tabs
+```
+
+If you compiled a separate Ragtime checkout/build with the port-offset patch,
+add `--build-dir /path/to/ragtime/build-arcade-native` to `start`.
 
 The launcher uses a private set of settings and App 1 plugin files under
 `~/.local/state/radio-arcade/ragtime-two-station`. It launches a fake-air
@@ -53,7 +64,7 @@ connects to a real Data2G host or radio and does not change your normal
 Ragtime configuration.
 
 The Ragtime fake-air backend needs the `--port-offset` option (in Ragtime's
-`feat/fake-air-port-offset` branch). The default offset 400 uses localhost
+`feat/fake-air-port-offset` branch, rebased onto upstream `main`). The default offset 400 uses localhost
 KISS/commands `8500/8700` and `8510/8710` so it can run beside a normal
 fake-air bench on the original ports. Another offset may be selected with
 `--port-offset N`; occupied ports cause a safe startup failure.
@@ -90,8 +101,11 @@ For an impaired link, add `--loss 15`. For extra fake stations, use
 settings/database history for another run. Closing the game window doesn't
 terminate its owning Ragtime process; use `stop` when finished.
 
-To play: the station A Ragtime callsign menu can invite station B to a game,
-then accept in B's Radio Arcade window or Ragtime's station menu. Ragtime owns
+To play: use **Radio Arcade → New game...** in the native Ragtime tab (or
+station A's Ragtime callsign menu) to invite station B. Station B can accept
+from its Arcade lobby, game tab, full window or Ragtime's station menu. Native
+Tic-tac-toe and Connect Four boards send moves only on a deliberate click on
+an available square/column during the player's turn. Ragtime owns
 PTT, airtime scheduling, and connection/session state; the game window uses
 the same Radio Arcade engine, not a second KISS socket.
 
@@ -101,7 +115,7 @@ From the Radio Arcade checkout, with Ragtime's SDK on the import path:
 
 ```sh
 PYTHONPATH=../ragtime/plugins/python:. python3 -m unittest discover -s tests \
-  -p test_ragtime_integration.py -v
+  -p 'test_ragtime*.py' -v
 ```
 
 The tests pair two `FakeRagtime` stations to exchange invitations, moves,
@@ -111,7 +125,11 @@ pipes. A real-radio field test remains separate and opt-in.
 
 ## Capabilities
 
-- Ragtime callsign menu: open window, invite to six installed games, ask the
+- Native Ragtime tabs: Games lobby, invitation acceptance, per-table chat,
+  readiness/sync/status actions, and mouse-driven Tic-tac-toe and Connect Four.
+- Existing full desktop/browser game UI remains available for advanced games,
+  preserving their specialized controls without duplicating their rules.
+- Ragtime callsign menu: open game lobby, invite to six installed games, ask the
   operator to start a Ragtime ragchew.
 - Shared Radio Arcade engine: turns, sessions, two-player and hosted tables,
   chat, persistence, application ACK/retry, and game recovery.

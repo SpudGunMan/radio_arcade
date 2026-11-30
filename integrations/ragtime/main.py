@@ -19,7 +19,9 @@ def main():
     # Explicitly opt in only for the no-RF two-station bench. Normal Ragtime
     # starts with the game window hidden until the operator chooses it.
     if os.environ.get("RAGTIME_ARCADE_AUTO_SHOW") == "1":
-        plugin.on_ready(lambda: plugin.after(0.5, bridge.raise_window))
+        plugin.on_ready(lambda: plugin.after(0.5, bridge.raise_full_window))
+    if os.environ.get("RAGTIME_ARCADE_NATIVE_FOCUS") == "1":
+        plugin.on_ready(lambda: plugin.after(0.5, bridge.tabs.show_lobby))
     # The plugin's stdout belongs to JSON-RPC. Do not print to it.
     if sys.platform in ("win32", "darwin") or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
         try:

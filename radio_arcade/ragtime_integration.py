@@ -349,6 +349,8 @@ class RagtimeArcade:
         self.qt_app = None
         self._last_note = 0.0
         self._station_menus = {}
+        from .ragtime_tabs import NativeArcadeTabs
+        self.tabs = NativeArcadeTabs(plugin, self)
         plugin.on_ready(self._ready)
         plugin.on_message(lambda message: self.transport.received(message))
         plugin.on_transport(self._transport)
@@ -372,6 +374,7 @@ class RagtimeArcade:
             {"id": "ragchew", "label": "Ask for a ragchew", "needs": "broadcast"},
         ])
         self._create_engine()
+        self.tabs.ready()
 
     def _create_engine(self):
         if not self.plugin.call:
@@ -440,6 +443,7 @@ class RagtimeArcade:
             return
         if event.name in ("invitation", "session_updated"):
             self.plugin.call_soon(self._refresh_station_menus)
+        self.plugin.call_soon(self.tabs.changed, event.session, event.name)
         if event.name == "session_updated":
             return
         def note():
@@ -504,6 +508,7 @@ class RagtimeArcade:
         self._close_engine()
         self._station_menus.clear()
         self._create_engine()
+        self.tabs.station_changed()
 
     def _session(self, state, partner, params):
         self.transport._drain()
@@ -517,7 +522,7 @@ class RagtimeArcade:
         elif item.startswith(("game:", "accept:", "sync:")) and call and self.engine:
             try:
                 if item.startswith("game:"):
-                    self.engine.create_game(item.split(":", 1)[1], peer=call)
+                    sid = self.engine.create_game(item.split(":", 1)[1], peer=call)
                 else:
                     sid = item.split(":", 1)[1]
                     row = self.engine.session(sid)
@@ -527,7 +532,8 @@ class RagtimeArcade:
                         self.engine.accept_invite(sid)
                     else:
                         self.engine.request_sync(sid)
-                self.raise_window()
+                if not self.tabs.show_game(sid):
+                    self.raise_full_window()
             except (ValueError, KeyError, OSError) as exc:
                 self.plugin.log("Radio Arcade menu action failed", call, exc)
 
@@ -585,6 +591,12 @@ class RagtimeArcade:
         return True
 
     def raise_window(self):
+        if self.tabs.show_lobby():
+            self.plugin.operator_active()
+            return
+        self.raise_full_window()
+
+    def raise_full_window(self):
         self.plugin.operator_active()
         if self.qt_app is not None and (self.window is not None or self._open_qt()):
             self.window.show()

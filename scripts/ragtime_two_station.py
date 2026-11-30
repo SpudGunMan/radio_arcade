@@ -281,10 +281,11 @@ def tile_windows(env: dict, data: dict) -> int:
             if title == expected and (required_pid is None or str(required_pid) == pid):
                 found[name] = wid
     box_width = max(360, width // 2 - 16)
-    box_height = max(400, height // 2 - 55)
+    box_height = (max(400, height - 72) if data.get("native_tabs")
+                  else max(400, height // 2 - 55))
     for name, wid in found.items():
         col = 1 if name.endswith("-b") else 0
-        row = 1 if name.startswith("arcade-") else 0
+        row = 1 if name.startswith("arcade-") and not data.get("native_tabs") else 0
         x = col * (width // 2) + 8
         y = row * (height // 2) + 27
         subprocess.run(["wmctrl", "-ir", wid, "-b", "remove,maximized_vert,maximized_horz"],
@@ -297,8 +298,9 @@ def tile_windows(env: dict, data: dict) -> int:
 def start(args):
     directory = args.state_dir.expanduser().resolve()
     ragtime = args.ragtime.expanduser().resolve()
-    fake_binary = ragtime / "build/tests/ragtime_fake_air"
-    app_binary = ragtime / "build/app/ragtime"
+    build_dir = args.build_dir.expanduser().resolve() if args.build_dir else ragtime / "build"
+    fake_binary = build_dir / "tests/ragtime_fake_air"
+    app_binary = build_dir / "app/ragtime"
     if not fake_binary.is_file() or not app_binary.is_file():
         raise RuntimeError("Build Ragtime first (including tests/ragtime_fake_air): " + str(ragtime))
     calls = (args.call_a.upper(), args.call_b.upper())
@@ -335,14 +337,17 @@ def start(args):
             ensure_mock_fast_mode(p)
         plugin = install_plugin(directory, ragtime)
         env = os.environ.copy()
-        env["RAGTIME_ARCADE_AUTO_SHOW"] = "0" if args.no_auto_show else "1"
+        env["RAGTIME_ARCADE_AUTO_SHOW"] = "0" if args.no_auto_show or args.native_tabs else "1"
+        if args.native_tabs:
+            env["RAGTIME_ARCADE_NATIVE_FOCUS"] = "1"
         if args.debug:
             env["RAGTIME_ARCADE_DEBUG"] = "1"
         env["RAGTIME_ARCADE_MOCK_LAYOUT"] = "1"
         env["PYTHONUNBUFFERED"] = "1"
         data = {"version": 1, "ragtime": str(ragtime), "plugin": str(plugin),
                 "calls": list(calls), "processes": [], "started": time.time(),
-                "headless": args.headless, "port_offset": args.port_offset}
+                "headless": args.headless, "port_offset": args.port_offset,
+                "native_tabs": args.native_tabs, "build_dir": str(build_dir)}
         save_state(directory, data)
         try:
             configure_graphics(env, args.headless, directory, data)
@@ -368,7 +373,9 @@ def start(args):
         print("Station B:", calls[1], f"Ragtime KISS {selected_ports[2]} / commands {selected_ports[3]}")
         print("App 1 plugin:", plugin)
         print("Display:", data["display"], "(virtual)" if args.headless else "(desktop)")
-        print("Window layout:", data.get("tiled_windows", 0), "of 4 windows tiled (X11 only)")
+        print("Window layout:", data.get("tiled_windows", 0), "of",
+              2 if args.native_tabs or args.no_auto_show else 4,
+              "windows tiled (X11 only)")
         print("Logs:", directory / "logs")
         print("Stop with: python3", Path(__file__), "stop --state-dir", directory)
 
@@ -424,6 +431,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description="Launch two fully isolated Ragtime + Radio Arcade mock stations")
     p.add_argument("action", nargs="?", choices=("start", "stop", "status"), default="start")
     p.add_argument("--ragtime", type=Path, default=DEFAULT_RAGTIME)
+    p.add_argument("--build-dir", type=Path, help="Ragtime build directory (default RAGTIME/build)")
     p.add_argument("--state-dir", type=Path, default=DEFAULT_STATE)
     p.add_argument("--call-a", default="AG7SU")
     p.add_argument("--call-b", default="K7ABC")
@@ -433,6 +441,7 @@ def main(argv=None):
                    help="shift all fake-air ports (default: 400, keeps PixelQSO mock separate)")
     p.add_argument("--headless", action="store_true", help="use private Xvfb virtual display")
     p.add_argument("--no-auto-show", action="store_true", help="leave Radio Arcade windows closed initially")
+    p.add_argument("--native-tabs", action="store_true", help="show Arcade in Ragtime native tabs, not extra Qt windows")
     p.add_argument("--debug", action="store_true", help="write plugin transport debug trace to each station's data directory")
     p.add_argument("--smoke-seconds", type=float, help="check health then stop after N seconds")
     args = p.parse_args(argv)

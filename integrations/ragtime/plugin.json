@@ -6,7 +6,7 @@
   "app": 1,
   "run": ["python3", "main.py"],
   "start": "with_ragtime",
-  "uses": ["broadcast", "session", "menu"],
+  "uses": ["broadcast", "session", "menu", "tabs"],
   "seals": false,
   "url": "https://github.com/tcarwash/radio_arcade"
 }
