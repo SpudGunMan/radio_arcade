@@ -1,13 +1,16 @@
 """No-RF Ragtime App 1 bridge tests using Ragtime's FakeRagtime."""
+
 from __future__ import annotations
 
-import os
 import tempfile
 import unittest
-from pathlib import Path
 
-from radio_arcade.ragtime_integration import (MAX_FRAME, Reassembler,
-                                               RagtimeArcade, fragment)
+from radio_arcade.ragtime_integration import (
+    MAX_FRAME,
+    Reassembler,
+    RagtimeArcade,
+    fragment,
+)
 from radio_arcade.wire import Kind, Packet, encode
 
 try:
@@ -50,7 +53,9 @@ class FragmentTests(unittest.TestCase):
         self.assertIsNone(rx.receive("A", parts[1]))  # invalid digest
 
 
-@unittest.skipUnless(Plugin is not None, "install Ragtime Python SDK or put it on PYTHONPATH")
+@unittest.skipUnless(
+    Plugin is not None, "install Ragtime Python SDK or put it on PYTHONPATH"
+)
 class FakeAirTests(unittest.TestCase):
     def setUp(self):
         self.temp_a = tempfile.TemporaryDirectory()
@@ -59,8 +64,8 @@ class FakeAirTests(unittest.TestCase):
         self.addCleanup(self.temp_b.cleanup)
         self.a = FakeRagtime(call="AG7SU", app=1, room_broadcast=225)
         self.b = FakeRagtime(call="K7ABC", app=1, room_broadcast=225)
-        self.pa = Plugin(app=1, name="Radio Arcade", version="0.2.3", max_data=240)
-        self.pb = Plugin(app=1, name="Radio Arcade", version="0.2.3", max_data=240)
+        self.pa = Plugin(app=1, name="Radio Arcade", version="0.3.0", max_data=240)
+        self.pb = Plugin(app=1, name="Radio Arcade", version="0.3.0", max_data=240)
         self.aa = RagtimeArcade(self.pa, data_dir=self.temp_a.name, enable_web=False)
         self.ab = RagtimeArcade(self.pb, data_dir=self.temp_b.name, enable_web=False)
         self.a.attach(self.pa)
@@ -86,8 +91,12 @@ class FakeAirTests(unittest.TestCase):
         self.assertEqual(self.a.sent[0].path, "broadcast")
         self.assertTrue(any("invited" in x[1] for x in self.b.notes))
         self.assertIn("AG7SU", self.ab._station_menus or {})
-        self.assertTrue(any(item["id"].startswith("accept:")
-                            for item in self.ab._station_menus["AG7SU"]))
+        self.assertTrue(
+            any(
+                item["id"].startswith("accept:")
+                for item in self.ab._station_menus["AG7SU"]
+            )
+        )
 
     def test_accept_from_station_menu(self):
         self.a.invoke_menu("game:tic-tac-toe", "K7ABC")
@@ -168,8 +177,13 @@ class FakeAirTests(unittest.TestCase):
         sid = self.ab.engine.sessions()[0]["id"]
         before = (len(self.a.sent), len(self.b.sent))
         self.assertNotIn("game:" + sid, self.ab.tabs.opened)
-        self.b.open_notice(notice.data, sender="AG7SU", to="K7ABC",
-                           path="session", notice=notice.notice)
+        self.b.open_notice(
+            notice.data,
+            sender="AG7SU",
+            to="K7ABC",
+            path="session",
+            notice=notice.notice,
+        )
         pump(self.a, self.b)
         self.assertIn("game:" + sid, self.ab.tabs.opened)
         self.assertEqual((len(self.a.sent), len(self.b.sent)), before)
@@ -203,9 +217,11 @@ class FakeAirTests(unittest.TestCase):
 
         def request(origin):
             req = urllib.request.Request(
-                base + "/api/settings", data=b"{}",
+                base + "/api/settings",
+                data=b"{}",
                 headers={"Content-Type": "application/json", "Origin": origin},
-                method="POST")
+                method="POST",
+            )
             try:
                 with urllib.request.urlopen(req, timeout=3) as response:
                     return response.status, json.loads(response.read())
@@ -220,7 +236,9 @@ class FakeAirTests(unittest.TestCase):
         with urllib.request.urlopen(base + "/api/state", timeout=3) as response:
             self.assertEqual(response.status, 200)
             self.assertEqual(json.loads(response.read())["callsign"], "AG7SU")
-        req = urllib.request.Request(base + "/api/state", headers={"Host": "hostile.example"})
+        req = urllib.request.Request(
+            base + "/api/state", headers={"Host": "hostile.example"}
+        )
         with self.assertRaises(urllib.error.HTTPError) as exc:
             urllib.request.urlopen(req, timeout=3)
         self.assertEqual(exc.exception.code, 403)

@@ -3,12 +3,13 @@
 ## Ragtime plugin integration (App 1)
 
 Radio Arcade runs as a **Ragtime plugin** on Ragtime's current `main` branch,
-with integrated native game tabs (Tic-tac-toe, Connect Four, table chat and
-invitations) and the full Qt/browser UI available for advanced games. Ragtime
-manages the Data2G radio, session lifecycle, airtime and safety; Arcade
-supplies games, turn/commit logic,
-chat, synchronization, the Qt game window, and a local browser fallback.
-The callsign menu can invite a station directly.
+with a native dashboard, game library, filterable table list, individual game
+tabs, move history, guides and table chat. Tic-tac-toe, Connect Four, Nim,
+Hexxagon and Signal Siege have playable native Ragtime boards and controls;
+games with more specialized interfaces retain the optional Qt/browser UI.
+Ragtime manages the Data2G radio, session lifecycle, airtime and safety;
+Arcade supplies games, turn/commit logic, chat and synchronization. The
+callsign menu can invite a station directly.
 
 **Install from source, using Ragtime's native Plugins UI:** Clone this
 repository, then in Ragtime select **Settings > Plugins > Install plugin...**
@@ -18,8 +19,8 @@ engine, assets, and Ragtime Python SDK. No separate Ragtime source checkout,
 pip installation, or preparation command is required.
 
 **Install without cloning:** Download the
-[Linux/macOS plugin ZIP](https://github.com/tcarwash/radio_arcade/releases/download/ragtime-plugin-v0.2.3/radio-arcade-ragtime-0.2.3.zip)
-or the [Windows plugin ZIP](https://github.com/tcarwash/radio_arcade/releases/download/ragtime-plugin-v0.2.3/radio-arcade-ragtime-0.2.3-windows.zip).
+[Linux/macOS plugin ZIP](https://github.com/tcarwash/radio_arcade/releases/download/ragtime-plugin-v0.3.0/radio-arcade-ragtime-0.3.0.zip)
+or the [Windows plugin ZIP](https://github.com/tcarwash/radio_arcade/releases/download/ragtime-plugin-v0.3.0/radio-arcade-ragtime-0.3.0-windows.zip).
 Choose the downloaded ZIP in the **same Ragtime installation dialog**.
 Python 3.10+ is required. The full Qt game window is optional; native
 Ragtime tabs work without PySide6. In Ragtime builds with PR #229,

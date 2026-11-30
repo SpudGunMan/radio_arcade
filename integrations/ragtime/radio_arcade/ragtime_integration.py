@@ -19,7 +19,7 @@ import webbrowser
 from .service import ArcadeService, station_name
 from .settings import Settings
 from .store import SessionStore
-from .wire import CompactFrame, Packet, decode
+from .wire import Packet, decode
 
 APP_ID = 1
 # Invalid as a v6 compact frame: its second byte is always <= 15.
@@ -412,18 +412,17 @@ class RagtimeArcade:
         plugin.on_shutdown(self.shutdown)
 
     def _ready(self):
+        self._create_engine()
+        games = []
+        if self.engine:
+            games = [{"id": "game:" + info.key, "label": info.name}
+                     for info in self.engine.catalog()
+                     if info.max_players >= 2 and info.clients]
         self.plugin.set_menu([
             {"id": "open", "label": "Open Radio Arcade"},
-            {"id": "invite", "label": "Invite to a game", "needs": "any", "items": [
-                {"id": "game:tic-tac-toe", "label": "Tic-tac-toe"},
-                {"id": "game:connect-four", "label": "Connect Four"},
-                {"id": "game:nim", "label": "Nim"},
-                {"id": "game:open-word-tiles", "label": "Open Word Tiles"},
-                {"id": "game:battleship-classic", "label": "Battleship"},
-                {"id": "game:scorched-earth", "label": "Scorched Earth"}]},
+            {"id": "invite", "label": "Invite to a game", "needs": "any", "items": games},
             {"id": "ragchew", "label": "Ask for a ragchew", "needs": "broadcast"},
         ])
-        self._create_engine()
         self.tabs.ready()
 
     def _create_engine(self):

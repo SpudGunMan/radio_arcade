@@ -3,14 +3,16 @@
 Ragtime plugin API v1, **App number 1**. Ragtime alone owns Data2G, the
 radio, PTT, CW identification, gear, budgets and whether the plugin may send.
 
-On current Ragtime `main`, Radio Arcade opens as a **native plugin tab** inside
-Ragtime: the Games lobby lists active tables and invitations, and each table
-can open in its own tab with status, chat, and action controls. Tic-tac-toe and
-Connect Four have playable canvases (mouse-to-move) within Ragtime. Games with
-specialized interfaces use **Full UI** to open the existing Qt desktop window
-or localhost browser interface. Old Ragtime builds without plugin tabs fall
-back to that same desktop/browser frontend. All views share the existing v6
-game engine; the plugin never opens Data2G itself.
+On current Ragtime `main`, Radio Arcade opens as a **native plugin experience**
+inside Ragtime. The lobby has a dashboard, game library, filterable tables,
+invitation and history views, and quick-start game cards. Each session has its
+own tab with a consistent overview, move history, table chat, how-to-play guide,
+and contextual actions. Tic-tac-toe, Connect Four, Nim, Hexxagon and Signal
+Siege have playable native boards and controls. More specialized games use
+**Full UI** to open the existing Qt desktop window or localhost browser
+interface. Old Ragtime builds without plugin tabs fall back to that same
+desktop/browser frontend. All views share the existing v6 game engine; the
+plugin never opens Data2G itself.
 
 **Ragtime PR #229 (notice links):** On Ragtime builds supporting
 `notice.opened`, clicking **Radio Arcade** after a game-invitation notice
@@ -39,10 +41,10 @@ or SDK setup is needed. The radio and modem remain owned by Ragtime.
 ## Install from a downloadable ZIP (no source checkout)
 
 Download an archive from the
-[Radio Arcade Ragtime plugin release](https://github.com/tcarwash/radio_arcade/releases/tag/ragtime-plugin-v0.2.3):
+[Radio Arcade Ragtime plugin release](https://github.com/tcarwash/radio_arcade/releases/tag/ragtime-plugin-v0.3.0):
 
-- **Linux/macOS:** `radio-arcade-ragtime-0.2.3.zip` (`python3`)
-- **Windows:** `radio-arcade-ragtime-0.2.3-windows.zip` (`py -3`)
+- **Linux/macOS:** `radio-arcade-ragtime-0.3.0.zip` (`python3`)
+- **Windows:** `radio-arcade-ragtime-0.3.0-windows.zip` (`py -3`)
 
 Use the **same** Ragtime **Settings > Plugins > Install plugin...** dialog to
 select the release ZIP and enable it. The ZIP is built from the exact source

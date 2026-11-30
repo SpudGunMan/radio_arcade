@@ -1,4 +1,5 @@
 """Ragtime-native Radio Arcade UI, exercised against Ragtime's real RPC fake."""
+
 import tempfile
 import unittest
 
@@ -18,10 +19,17 @@ class GeometryTests(unittest.TestCase):
         self.assertIsNotNone(g)
         x, y, size, _, _ = g
         board = {"cells": [" "] * 9}
-        self.assertEqual(grid_action("tic-tac-toe", board, g, x + size / 2, y + size / 2), b"\x00")
-        self.assertEqual(grid_action("tic-tac-toe", board, g, x + 2.5 * size, y + 2.5 * size), b"\x08")
+        self.assertEqual(
+            grid_action("tic-tac-toe", board, g, x + size / 2, y + size / 2), b"\x00"
+        )
+        self.assertEqual(
+            grid_action("tic-tac-toe", board, g, x + 2.5 * size, y + 2.5 * size),
+            b"\x08",
+        )
         board["cells"][0] = "X"
-        self.assertIsNone(grid_action("tic-tac-toe", board, g, x + size / 2, y + size / 2))
+        self.assertIsNone(
+            grid_action("tic-tac-toe", board, g, x + size / 2, y + size / 2)
+        )
         self.assertIsNone(grid_action("tic-tac-toe", board, g, x - 1, y))
         self.assertIsNone(grid_action("tic-tac-toe", board, g, x + 3 * size, y))
         self.assertIsNone(grid_action("nim", board, g, x + size / 2, y + size / 2))
@@ -30,9 +38,13 @@ class GeometryTests(unittest.TestCase):
         g = grid_geometry(600, 570, 7, 6)
         x, y, size, _, _ = g
         board = {"cells": [" "] * 42}
-        self.assertEqual(grid_action("connect-four", board, g, x + 3.5 * size, y + size), b"\x03")
+        self.assertEqual(
+            grid_action("connect-four", board, g, x + 3.5 * size, y + size), b"\x03"
+        )
         board["cells"][3] = "X"
-        self.assertIsNone(grid_action("connect-four", board, g, x + 3.5 * size, y + size))
+        self.assertIsNone(
+            grid_action("connect-four", board, g, x + 3.5 * size, y + size)
+        )
         self.assertIsNone(grid_action("connect-four", {"cells": []}, g, x, y))
         self.assertIsNone(grid_geometry(100, 100, 7, 6))
 
@@ -48,8 +60,8 @@ class NativeTabTests(unittest.TestCase):
         self.addCleanup(self.temp_b.cleanup)
         self.a = FakeRagtime(call="AG7SU", app=1)
         self.b = FakeRagtime(call="K7ABC", app=1)
-        self.pa = Plugin(app=1, name="Radio Arcade", version="0.2.3", max_data=240)
-        self.pb = Plugin(app=1, name="Radio Arcade", version="0.2.3", max_data=240)
+        self.pa = Plugin(app=1, name="Radio Arcade", version="0.3.0", max_data=240)
+        self.pb = Plugin(app=1, name="Radio Arcade", version="0.3.0", max_data=240)
         self.aa = RagtimeArcade(self.pa, data_dir=self.temp_a.name, enable_web=False)
         self.ab = RagtimeArcade(self.pb, data_dir=self.temp_b.name, enable_web=False)
         self.a.attach(self.pa)
@@ -80,6 +92,9 @@ class NativeTabTests(unittest.TestCase):
         self.assertIn("game:" + sid, self.b.tabs)
         self.b.control("game:" + sid, "accept")
         pump(self.a, self.b)
+        if self.aa.engine.session(sid)["status"] == "lobby":
+            self.a.control("game:" + sid, "start")
+            pump(self.a, self.b)
         self.assertEqual(self.aa.engine.session(sid)["status"], "active")
         self.assertEqual(self.ab.engine.session(sid)["status"], "active")
 
@@ -138,7 +153,12 @@ class NativeTabTests(unittest.TestCase):
         pump(self.a, self.b)
         self.a.control(tab, "send-chat")
         pump(self.a, self.b)
-        self.assertTrue(any("hello from native tab" in m["body"] for m in self.ab.engine.chat_history(sid)))
+        self.assertTrue(
+            any(
+                "hello from native tab" in m["body"]
+                for m in self.ab.engine.chat_history(sid)
+            )
+        )
         self.a.close_tab(tab)
         pump(self.a, self.b)
         self.assertNotIn(tab, self.a.tabs)
@@ -155,8 +175,13 @@ class NativeTabTests(unittest.TestCase):
         before = (len(self.a.sent), len(self.b.sent))
 
         # A received note's Radio Arcade link selects the incoming table.
-        self.b.open_notice(outgoing.data, sender="AG7SU", to="K7ABC",
-                           notice=outgoing.notice, path=outgoing.path)
+        self.b.open_notice(
+            outgoing.data,
+            sender="AG7SU",
+            to="K7ABC",
+            notice=outgoing.notice,
+            path=outgoing.path,
+        )
         pump(self.a, self.b)
         self.assertIn(tab, self.b.tabs)
 
@@ -164,8 +189,9 @@ class NativeTabTests(unittest.TestCase):
         self.a.close_tab(tab)
         pump(self.a, self.b)
         self.assertNotIn(tab, self.a.tabs)
-        self.a.open_notice(outgoing.data, sender="AG7SU", to="K7ABC",
-                           notice=outgoing.notice, ours=True)
+        self.a.open_notice(
+            outgoing.data, sender="AG7SU", to="K7ABC", notice=outgoing.notice, ours=True
+        )
         pump(self.a, self.b)
         self.assertIn(tab, self.a.tabs)
         self.assertEqual((len(self.a.sent), len(self.b.sent)), before)
@@ -176,19 +202,36 @@ class NativeTabTests(unittest.TestCase):
         sid = self._invite()
         before = len(self.b.sent)
         known = self.ab.engine.session(sid)
-        good = Packet(known["game_id"], Kind.INVITE, int(sid, 16), 1, 0,
-                      "AG7SU", "K7ABC")
+        good = Packet(
+            known["game_id"], Kind.INVITE, int(sid, 16), 1, 0, "AG7SU", "K7ABC"
+        )
         bogus = [
             b"\x00",  # invalid compact packet
             b"not an Arcade record",
-            encode(Packet(good.game, good.kind, good.session + 1, 1, 0,
-                          good.source, good.destination)),  # session unknown
-            encode(Packet(255, good.kind, good.session, 1, 0,
-                          good.source, good.destination)),  # different game
-            encode(Packet(good.game, good.kind, good.session, 1, 0,
-                          "N0EVIL", good.destination)),  # forged inner sender
-            encode(Packet(good.game, good.kind, good.session, 1, 0,
-                          good.source, "N0EVIL")),  # wrong target
+            encode(
+                Packet(
+                    good.game,
+                    good.kind,
+                    good.session + 1,
+                    1,
+                    0,
+                    good.source,
+                    good.destination,
+                )
+            ),  # session unknown
+            encode(
+                Packet(
+                    255, good.kind, good.session, 1, 0, good.source, good.destination
+                )
+            ),  # different game
+            encode(
+                Packet(
+                    good.game, good.kind, good.session, 1, 0, "N0EVIL", good.destination
+                )
+            ),  # forged inner sender
+            encode(
+                Packet(good.game, good.kind, good.session, 1, 0, good.source, "N0EVIL")
+            ),  # wrong target
             encode_compact(Kind.ACTION, good.session, 1, 0, b"\x00"),
         ]
         for record in bogus:
@@ -202,11 +245,21 @@ class NativeTabTests(unittest.TestCase):
     def test_fragmented_invitation_notice_uses_first_record_header(self):
         sid = self._invite()
         row = self.ab.engine.session(sid)
-        base = encode(Packet(row["game_id"], Kind.INVITE, int(sid, 16),
-                             1, 0, "AG7SU", "K7ABC"))
-        record = encode(Packet(row["game_id"], Kind.INVITE, int(sid, 16),
-                               1, 0, "AG7SU", "K7ABC",
-                               b"x" * (MAX_FRAME - len(base))))
+        base = encode(
+            Packet(row["game_id"], Kind.INVITE, int(sid, 16), 1, 0, "AG7SU", "K7ABC")
+        )
+        record = encode(
+            Packet(
+                row["game_id"],
+                Kind.INVITE,
+                int(sid, 16),
+                1,
+                0,
+                "AG7SU",
+                "K7ABC",
+                b"x" * (MAX_FRAME - len(base)),
+            )
+        )
         parts = fragment(record, 72)
         self.assertGreater(len(parts), 1)
         self.b.open_notice(parts[1], sender="AG7SU", to="K7ABC")
@@ -217,6 +270,140 @@ class NativeTabTests(unittest.TestCase):
         self.assertIn("game:" + sid, self.b.tabs)
         self.assertEqual(self.b.errors, [])
 
+    def test_lobby_dashboard_library_and_quick_start(self):
+        layout = self.a.tabs["arcade"]
+        invite_menu = next(item for item in self.a.menu if item["id"] == "invite")
+        menu_games = {item["id"] for item in invite_menu["items"]}
+        self.assertIn("game:hexxagon", menu_games)
+        self.assertIn("game:signal-siege", menu_games)
+        self.assertIn("game:sea-warfare", menu_games)
+        self.assertIsNotNone(layout.get("canvas"))
+        self.assertEqual(self.a.find_control("arcade", "filter")["kind"], "choice")
+        self.assertEqual(self.a.find_control("arcade", "sessions")["kind"], "table")
+        self.a.paint("arcade", width=900, height=620)
+        cards = self.aa.tabs.home_hitboxes["arcade"]
+        self.assertGreaterEqual(len(cards), 6)
+        x, y, w, h, game = cards[0]
+        self.a.pointer("arcade", "down", x + w / 2, y + h / 2)
+        pump(self.a, self.b)
+        self.assertEqual(len(self.a.asks), 1)
+        self.a.answer_ask({"peer": "K7ABC"})
+        pump(self.a, self.b)
+        self.assertEqual(
+            self.aa.engine.sessions()[0]["game_id"],
+            1
+            if game == "tic-tac-toe"
+            else next(g.game_id for g in self.aa.engine.catalog() if g.key == game),
+        )
+
+        self.a.control("arcade", "lobby-view", "games")
+        pump(self.a, self.b)
+        game_table = self.a.find_control("arcade", "games")
+        self.assertEqual(game_table["kind"], "table")
+        self.assertIn("signal-siege", [r["id"] for r in game_table["rows"]])
+        self.assertIn("hexxagon", [r["id"] for r in game_table["rows"]])
+
+    def test_lobby_dashboard_stays_inside_narrow_canvas(self):
+        self.a.paint("arcade", width=360, height=480)
+        cards = self.aa.tabs.home_hitboxes["arcade"]
+        self.assertTrue(cards)
+        for x, y, width, height, _game in cards:
+            self.assertGreaterEqual(x, 0)
+            self.assertGreaterEqual(y, 0)
+            self.assertLessEqual(x + width, 360)
+            self.assertLessEqual(y + height, 480)
+
+    def test_native_nim_board_and_slider_action(self):
+        sid = self._invite("nim")
+        self._accept(sid)
+        tab = "game:" + sid
+        ops = self.a.paint(tab, width=720, height=560)
+        self.assertTrue(any(op[0] == "circle" or op[0] == "ellipse" for op in ops))
+        hit = self.aa.tabs.hitboxes[tab]
+        x, y, w, h = hit["rects"][1]
+        self.a.pointer(tab, "down", x + w / 2, y + h / 2)
+        pump(self.a, self.b)
+        slider = self.a.find_control(tab, "nim-amount")
+        self.assertEqual(slider["kind"], "slider")
+        self.a.control(tab, "nim-amount", 2, "done")
+        self.a.control(tab, "nim-take")
+        pump(self.a, self.b)
+        for bridge in (self.aa, self.ab):
+            row = bridge.engine.session(sid)
+            self.assertEqual(row["revision"], 1)
+            self.assertEqual(row["view"]["piles"], [1, 1, 5, 7])
+        self.assertEqual(self.a.errors, [])
+
+    def test_native_hexxagon_board_selects_and_moves(self):
+        sid = self._invite("hexxagon")
+        self._accept(sid)
+        tab = "game:" + sid
+        ops = self.a.paint(tab, width=820, height=640)
+        self.assertTrue(any(op[0] == "polygon" for op in ops))
+        hit = self.aa.tabs.hitboxes[tab]
+        source, target = hit["legal"][0]
+        sx, sy = hit["centres"][source]
+        tx, ty = hit["centres"][target]
+        self.a.pointer(tab, "down", sx, sy)
+        pump(self.a, self.b)
+        self.assertEqual(self.aa.tabs.hex_source[tab], source)
+        self.a.pointer(tab, "down", tx, ty)
+        pump(self.a, self.b)
+        self.assertEqual(self.aa.engine.session(sid)["revision"], 1)
+        self.assertEqual(self.ab.engine.session(sid)["revision"], 1)
+        self.assertNotIn(tab, self.aa.tabs.hex_source)
+        self.assertEqual(self.a.errors, [])
+
+    def test_native_signal_siege_card_controls(self):
+        sid = self._invite("signal-siege")
+        self._accept(sid)
+        tab = "game:" + sid
+        ops = self.a.paint(tab, width=820, height=560)
+        self.assertTrue(any(op[0] == "rect" for op in ops))
+        self.assertEqual(self.a.find_control(tab, "siege-card")["kind"], "choice")
+        before = self.aa.engine.session(sid)["view"]["boss_hp"]
+        self.a.control(tab, "siege-card", 0)
+        self.a.control(tab, "siege-target", 0)
+        self.a.control(tab, "siege-play")
+        pump(self.a, self.b)
+        self.assertEqual(self.aa.engine.session(sid)["revision"], 1)
+        self.assertEqual(self.aa.engine.session(sid)["view"]["boss_hp"], before - 3)
+        self.assertEqual(self.ab.engine.session(sid)["view"]["boss_hp"], before - 3)
+
+    def test_game_panels_expose_overview_moves_chat_and_guide(self):
+        sid = self._invite()
+        self._accept(sid)
+        self.aa.engine.legal_action(sid, b"\x00")
+        pump(self.a, self.b)
+        tab = "game:" + sid
+        self.a.control(tab, "panel", "moves")
+        pump(self.a, self.b)
+        self.assertEqual(self.a.find_control(tab, "move-history")["kind"], "table")
+        self.assertEqual(len(self.a.find_control(tab, "move-history")["rows"]), 1)
+        self.a.control(tab, "chat-input", "hello panel", "change")
+        pump(self.a, self.b)
+        self.a.control(tab, "send-chat")
+        pump(self.a, self.b)
+        self.a.control(tab, "panel", "chat")
+        pump(self.a, self.b)
+        self.assertIsNotNone(self.a.find_control(tab, "chat-history"))
+        self.a.control(tab, "panel", "guide")
+        pump(self.a, self.b)
+        self.assertIsNotNone(self.a.find_control(tab, "game-guide"))
+        self.a.control(tab, "panel", "overview")
+        pump(self.a, self.b)
+        self.assertEqual(self.a.find_control(tab, "players")["kind"], "table")
+
+    def test_lobby_filter_shows_received_invites(self):
+        sid = self._invite()
+        self.b.control("arcade", "filter", "invites")
+        pump(self.a, self.b)
+        table = self.b.find_control("arcade", "sessions")
+        self.assertEqual([r["id"] for r in table["rows"]], [sid])
+        self.b.control("arcade", "filter", "active")
+        pump(self.a, self.b)
+        self.assertEqual(self.b.find_control("arcade", "sessions")["rows"], [])
+
     def test_cancel_new_game_form_does_not_transmit(self):
         self.a.control("arcade", "new")
         pump(self.a, self.b)
@@ -224,6 +411,7 @@ class NativeTabTests(unittest.TestCase):
         pump(self.a, self.b)
         self.assertEqual(self.a.sent, [])
         self.assertEqual(self.aa.engine.sessions(), [])
+
 
 if __name__ == "__main__":
     unittest.main()
