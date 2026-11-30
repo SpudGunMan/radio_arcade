@@ -12,7 +12,29 @@ or localhost browser interface. Old Ragtime builds without plugin tabs fall
 back to that same desktop/browser frontend. All views share the existing v6
 game engine; the plugin never opens Data2G itself.
 
-## Install (working tree)
+## Install from a downloadable ZIP
+
+Download a ready-to-install archive from the
+[Radio Arcade Ragtime plugin release](https://github.com/tcarwash/radio_arcade/releases/tag/ragtime-plugin-v0.2.0):
+
+- **Linux/macOS:** `radio-arcade-ragtime-0.2.0.zip` (Python command `python3`)
+- **Windows:** `radio-arcade-ragtime-0.2.0-windows.zip` (Python Launcher command `py -3`)
+
+Install Python **3.10 or newer** and ensure the appropriate launcher is
+available in the environment from which Ragtime starts. In Ragtime, open
+**Settings > Plugins > Install plugin...**, choose the downloaded ZIP and
+enable **Radio Arcade**. The ZIP includes the game engine and assets,
+Ragtime's compatible Python SDK, and both projects' MIT licenses; there is
+no requirement to clone either repository or install a second modem host.
+Native Ragtime tabs need no GUI Python packages. The optional **Full UI**
+button opens a PySide6 window when available, or a localhost browser UI.
+
+When Ragtime reports a missing Python launcher, install Python 3.10+ and
+restart Ragtime so it can find the command. To update, install the newer ZIP
+over the existing plugin; saved tables remain in Ragtime's separate plugin
+data directory.
+
+## Install from a working tree (development)
 
 The installer copies the Ragtime Python SDK and Radio Arcade's engine, rules,
 web assets, and Qt frontend into Ragtime's plugin directory. It uses the Python
@@ -23,6 +45,16 @@ want the full native desktop window. The browser fallback requires no GUI deps.
 cd /storage5/dev/radio_arcade
 python3 integrations/ragtime/install.py --ragtime ../ragtime
 ```
+
+To build the same self-contained distribution ZIPs from source, run:
+
+```sh
+python3 scripts/build_ragtime_plugin.py --ragtime ../ragtime
+python3 scripts/build_ragtime_plugin.py --ragtime ../ragtime --platform windows
+```
+
+Files are written under `dist/`, with reproducible ordering and file dates.
+For deployment, use the release ZIP rather than a checkout-specific install.
 
 Optionally specify `--config /path/to/settings.json` to install beside a
 Ragtime `--config` file, or `--to /path/to/plugin/directory` for a test

@@ -10,9 +10,18 @@ supplies games, turn/commit logic,
 chat, synchronization, the Qt game window, and a local browser fallback.
 The callsign menu can invite a station directly.
 
-Install using `python3 integrations/ragtime/install.py --ragtime ../ragtime`
-and then enable Radio Arcade in Ragtime **Settings > Plugins**. For a no-RF
-two-station test with native tabs, run
+**Install in Ragtime (no source checkout needed):** Download the
+[Linux/macOS plugin ZIP](https://github.com/tcarwash/radio_arcade/releases/download/ragtime-plugin-v0.2.0/radio-arcade-ragtime-0.2.0.zip)
+or the [Windows plugin ZIP](https://github.com/tcarwash/radio_arcade/releases/download/ragtime-plugin-v0.2.0/radio-arcade-ragtime-0.2.0-windows.zip).
+With Python 3.10+ installed, open Ragtime **Settings > Plugins > Install
+plugin...**, select the ZIP, then enable **Radio Arcade**. No separate
+Radio Arcade or Ragtime source checkout is required; the archive includes
+Ragtime's Python plugin SDK. The full Qt game window is optional, and
+native Ragtime tabs work without PySide6.
+
+For development, install from a source checkout with
+`python3 integrations/ragtime/install.py --ragtime ../ragtime`.
+For a no-RF two-station test with native tabs, run
 `python3 scripts/ragtime_two_station.py start --native-tabs` (two Ragtime
 windows). Omit `--native-tabs` for the original four-window layout. Use `stop`
 when done. See
