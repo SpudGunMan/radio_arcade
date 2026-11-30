@@ -59,8 +59,8 @@ class FakeAirTests(unittest.TestCase):
         self.addCleanup(self.temp_b.cleanup)
         self.a = FakeRagtime(call="AG7SU", app=1, room_broadcast=225)
         self.b = FakeRagtime(call="K7ABC", app=1, room_broadcast=225)
-        self.pa = Plugin(app=1, name="Radio Arcade", version="0.2.2", max_data=240)
-        self.pb = Plugin(app=1, name="Radio Arcade", version="0.2.2", max_data=240)
+        self.pa = Plugin(app=1, name="Radio Arcade", version="0.2.3", max_data=240)
+        self.pb = Plugin(app=1, name="Radio Arcade", version="0.2.3", max_data=240)
         self.aa = RagtimeArcade(self.pa, data_dir=self.temp_a.name, enable_web=False)
         self.ab = RagtimeArcade(self.pb, data_dir=self.temp_b.name, enable_web=False)
         self.a.attach(self.pa)
@@ -156,6 +156,24 @@ class FakeAirTests(unittest.TestCase):
         self.assertGreater(len(self.a.sent), 0)
         self.assertEqual(self.a.sent[0].path, "session")
         self.assertEqual(len(self.ab.engine.sessions()), 1)
+
+    def test_session_notice_click_opens_existing_game_without_transmission(self):
+        """PR #229 also links plugin notices in Ragtime's Session tab."""
+        start_session(self.a, self.b, has_app=True)
+        pump(self.a, self.b)
+        self.a.invoke_menu("game:nim", "K7ABC")
+        pump(self.a, self.b)
+        notice = next(sent for sent in self.a.sent if sent.notice)
+        self.assertEqual(notice.path, "session")
+        sid = self.ab.engine.sessions()[0]["id"]
+        before = (len(self.a.sent), len(self.b.sent))
+        self.assertNotIn("game:" + sid, self.ab.tabs.opened)
+        self.b.open_notice(notice.data, sender="AG7SU", to="K7ABC",
+                           path="session", notice=notice.notice)
+        pump(self.a, self.b)
+        self.assertIn("game:" + sid, self.ab.tabs.opened)
+        self.assertEqual((len(self.a.sent), len(self.b.sent)), before)
+        self.assertEqual(self.b.errors, [])
 
     def test_spoofed_embedded_callsign_rejected(self):
         self.b.hear(packet(source="N0EVIL"), sender="AG7SU", to="K7ABC")

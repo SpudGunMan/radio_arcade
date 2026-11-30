@@ -3,7 +3,8 @@ import tempfile
 import unittest
 
 from radio_arcade.ragtime_tabs import grid_action, grid_geometry
-from radio_arcade.ragtime_integration import RagtimeArcade
+from radio_arcade.ragtime_integration import RagtimeArcade, fragment, MAX_FRAME
+from radio_arcade.wire import Packet, Kind, encode, encode_compact
 
 try:
     from ragtime_plugin import Plugin, FakeRagtime, pair, pump
@@ -47,8 +48,8 @@ class NativeTabTests(unittest.TestCase):
         self.addCleanup(self.temp_b.cleanup)
         self.a = FakeRagtime(call="AG7SU", app=1)
         self.b = FakeRagtime(call="K7ABC", app=1)
-        self.pa = Plugin(app=1, name="Radio Arcade", version="0.2.2", max_data=240)
-        self.pb = Plugin(app=1, name="Radio Arcade", version="0.2.2", max_data=240)
+        self.pa = Plugin(app=1, name="Radio Arcade", version="0.2.3", max_data=240)
+        self.pb = Plugin(app=1, name="Radio Arcade", version="0.2.3", max_data=240)
         self.aa = RagtimeArcade(self.pa, data_dir=self.temp_a.name, enable_web=False)
         self.ab = RagtimeArcade(self.pb, data_dir=self.temp_b.name, enable_web=False)
         self.a.attach(self.pa)
@@ -144,6 +145,77 @@ class NativeTabTests(unittest.TestCase):
         self.a.control("arcade", "sessions", sid, "open")
         pump(self.a, self.b)
         self.assertIn(tab, self.a.tabs)
+
+    def test_ragtime_notice_links_open_received_and_own_game_invites(self):
+        """PR #229's notice.opened carries the original App record bytes."""
+        sid = self._invite()
+        tab = "game:" + sid
+        self.assertNotIn(tab, self.b.tabs)
+        outgoing = next(sent for sent in self.a.sent if sent.notice)
+        before = (len(self.a.sent), len(self.b.sent))
+
+        # A received note's Radio Arcade link selects the incoming table.
+        self.b.open_notice(outgoing.data, sender="AG7SU", to="K7ABC",
+                           notice=outgoing.notice, path=outgoing.path)
+        pump(self.a, self.b)
+        self.assertIn(tab, self.b.tabs)
+
+        # Our own sent note reopens the table after the user closed its tab.
+        self.a.close_tab(tab)
+        pump(self.a, self.b)
+        self.assertNotIn(tab, self.a.tabs)
+        self.a.open_notice(outgoing.data, sender="AG7SU", to="K7ABC",
+                           notice=outgoing.notice, ours=True)
+        pump(self.a, self.b)
+        self.assertIn(tab, self.a.tabs)
+        self.assertEqual((len(self.a.sent), len(self.b.sent)), before)
+        self.assertEqual(self.a.errors, [])
+        self.assertEqual(self.b.errors, [])
+
+    def test_notice_unknown_spoofed_or_malformed_opens_only_lobby(self):
+        sid = self._invite()
+        before = len(self.b.sent)
+        known = self.ab.engine.session(sid)
+        good = Packet(known["game_id"], Kind.INVITE, int(sid, 16), 1, 0,
+                      "AG7SU", "K7ABC")
+        bogus = [
+            b"\x00",  # invalid compact packet
+            b"not an Arcade record",
+            encode(Packet(good.game, good.kind, good.session + 1, 1, 0,
+                          good.source, good.destination)),  # session unknown
+            encode(Packet(255, good.kind, good.session, 1, 0,
+                          good.source, good.destination)),  # different game
+            encode(Packet(good.game, good.kind, good.session, 1, 0,
+                          "N0EVIL", good.destination)),  # forged inner sender
+            encode(Packet(good.game, good.kind, good.session, 1, 0,
+                          good.source, "N0EVIL")),  # wrong target
+            encode_compact(Kind.ACTION, good.session, 1, 0, b"\x00"),
+        ]
+        for record in bogus:
+            self.b.open_notice(record, sender="AG7SU", to="K7ABC")
+        pump(self.a, self.b)
+        self.assertNotIn("game:" + sid, self.b.tabs)
+        self.assertIn("arcade", self.b.tabs)
+        self.assertEqual(len(self.b.sent), before)  # clicking never transmits
+        self.assertEqual(self.b.errors, [])
+
+    def test_fragmented_invitation_notice_uses_first_record_header(self):
+        sid = self._invite()
+        row = self.ab.engine.session(sid)
+        base = encode(Packet(row["game_id"], Kind.INVITE, int(sid, 16),
+                             1, 0, "AG7SU", "K7ABC"))
+        record = encode(Packet(row["game_id"], Kind.INVITE, int(sid, 16),
+                               1, 0, "AG7SU", "K7ABC",
+                               b"x" * (MAX_FRAME - len(base))))
+        parts = fragment(record, 72)
+        self.assertGreater(len(parts), 1)
+        self.b.open_notice(parts[1], sender="AG7SU", to="K7ABC")
+        pump(self.a, self.b)
+        self.assertNotIn("game:" + sid, self.b.tabs)
+        self.b.open_notice(parts[0], sender="AG7SU", to="K7ABC")
+        pump(self.a, self.b)
+        self.assertIn("game:" + sid, self.b.tabs)
+        self.assertEqual(self.b.errors, [])
 
     def test_cancel_new_game_form_does_not_transmit(self):
         self.a.control("arcade", "new")

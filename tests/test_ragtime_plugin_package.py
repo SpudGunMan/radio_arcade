@@ -22,7 +22,9 @@ sys.path.insert(0, sys.argv[1])
 from ragtime_plugin import FakeRagtime, Plugin
 from radio_arcade.ragtime_integration import RagtimeArcade
 with tempfile.TemporaryDirectory() as root:
-    p = Plugin(app=1, name='Radio Arcade', version='0.2.2', max_data=240)
+    assert hasattr(Plugin, 'on_notice_opened')
+    assert hasattr(FakeRagtime, 'open_notice')
+    p = Plugin(app=1, name='Radio Arcade', version='0.2.3', max_data=240)
     f = FakeRagtime(call='AG7SU', app=1)
     b = RagtimeArcade(p, data_dir=root, enable_web=False)
     f.attach(p)
@@ -50,7 +52,7 @@ class PluginSourceAndZipTests(unittest.TestCase):
 
     def test_source_folder_is_self_contained_and_synced(self):
         manifest = json.loads((PLUGIN / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.2.2")
+        self.assertEqual(manifest["version"], "0.2.3")
         self.assertEqual(manifest["id"], "radio-arcade")
         self.assertFalse(any(compare_folder(ROOT / "radio_arcade", PLUGIN / "radio_arcade")))
         self.assertEqual((PLUGIN / "LICENSE").read_bytes(), (ROOT / "LICENSE").read_bytes())
@@ -71,7 +73,7 @@ class PluginSourceAndZipTests(unittest.TestCase):
             self.assertTrue((folder / "radio_arcade" / "ragtime_tabs.py").is_file())
             installed = json.loads((folder / "plugin.json").read_text(encoding="utf-8"))
             self.assertEqual(installed["run"], [sys.executable, "main.py"])
-            self.assertEqual(installed["version"], "0.2.2")
+            self.assertEqual(installed["version"], "0.2.3")
             self.smoke(folder)
             if i == 0:
                 (folder / "obsolete.txt").write_text("should be replaced", encoding="utf-8")
@@ -95,7 +97,7 @@ class PluginSourceAndZipTests(unittest.TestCase):
                 self.assertEqual(manifest["run"], expected)
                 self.assertEqual((manifest["api"], manifest["app"], manifest["id"]),
                                  (1, 1, "radio-arcade"))
-                self.assertEqual(manifest["version"], "0.2.2")
+                self.assertEqual(manifest["version"], "0.2.3")
                 self.assertIn("tabs", manifest["uses"])
                 self.assertEqual(len(manifest["commit"]), 40)
                 for member in ("radio-arcade/LICENSE", "radio-arcade/LICENSE-RAGTIME-SDK",

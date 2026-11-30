@@ -103,6 +103,8 @@ class Message:
         self.heard = params.get("heard")
         self.snr = params.get("snr")
         self.locator = params.get("locator")
+        # notice.opened only: this was our own send's notice.
+        self.ours = bool(params.get("ours", False))
 
     def __repr__(self):
         return "Message(%s from %s to %s, %d bytes)" % (self.path, self.sender, self.to, len(self.data))
@@ -401,6 +403,13 @@ class Plugin:
     def on_tab_closed(self, fn):
         return self._register("tab_closed", fn)
 
+    def on_notice_opened(self, fn):
+        """The operator clicked this plugin's name on one of its notice
+        lines in a chat: fn(message) gets the record's bytes (a Message,
+        with `ours` set for our own send's), to show what the line is
+        about, in a tab."""
+        return self._register("notice_opened", fn)
+
     def _fire(self, event, *args):
         for fn in list(self._handlers.get(event, ())):
             try:
@@ -681,6 +690,13 @@ class Plugin:
                 self.log("ignored a message with bad data: %s" % e)
                 return
             self._fire("message", m)
+        elif method == "notice.opened":
+            try:
+                m = Message(p)
+            except ValueError as e:
+                self.log("ignored an opened notice with bad data: %s" % e)
+                return
+            self._fire("notice_opened", m)
         elif method == "send.state":
             self._send_state(p)
         elif method == "session":

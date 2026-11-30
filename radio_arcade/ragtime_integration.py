@@ -332,6 +332,54 @@ class RagtimeWebController:
         return Controller(settings, service_factory=lambda _: engine)
 
 
+
+
+def notice_session_id(message, engine):
+    """Resolve a clicked Ragtime App notice to a locally known game.
+
+    Ragtime gives back the *exact* record bytes (including our fragment
+    envelope), not a game ID. Only navigate to a table already in our local
+    state; never create a game or send anything just because a line was
+    clicked. Broadcasts about games we do not hold open the lobby instead.
+    """
+    if engine is None:
+        return None
+    frame = getattr(message, "data", b"")
+    if not isinstance(frame, bytes) or not frame:
+        return None
+    if frame.startswith(FRAGMENT_MAGIC):
+        if len(frame) < _FRAGMENT.size:
+            return None
+        _, _, index, count, total = _FRAGMENT.unpack_from(frame)
+        if index != 0 or not 2 <= count <= total <= MAX_FRAME:
+            return None
+        frame = frame[_FRAGMENT.size:]
+        if not frame or len(frame) >= total:
+            return None
+    try:
+        record = decode(frame)
+    except ValueError:
+        return None
+    # Compact frames contain only a 32-bit session suffix: do not guess if
+    # several tables might share it. Current Arcade notices are full INVITEs.
+    if not isinstance(record, Packet):
+        return None
+    if record.source != getattr(message, "sender", None):
+        return None
+    if getattr(message, "to", None) and record.destination != message.to:
+        return None
+    try:
+        session = engine.session(record.session)
+    except (KeyError, ValueError):
+        return None
+    if session["game_id"] != record.game:
+        return None
+    participants = session.get("players", []) + session.get("invited", [])
+    if record.source not in participants:
+        return None
+    return session["id"]
+
+
 class RagtimeArcade:
     """Plugin lifecycle, native Qt window (if available), and browser fallback."""
 
@@ -357,6 +405,8 @@ class RagtimeArcade:
         plugin.on_station(self._station)
         plugin.on_menu(self._menu)
         plugin.on_window_raise(self.raise_window)
+        if hasattr(plugin, "on_notice_opened"):  # Ragtime Python SDK 1.4+
+            plugin.on_notice_opened(self._notice_opened)
         plugin.on_session(self._session)
         plugin.on_limits(lambda limits: self.transport._drain())
         plugin.on_shutdown(self.shutdown)
@@ -512,6 +562,17 @@ class RagtimeArcade:
 
     def _session(self, state, partner, params):
         self.transport._drain()
+
+    def _notice_opened(self, message):
+        """Navigate from Ragtime's notice link to its existing game table.
+
+        No game state is changed and no RF is transmitted. An unknown,
+        unrelated, or malformed record opens the lobby instead.
+        """
+        sid = notice_session_id(message, self.engine)
+        if sid is not None and self.tabs.show_game(sid):
+            return
+        self.raise_window()
 
     def _menu(self, item, call, source):
         self.plugin.operator_active()

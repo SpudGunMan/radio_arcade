@@ -12,6 +12,16 @@ or localhost browser interface. Old Ragtime builds without plugin tabs fall
 back to that same desktop/browser frontend. All views share the existing v6
 game engine; the plugin never opens Data2G itself.
 
+**Ragtime PR #229 (notice links):** On Ragtime builds supporting
+`notice.opened`, clicking **Radio Arcade** after a game-invitation notice
+in the Broadcast or Session tab opens the corresponding saved game tab.
+This works for both our own sent invitations and ones received from another
+station. If the notice describes a game we don't have locally (or its App
+record can't identify a game safely), the click opens the lobby instead.
+The action only navigates the UI: it doesn't accept an invitation, create
+a session, or transmit. Ragtime's Python SDK **1.4.0** is bundled with
+source installs and ZIP releases, so no separate SDK installation is needed.
+
 ## Install from a source checkout (Ragtime's intended workflow)
 
 1. Clone [Radio Arcade](https://github.com/tcarwash/radio_arcade) or download
@@ -29,10 +39,10 @@ or SDK setup is needed. The radio and modem remain owned by Ragtime.
 ## Install from a downloadable ZIP (no source checkout)
 
 Download an archive from the
-[Radio Arcade Ragtime plugin release](https://github.com/tcarwash/radio_arcade/releases/tag/ragtime-plugin-v0.2.2):
+[Radio Arcade Ragtime plugin release](https://github.com/tcarwash/radio_arcade/releases/tag/ragtime-plugin-v0.2.3):
 
-- **Linux/macOS:** `radio-arcade-ragtime-0.2.2.zip` (`python3`)
-- **Windows:** `radio-arcade-ragtime-0.2.2-windows.zip` (`py -3`)
+- **Linux/macOS:** `radio-arcade-ragtime-0.2.3.zip` (`python3`)
+- **Windows:** `radio-arcade-ragtime-0.2.3-windows.zip` (`py -3`)
 
 Use the **same** Ragtime **Settings > Plugins > Install plugin...** dialog to
 select the release ZIP and enable it. The ZIP is built from the exact source

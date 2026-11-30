@@ -702,6 +702,21 @@ class FakeRagtime:
     def raise_window(self):
         self.notify("window.raise", {})
 
+    def open_notice(self, data, sender, notice="", to=None, path="broadcast", time=None, ours=False):
+        """The operator clicks the plugin's name on a notice line: one
+        heard from `sender`, or ours (`ours`, sender our call)."""
+        p = {
+            "path": path,
+            "from": sender,
+            "notice": notice,
+            "time": self.clock.wall() if time is None else time,
+            "data": b64encode(data),
+            "ours": bool(ours),
+        }
+        if to:
+            p["to"] = to
+        self.notify("notice.opened", p)
+
     def set_host(self, up):
         self.host_up = bool(up)
         self._transport_changed()
@@ -852,8 +867,9 @@ _DARK = {"window": "#2d2d2d", "text": "#ffffff", "face": "#242424", "face_text":
          "grey": "#919191", "highlight": "#15539e", "highlight_text": "#ffffff"}
 _ID = re.compile(r"^[A-Za-z0-9._:-]{1,32}$")
 _COLOUR = re.compile(r"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
-_KINDS = ("button", "choice", "menu", "check", "label", "entry", "slider", "list", "space", "stretch")
-_NEEDS_ID = ("button", "choice", "menu", "check", "entry", "slider", "list")
+_KINDS = ("button", "choice", "menu", "check", "label", "entry", "slider", "list", "table", "space", "stretch")
+_NEEDS_ID = ("button", "choice", "menu", "check", "entry", "slider", "list", "table")
+MAX_TABLE_COLUMNS = 12
 _ANCHORS = ("nw", "n", "ne", "w", "c", "e", "sw", "s", "se")
 
 
@@ -912,6 +928,15 @@ def _check_controls(controls, where):
             rows = c.get("rows") or []
             if len(rows) > MAX_LIST_ROWS or any(not isinstance(r, dict) or not r.get("id") for r in rows):
                 return "%s: a list's rows need ids, 2000 at most" % where
+        elif kind == "table":
+            columns = c.get("columns")
+            if not isinstance(columns, list) or not 1 <= len(columns) <= MAX_TABLE_COLUMNS \
+                    or any(not isinstance(k, (str, dict)) for k in columns):
+                return "%s: a table has 1 to 12 columns" % where
+            rows = c.get("rows") or []
+            if len(rows) > MAX_LIST_ROWS or any(not isinstance(r, dict) or not r.get("id")
+                                                or not isinstance(r.get("cells"), list) for r in rows):
+                return "%s: a table's rows need ids and cells, 2000 at most" % where
         elif "items" in c:
             why = _check_popup(c["items"])
             if why:
