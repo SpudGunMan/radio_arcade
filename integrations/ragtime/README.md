@@ -15,10 +15,10 @@ game engine; the plugin never opens Data2G itself.
 ## Install from a downloadable ZIP
 
 Download a ready-to-install archive from the
-[Radio Arcade Ragtime plugin release](https://github.com/tcarwash/radio_arcade/releases/tag/ragtime-plugin-v0.2.0):
+[Radio Arcade Ragtime plugin release](https://github.com/tcarwash/radio_arcade/releases/tag/ragtime-plugin-v0.2.1):
 
-- **Linux/macOS:** `radio-arcade-ragtime-0.2.0.zip` (Python command `python3`)
-- **Windows:** `radio-arcade-ragtime-0.2.0-windows.zip` (Python Launcher command `py -3`)
+- **Linux/macOS:** `radio-arcade-ragtime-0.2.1.zip` (Python command `python3`)
+- **Windows:** `radio-arcade-ragtime-0.2.1-windows.zip` (Python Launcher command `py -3`)
 
 Install Python **3.10 or newer** and ensure the appropriate launcher is
 available in the environment from which Ragtime starts. In Ragtime, open
@@ -26,6 +26,13 @@ available in the environment from which Ragtime starts. In Ragtime, open
 enable **Radio Arcade**. The ZIP includes the game engine and assets,
 Ragtime's compatible Python SDK, and both projects' MIT licenses; there is
 no requirement to clone either repository or install a second modem host.
+**Do not select `integrations/ragtime/plugin.json` from the GitHub source
+checkout or the GitHub-generated source archive**: that development folder
+alone lacks the bundled SDK and engine. Install the **release plugin ZIP**
+using Ragtime's ZIP chooser; it must contain `ragtime_plugin/` and
+`radio_arcade/` next to `main.py` and `plugin.json`. If Ragtime logs
+`No module named 'ragtime_plugin'` or `No module named 'radio_arcade'`,
+reinstall from the release ZIP (which replaces the incomplete plugin).
 Native Ragtime tabs need no GUI Python packages. The optional **Full UI**
 button opens a PySide6 window when available, or a localhost browser UI.
 

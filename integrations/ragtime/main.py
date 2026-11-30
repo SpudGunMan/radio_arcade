@@ -5,16 +5,38 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+INSTALL_URL = "https://github.com/tcarwash/radio_arcade/releases/latest"
+
+
+def incomplete_install(missing):
+    return SystemExit(
+        "Radio Arcade plugin installation is incomplete (missing %s).\n"
+        "Download the Radio Arcade plugin ZIP for your operating system from:\n"
+        "%s\n"
+        "In Ragtime choose Settings > Plugins > Install plugin... and select "
+        "the downloaded ZIP, NOT plugin.json from the source checkout.\n"
+        "The installed radio-arcade folder must include both ragtime_plugin/ "
+        "and radio_arcade/." % (missing, INSTALL_URL)
+    )
+
+
 try:
     from ragtime_plugin import Plugin
-except ImportError as exc:
-    raise SystemExit("Install using Ragtime's plugins/python/install.py to bundle ragtime_plugin: %s" % exc)
+except ModuleNotFoundError as exc:
+    if exc.name == "ragtime_plugin":
+        raise incomplete_install("ragtime_plugin/") from exc
+    raise
 
-from radio_arcade.ragtime_integration import RagtimeArcade
+try:
+    from radio_arcade.ragtime_integration import RagtimeArcade
+except ModuleNotFoundError as exc:
+    if exc.name == "radio_arcade":
+        raise incomplete_install("radio_arcade/") from exc
+    raise
 
 
 def main():
-    plugin = Plugin(app=1, name="Radio Arcade", version="0.2.0", max_data=240)
+    plugin = Plugin(app=1, name="Radio Arcade", version="0.2.1", max_data=240)
     bridge = RagtimeArcade(plugin)
     # Explicitly opt in only for the no-RF two-station bench. Normal Ragtime
     # starts with the game window hidden until the operator chooses it.

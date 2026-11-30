@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
 
-from scripts.build_ragtime_plugin import output_archive, source_files
+from scripts.build_ragtime_plugin import ROOT, output_archive, source_files
 
 
 class PluginZipTests(unittest.TestCase):
@@ -56,6 +58,29 @@ class PluginZipTests(unittest.TestCase):
                                "radio-arcade/radio_arcade/ragtime_tabs.py",
                                "radio-arcade/radio_arcade/web_assets/app.js"):
                     self.assertIn(member, names)
+
+    def test_source_only_install_explains_how_to_recover(self):
+        """Installing plugin.json alone must give an actionable error."""
+        source = ROOT / "integrations" / "ragtime" / "main.py"
+        bare = self.base / "incomplete-plugin"
+        bare.mkdir()
+        shutil.copyfile(source, bare / "main.py")
+        command = [sys.executable, "-I", "-S", str(bare / "main.py")]
+        result = subprocess.run(command, cwd=bare, text=True,
+                                capture_output=True, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing ragtime_plugin/", result.stderr)
+        self.assertIn("releases/latest", result.stderr)
+        self.assertIn("NOT plugin.json", result.stderr)
+
+        (bare / "ragtime_plugin").mkdir()
+        (bare / "ragtime_plugin" / "__init__.py").write_text(
+            "class Plugin: pass\n", encoding="utf-8")
+        result = subprocess.run(command, cwd=bare, text=True,
+                                capture_output=True, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing radio_arcade/", result.stderr)
+        self.assertIn("releases/latest", result.stderr)
 
     def test_symlink_refused(self):
         src = self.base / "source"

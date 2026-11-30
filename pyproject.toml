@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "radio-arcade"
-version = "0.2.0"
+version = "0.2.1"
 description = "Pluggable multiplayer game engine and clients for Data2G radio links"
 license = "MIT"
 requires-python = ">=3.10"
