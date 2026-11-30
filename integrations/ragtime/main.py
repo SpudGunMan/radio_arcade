@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Ragtime App 1 entrypoint; installed with Ragtime's Python SDK."""
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+try:
+    from ragtime_plugin import Plugin
+except ImportError as exc:
+    raise SystemExit("Install using Ragtime's plugins/python/install.py to bundle ragtime_plugin: %s" % exc)
+
+from radio_arcade.ragtime_integration import RagtimeArcade
+
+
+def main():
+    plugin = Plugin(app=1, name="Radio Arcade", version="0.2.0", max_data=240)
+    bridge = RagtimeArcade(plugin)
+    # The plugin's stdout belongs to JSON-RPC. Do not print to it.
+    if sys.platform in ("win32", "darwin") or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        try:
+            from PySide6.QtWidgets import QApplication
+            app = QApplication([sys.argv[0]])
+            app.setApplicationName("Radio Arcade (Ragtime)")
+            bridge.attach_qt(app)
+            app.exec()
+            return 1 if plugin.failed else 0
+        except ImportError:
+            plugin.log("PySide6 not installed; use Radio Arcade's local browser UI.")
+    return plugin.run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

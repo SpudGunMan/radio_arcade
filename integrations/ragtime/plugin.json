@@ -1,0 +1,12 @@
+{
+  "id": "radio-arcade",
+  "name": "Radio Arcade",
+  "version": "0.2.0",
+  "api": 1,
+  "app": 1,
+  "run": ["python3", "main.py"],
+  "start": "with_ragtime",
+  "uses": ["broadcast", "session", "menu"],
+  "seals": false,
+  "url": "https://github.com/tcarwash/radio_arcade"
+}

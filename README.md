@@ -1,5 +1,18 @@
 # Radio Arcade
 
+## Ragtime plugin integration (App 1)
+
+Radio Arcade can now run as a **Ragtime plugin** on Ragtime's
+`dev/extensibility` branch. Ragtime manages the Data2G radio, session
+lifecycle, airtime and safety; Arcade supplies games, turn/commit logic,
+chat, synchronization, the Qt game window, and a local browser fallback.
+The callsign menu can invite a station directly.
+
+Install using `python3 integrations/ragtime/install.py --ragtime ../ragtime`
+and then enable Radio Arcade in Ragtime **Settings > Plugins**. See
+[`integrations/ragtime/README.md`](integrations/ragtime/README.md) for
+limitations, deployment, and no-RF testing.
+
 ## License
 
 Radio Arcade's original source code, documentation, and assets are available

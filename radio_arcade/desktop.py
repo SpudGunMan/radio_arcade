@@ -954,8 +954,9 @@ class EventBridge(QObject):
 
 
 class ArcadeWindow(QMainWindow):
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, embedded_engine: ArcadeService | None = None):
         super().__init__()
+        self._embedded_engine = embedded_engine
         self.settings = settings
         self.engine: ArcadeService | None = None
         self.unsubscribe = None
@@ -2114,6 +2115,11 @@ class ArcadeWindow(QMainWindow):
         self.link_dot.setStyleSheet(f"color: {color}; font-size:17px")
 
     def connect_service(self):
+        if self._embedded_engine is not None:
+            if self.unsubscribe:
+                self.unsubscribe(); self.unsubscribe = None
+            self._service_ready(self._embedded_engine)
+            return
         if self.unsubscribe:
             self.unsubscribe(); self.unsubscribe = None
         if self.engine:
@@ -4435,6 +4441,11 @@ class ArcadeWindow(QMainWindow):
             sid = self.selected_id; self._run(partial(self.engine.request_sync, sid))
 
     def _edit_settings(self):
+        if self._embedded_engine is not None:
+            QMessageBox.information(self, "Ragtime-managed radio",
+                                    "Ragtime manages the station, modem and transmit controls. "
+                                    "Change these in Ragtime Settings > Plugins or Radio.")
+            return
         previous_mode = self.settings.transport
         dialog = SettingsDialog(self.settings, self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
@@ -4456,7 +4467,7 @@ class ArcadeWindow(QMainWindow):
         if self.unsubscribe:
             self.unsubscribe(); self.unsubscribe = None
         engine, self.engine = self.engine, None
-        if engine:
+        if engine and engine is not self._embedded_engine:
             engine.close()
         event.accept()
 
