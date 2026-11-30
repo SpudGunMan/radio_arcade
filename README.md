@@ -9,7 +9,9 @@ chat, synchronization, the Qt game window, and a local browser fallback.
 The callsign menu can invite a station directly.
 
 Install using `python3 integrations/ragtime/install.py --ragtime ../ragtime`
-and then enable Radio Arcade in Ragtime **Settings > Plugins**. See
+and then enable Radio Arcade in Ragtime **Settings > Plugins**. For a no-RF
+two-station test that opens **two Ragtime + two Arcade windows**, run
+`python3 scripts/ragtime_two_station.py start`, then `stop` when done. See
 [`integrations/ragtime/README.md`](integrations/ragtime/README.md) for
 limitations, deployment, and no-RF testing.
 

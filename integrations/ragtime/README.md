@@ -34,6 +34,67 @@ Ragtime currently implements API v1 on `dev/extensibility`; until it merges to
 `main`, run the plugin against that branch's Ragtime build. Game history is
 kept in `RAGTIME_DATA_DIR`, separate from standalone Radio Arcade.
 
+## Two-station desktop mock (four windows, no RF)
+
+From the Radio Arcade checkout on a Linux desktop:
+
+```sh
+python3 scripts/ragtime_two_station.py start
+python3 scripts/ragtime_two_station.py status
+python3 scripts/ragtime_two_station.py stop
+```
+
+The launcher uses a private set of settings and App 1 plugin files under
+`~/.local/state/radio-arcade/ragtime-two-station`. It launches a fake-air
+backend, two **Ragtime** desktop instances and two **Radio Arcade Qt** game
+windows automatically. The default stations are `AG7SU` and `K7ABC` on the
+same simulated air. Each has separate history and game state. It never
+connects to a real Data2G host or radio and does not change your normal
+Ragtime configuration.
+
+The Ragtime fake-air backend needs the `--port-offset` option (in Ragtime's
+`feat/fake-air-port-offset` branch). The default offset 400 uses localhost
+KISS/commands `8500/8700` and `8510/8710` so it can run beside a normal
+fake-air bench on the original ports. Another offset may be selected with
+`--port-offset N`; occupied ports cause a safe startup failure.
+
+To test reproducibly without opening desktop windows:
+
+```sh
+python3 scripts/ragtime_two_station.py start --headless --smoke-seconds 8
+```
+
+The demo uses Ragtime's `w48-qpsk-r1/2` broadcast mode by default on
+this *mock* only, so a full game can fit inside Ragtime's ordinary 60-second
+plugin airtime budget; slow modes can queue later moves until that budget
+replenishes. An existing mock configuration with a blank mode is upgraded at
+launch. Operator-selected nonblank modes are preserved.
+
+After starting the bench, run a **real end-to-end fake-air gameplay check**:
+
+```sh
+python3 scripts/ragtime_two_station_e2e.py
+```
+
+It creates a fresh tic-tac-toe game, invites/accepts across the two Ragtime
+processes, sends one move, and checks that both Radio Arcade boards agree. It
+uses the local mock HTTP APIs and fake air only, without opening a rig or
+Data2G hardware host. Do not run it during a manual game you want undisturbed.
+
+For optional protocol diagnostics, start with `--debug`, which writes
+`bridge-transport.log` inside each station's plugin data folder.
+
+For an impaired link, add `--loss 15`. For extra fake stations, use
+`--bots 2`. Each instance logs to `logs/` below the private state folder.
+`stop` terminates only processes this launcher started and retains the
+settings/database history for another run. Closing the game window doesn't
+terminate its owning Ragtime process; use `stop` when finished.
+
+To play: the station A Ragtime callsign menu can invite station B to a game,
+then accept in B's Radio Arcade window or Ragtime's station menu. Ragtime owns
+PTT, airtime scheduling, and connection/session state; the game window uses
+the same Radio Arcade engine, not a second KISS socket.
+
 ## No-RF verification
 
 From the Radio Arcade checkout, with Ragtime's SDK on the import path:

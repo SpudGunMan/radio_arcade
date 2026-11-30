@@ -16,6 +16,10 @@ from radio_arcade.ragtime_integration import RagtimeArcade
 def main():
     plugin = Plugin(app=1, name="Radio Arcade", version="0.2.0", max_data=240)
     bridge = RagtimeArcade(plugin)
+    # Explicitly opt in only for the no-RF two-station bench. Normal Ragtime
+    # starts with the game window hidden until the operator chooses it.
+    if os.environ.get("RAGTIME_ARCADE_AUTO_SHOW") == "1":
+        plugin.on_ready(lambda: plugin.after(0.5, bridge.raise_window))
     # The plugin's stdout belongs to JSON-RPC. Do not print to it.
     if sys.platform in ("win32", "darwin") or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
         try:

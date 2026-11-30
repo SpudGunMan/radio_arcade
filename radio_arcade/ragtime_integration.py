@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import deque
 from hashlib import blake2s
 import math
+import os
 from pathlib import Path
 import struct
 import threading
@@ -138,6 +139,18 @@ class RagtimeTransport:
         self._notice = None
         self._reassembler = Reassembler()
         self._stopped = False
+        self._debug_file = None
+        if os.environ.get("RAGTIME_ARCADE_DEBUG") == "1":
+            self._debug_file = Path(os.environ.get("RAGTIME_DATA_DIR", ".")) / "bridge-transport.log"
+
+    def _trace(self, *values):
+        if self._debug_file is None:
+            return
+        try:
+            with self._debug_file.open("a", encoding="utf-8") as stream:
+                print("%.3f" % time.time(), *values, file=stream, flush=True)
+        except OSError:
+            pass
 
     def send(self, frame: bytes) -> None:
         frame = bytes(frame)
@@ -154,6 +167,7 @@ class RagtimeTransport:
                 raise OSError("Ragtime plugin outgoing queue is full")
             self._known.add(frame)
             self._waiting.append(frame)
+            self._trace("queue", getattr(decode(frame), "kind", "?"), len(frame), "waiting", len(self._waiting), "active", bool(self._active))
         self.plugin.call_soon(self._drain)
 
     def _select_path(self, frame: bytes):
@@ -184,9 +198,11 @@ class RagtimeTransport:
 
     def _drain(self):
         if self._stopped or not self.plugin.ready or self._active is not None:
+            self._trace("drain blocked", "stopped", self._stopped, "ready", self.plugin.ready, "active", bool(self._active))
             return
         transport = self.plugin.transport
         if transport is None or not transport.host_up:
+            self._trace("drain transport down")
             return
         with self._lock:
             if not self._waiting:
@@ -197,6 +213,7 @@ class RagtimeTransport:
             self._notice = self._invitation_notice(self._active)
             self._parts = fragment(self._active, self.plugin.room(self._path, self._notice))
             self._part_index = 0
+            self._trace("drain", getattr(decode(self._active), "kind", "?"), "parts", len(self._parts), "path", self._path, "room", self.plugin.room(self._path))
             self._send_part()
         except Exception as exc:
             self.plugin.log("Radio Arcade send preparation failed:", exc)
@@ -211,6 +228,7 @@ class RagtimeTransport:
         start = isinstance(pkt, Packet) and pkt.kind == Kind.INVITE and self._part_index == 0
         self._part_token = object()
         token = self._part_token
+        self._trace("send part", self._part_index, "kind", getattr(pkt, "kind", "?"), "bytes", len(part))
         try:
             self.plugin.send(part, path=self._path, to=self._to, start=start,
                              notice=self._notice if self._part_index == 0 else None,
@@ -220,6 +238,7 @@ class RagtimeTransport:
             self._finish()
 
     def _sent_part(self, token, outgoing):
+        self._trace("send-state", outgoing.id, outgoing.state, "reason", outgoing.reason, "why", outgoing.why, "held", outgoing.held, "active", bool(self._active))
         if token is not self._part_token or self._active is None:
             return  # stale delivered/sealed notification for an earlier send
         if outgoing.state == "rejected" or outgoing.lost:
@@ -242,6 +261,7 @@ class RagtimeTransport:
             self._part_token = None
             self._notice = None
             self._part_index = 0
+        self._trace("finished part", "remaining", len(self._waiting))
         self._drain()
 
     def received(self, message) -> None:
@@ -270,6 +290,7 @@ class RagtimeTransport:
             self.plugin.log("Ignored invalid Arcade App record:", exc)
 
     def transport_changed(self, transport) -> None:
+        self._trace("transport", transport.host_up, "ready", transport.broadcast_ready, "held", transport.broadcast_held, "budget", transport.seconds_left)
         if transport.host_up:
             self.closed.clear()
             self.on_status("online", None)
@@ -519,6 +540,18 @@ class RagtimeArcade:
             from PySide6.QtWidgets import QWidget
 
             self.window = ArcadeWindow(self.controller.settings, embedded_engine=self.engine)
+            self.window.setWindowTitle("Radio Arcade · %s · Ragtime" % self.plugin.call)
+            # The mock bench places its four windows in a 2x2 layout. This is
+            # opt-in; normal Ragtime plugins keep their usual window size.
+            if os.environ.get("RAGTIME_ARCADE_MOCK_LAYOUT") == "1":
+                screen = self.qt_app.primaryScreen().availableGeometry()
+                slot = 1 if self.data_dir.parent.name.startswith("b.conf") else 0
+                half_width = screen.width() // 2
+                half_height = screen.height() // 2
+                self.window.setGeometry(screen.x() + slot * half_width + 10,
+                                        screen.y() + half_height + 10,
+                                        max(360, half_width - 20),
+                                        max(400, half_height - 45))
             self.window.transport_label.setText("RAGTIME · RADIO GAMES")
             self.window.tx_toggle.setEnabled(False)
             self.window.tx_toggle.setText("TX CONTROLLED BY RAGTIME")
