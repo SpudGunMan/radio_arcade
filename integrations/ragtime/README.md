@@ -204,6 +204,34 @@ ACKs, and chat without a rig, audio device, or Data2G host. A smoke test of
 an installed plugin may also exercise its JSON-RPC hello and shutdown over
 pipes. A real-radio field test remains separate and opt-in.
 
+## Game status shortcuts and recovery
+
+Canvas typography uses a consistent hierarchy for game names, opponent
+callsigns, match IDs, turn status, and button labels. Long labels are elided
+against the *available pixel width* rather than arbitrarily truncated by
+character count; this keeps narrow Ragtime windows readable and prevents the
+revision badge from running beyond the status banner.
+
+The five Radio Arcade lobby counters are interactive, not just statistics:
+**In Play**, **My Turn**, **Waiting**, **Invitations**, and **History** switch
+both the Ragtime game table filter and the full-width canvas to matching
+games. Each card shows its opponent station, match ID, and current status,
+and opens the corresponding table without transmitting a packet. The native
+filter dropdown remains available for keyboard and screen-reader use.
+**My Turn** excludes any move awaiting confirmation; that game is listed
+under **Waiting** until the commit arrives. Waiting also includes games
+waiting for other players or outstanding invitations you sent. Incoming
+invitations have their own counter and can be accepted from the game tab.
+
+On an active game, **Resync** requests an authoritative snapshot via Radio
+Arcade's existing protocol. **Instant Replay** uses stored confirmed public
+board snapshots and local playback controls (previous, play/pause, next, live),
+without radio traffic. While a guest's valid move is awaiting commit, supported
+native game boards show the proposed change transparently; the confirmed
+position and turn are unchanged until the coordinator commits it. Replay
+never advances or transmits a move, and the full client remains available for
+specialized titles.
+
 ## Branded native-tab actions
 
 The Radio Arcade canvas paints its own mint primary and violet secondary

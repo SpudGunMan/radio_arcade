@@ -3,7 +3,7 @@
 import tempfile
 import unittest
 
-from radio_arcade.ragtime_tabs import ARCADE, grid_action, grid_geometry
+from radio_arcade.ragtime_tabs import ARCADE, _arcade_fit, grid_action, grid_geometry
 from radio_arcade.ragtime_integration import RagtimeArcade, fragment, MAX_FRAME
 from radio_arcade.wire import Packet, Kind, encode, encode_compact
 
@@ -442,6 +442,155 @@ class NativeTabTests(unittest.TestCase):
         self.assertIn("signal-siege", [r["id"] for r in game_table["rows"]])
         self.assertIn("hexxagon", [r["id"] for r in game_table["rows"]])
 
+    def test_lobby_counters_open_matching_game_lists_without_transmitting(self):
+        first = self._invite()
+        # An outgoing invitation is waiting for the other station, while the
+        # recipient sees it in Invitations (not in their own waiting games).
+        first_tab = "game:" + first
+        totals_a = {mode: len(self.aa.tabs._category_rows(mode))
+                    for mode in ("active", "turn", "waiting", "invites", "history")}
+        totals_b = {mode: len(self.ab.tabs._category_rows(mode))
+                    for mode in ("active", "turn", "waiting", "invites", "history")}
+        self.assertEqual(totals_a, dict(active=0, turn=0, waiting=1, invites=0, history=0))
+        self.assertEqual(totals_b, dict(active=0, turn=0, waiting=0, invites=1, history=0))
+        before = (len(self.a.sent), len(self.b.sent))
+        self.b.paint("arcade", width=500, height=700)
+        self._canvas_click(self.b, self.ab.tabs, "arcade", "filter:invites",
+                           width=500, height=700)
+        self.assertEqual(self.ab.tabs.filter, "invites")
+        self.assertEqual(self.ab.tabs.lobby_view, "tables")
+        self.assertEqual([r["id"] for r in self.b.find_control("arcade", "sessions")["rows"]], [first])
+        self.assertEqual((len(self.a.sent), len(self.b.sent)), before)
+        labels = [op[3] for op in self.b.paint("arcade", width=500, height=700)
+                  if op[0] == "text"]
+        self.assertIn("INVITATIONS · 1", labels)
+        self.assertIn("Tic-tac-toe", labels)
+        self.assertIn("WITH AG7SU · MATCH #" + first[-4:], labels)
+        self.b.close_tab(first_tab) if first_tab in self.b.tabs else None
+        self._canvas_click(self.b, self.ab.tabs, "arcade", "open:" + first,
+                           width=500, height=700)
+        self.assertIn(first_tab, self.b.tabs)
+        self.assertEqual((len(self.a.sent), len(self.b.sent)), before)
+        self._accept(first)
+        self.assertEqual(len(self.aa.tabs._category_rows("active")), 1)
+        self.assertEqual(len(self.aa.tabs._category_rows("turn")), 1)
+        self.assertEqual(len(self.ab.tabs._category_rows("waiting")), 1)
+        # The existing native filter dropdown and counter use the same state.
+        self.a.control("arcade", "filter", "active")
+        pump(self.a, self.b)
+        self.assertEqual(self.aa.tabs.filter, "active")
+        self.assertEqual([r["id"] for r in self.a.find_control("arcade", "sessions")["rows"]], [first])
+
+    def test_my_turn_counter_lists_multiple_games_and_opens_the_chosen_one(self):
+        first = self._invite()
+        self._accept(first)
+        second = self._invite("connect-four")
+        self._accept(second)
+        self.assertEqual(len(self.aa.tabs._category_rows("turn")), 2)
+        self.a.paint("arcade", width=700, height=720)
+        before = (len(self.a.sent), len(self.b.sent))
+        self._canvas_click(self.a, self.aa.tabs, "arcade", "filter:turn",
+                           width=700, height=720)
+        self.assertEqual(self.aa.tabs.filter, "turn")
+        self.assertEqual(self.a.find_control("arcade", "filter")["value"], "turn")
+        rows = self.a.find_control("arcade", "sessions")["rows"]
+        self.assertEqual({r["id"] for r in rows}, {first, second})
+        self.a.close_tab("game:" + second)
+        pump(self.a, self.b)
+        self._canvas_click(self.a, self.aa.tabs, "arcade", "open:" + second,
+                           width=700, height=720)
+        self.assertIn("game:" + second, self.a.tabs)
+        self.assertEqual((len(self.a.sent), len(self.b.sent)), before)
+        self.aa.engine.legal_action(first, b"\x00")
+        pump(self.a, self.b)
+        self.assertEqual({r["id"] for r in self.aa.tabs._category_rows("turn")}, {second})
+        self.assertEqual({r["id"] for r in self.aa.tabs._category_rows("waiting")}, {first})
+
+    def test_canvas_typography_hierarchy_fits_narrow_and_standard_tabs(self):
+        # Early versions drew metadata in 10px fonts and cropped copy using
+        # fixed character counts regardless of actual font size.
+        self.assertEqual(_arcade_fit("N0LBB", 150, 16, bold=True), "N0LBB")
+        self.assertTrue(_arcade_fit("A very long game title to fit", 65, 18, bold=True).endswith("…"))
+        for width in (320, 500, 820):
+            ops = self.a.paint("arcade", width=width, height=700)
+            history = []
+            font = None
+            for op in ops:
+                if op[0] == "font":
+                    font = op[1]
+                elif op[0] == "text":
+                    history.append((op[3], font))
+            self.assertGreaterEqual(next(size for label,size in history if label == "RADIO ARCADE"), 24)
+            self.assertGreaterEqual(next(size for label,size in history if label == "MY TURN"), 13)
+            self.assertGreaterEqual(next(size for label,size in history if label == "+  NEW GAME"), 15)
+        sid = self._invite()
+        self._accept(sid)
+        tab = "game:" + sid
+        ops = self.a.paint(tab, width=530, height=560)
+        self.assertTrue(any(op[0] == "text" and op[3] == "REV 0" and op[4] == "ne"
+                            for op in ops))
+        self.a.control("arcade", "filter", "turn")
+        pump(self.a,self.b)
+        ops = self.a.paint("arcade", width=510, height=670)
+        font = None
+        texts = {}
+        for op in ops:
+            if op[0] == "font":
+                font = op[1]
+            elif op[0] == "text":
+                texts[op[3]] = font
+        self.assertGreaterEqual(texts["Tic-tac-toe"], 18)
+        self.assertGreaterEqual(texts["WITH K7ABC · MATCH #" + sid[-4:]], 16)
+        self.assertGreaterEqual(texts["Your move"], 14)
+        self.assertGreaterEqual(texts["OPEN TABLE ›"], 15)
+
+    def test_lobby_counter_keyboard_and_narrow_hit_targets(self):
+        for width in (320, 360, 500, 820):
+            self.a.paint("arcade", width=width, height=600)
+            targets = [a for a in self.aa.tabs.action_hitboxes["arcade"]
+                       if a["id"].startswith("filter:")]
+            self.assertEqual(len(targets), 5)
+            for target in targets:
+                x, y, w, h = target["rect"]
+                self.assertGreaterEqual(x, 0)
+                self.assertGreaterEqual(y, 0)
+                self.assertLessEqual(x + w, width)
+                self.assertLessEqual(y + h, 600)
+        before = len(self.a.sent)
+        self.a.key("arcade", "Tab")  # New game
+        self.a.key("arcade", "Tab")  # In play
+        self.a.key("arcade", "Tab")  # My turn
+        self.a.key("arcade", "Enter")
+        pump(self.a, self.b)
+        self.assertEqual(self.aa.tabs.filter, "turn")
+        self.assertEqual(self.a.find_control("arcade", "filter")["value"], "turn")
+        self.assertEqual(len(self.a.sent), before)
+
+    def test_my_turn_pending_move_moves_to_waiting_and_zero_count_is_actionable(self):
+        sid = self._invite()
+        self._accept(sid)
+        self.aa.engine.legal_action(sid, b"\x00")
+        pump(self.a, self.b)
+        self.assertEqual([r["id"] for r in self.ab.tabs._category_rows("turn")], [sid])
+        self.b.hold("paused")
+        self.ab.engine.legal_action(sid, b"\x04")
+        pump(self.a, self.b)
+        self.assertEqual(self.ab.tabs._category_rows("turn"), [])
+        self.assertEqual([r["id"] for r in self.ab.tabs._category_rows("waiting")], [sid])
+        self._canvas_click(self.b, self.ab.tabs, "arcade", "filter:turn",
+                           width=620, height=610)
+        self.assertEqual(self.ab.tabs.filter, "turn")
+        labels = [op[3] for op in self.b.paint("arcade", width=620, height=610)
+                  if op[0] == "text"]
+        self.assertIn("NO GAMES IN THIS CATEGORY", labels)
+        self.assertEqual(self.b.find_control("arcade", "sessions")["rows"], [])
+        self._canvas_click(self.b, self.ab.tabs, "arcade", "filter:waiting",
+                           width=620, height=610)
+        self.assertEqual([r["id"] for r in self.b.find_control("arcade", "sessions")["rows"]], [sid])
+        self.b.release()
+        pump(self.a, self.b)
+        self.assertEqual(self.ab.engine.session(sid)["revision"], 2)
+
     def test_lobby_dashboard_stays_inside_narrow_canvas(self):
         self.a.paint("arcade", width=360, height=480)
         cards = self.aa.tabs.home_hitboxes["arcade"]
@@ -652,7 +801,8 @@ class NativeTabTests(unittest.TestCase):
         self.a.pointer("arcade", "up", 10, 10)
         pump(self.a, self.b)
         self.assertEqual(self.a.asks, [])
-        self.a.key("arcade", "Tab")
+        # The New Game control is already focused by the initial mouse-down;
+        # Enter activates it, while Tab now cycles into the new stat filters.
         self.a.key("arcade", "Enter")
         pump(self.a, self.b)
         self.assertEqual(len(self.a.asks), 1)
@@ -694,6 +844,164 @@ class NativeTabTests(unittest.TestCase):
         self.b.pointer(tab, "up", 55, 310)
         pump(self.a, self.b)
         self.assertEqual(len(self.b.sent), before)
+
+    def test_resync_is_explicit_and_feedback_does_not_claim_confirmation(self):
+        sid = self._invite()
+        self._accept(sid)
+        tab = "game:" + sid
+        self.assertIsNotNone(self.b.find_control(tab, "sync"))
+        self.assertFalse(self.a.paint(tab, width=640, height=480) is None)
+        before = (len(self.a.sent), len(self.b.sent))
+        self.b.paint(tab, width=640, height=480)
+        pump(self.a, self.b)
+        self.assertEqual((len(self.a.sent), len(self.b.sent)), before)
+        self.b.hold("paused")
+        self.b.control(tab, "sync")
+        pump(self.a, self.b)
+        self.assertGreater(len(self.b.sent), before[1])
+        self.assertIsNotNone(self.ab.tabs.sync_feedback.get(tab))
+        ops = self.b.paint(tab, width=640, height=480)
+        self.assertTrue(any("SYNC REQUEST QUEUED" in op[3] for op in ops if op[0] == "text"))
+        self.b.release()
+        pump(self.a, self.b)
+
+    def test_provisional_guest_move_is_translucent_until_commit(self):
+        sid = self._invite()
+        self._accept(sid)
+        tab = "game:" + sid
+        self.aa.engine.legal_action(sid, bytes((0,)))
+        pump(self.a, self.b)
+        self.assertEqual(self.ab.engine.session(sid)["current_player"], "K7ABC")
+        self.b.hold("paused")
+        before = len(self.a.sent)
+        self.ab.engine.legal_action(sid, bytes((4,)))
+        pump(self.a, self.b)
+        row = self.ab.engine.session(sid)
+        self.assertEqual(row["revision"], 1)
+        self.assertIsNotNone(row["pending_action"])
+        self.assertEqual(row["view"]["cells"][4], " ")
+        self.assertEqual(row["provisional_view"]["cells"][4], "O")
+        ops = self.b.paint(tab, width=640, height=480)
+        self.assertTrue(any("MOVE PROVISIONAL" in op[3] for op in ops if op[0] == "text"))
+        self.assertTrue(any(op[0] == "pen" and op[1] == "#fbbf247e" for op in ops))
+        self.assertEqual(len(self.a.sent), before)
+        self.b.release()
+        pump(self.a, self.b)
+        row = self.ab.engine.session(sid)
+        self.assertEqual(row["revision"], 2)
+        self.assertIsNone(row["pending_action"])
+        self.assertNotIn("provisional_view", row)
+        self.assertEqual(row["view"]["cells"][4], "O")
+        ops = self.b.paint(tab, width=640, height=480)
+        self.assertFalse(any("MOVE PROVISIONAL" in op[3] for op in ops if op[0] == "text"))
+
+    def test_nim_pending_stones_fade_until_commit(self):
+        sid = self._invite("nim")
+        self._accept(sid)
+        tab = "game:" + sid
+        first = self.aa.engine.session(sid)["view"]["piles"]
+        source = next(i for i, count in enumerate(first) if count > 0)
+        self.aa.engine.legal_action(sid, bytes((source, 1)))
+        pump(self.a, self.b)
+        row = self.ab.engine.session(sid)
+        self.assertEqual(row["current_player"], "K7ABC")
+        pile = next(i for i, count in enumerate(row["view"]["piles"]) if count > 0)
+        self.b.hold("paused")
+        self.ab.engine.legal_action(sid, bytes((pile, 1)))
+        pump(self.a, self.b)
+        row = self.ab.engine.session(sid)
+        self.assertIsNotNone(row.get("provisional_view"))
+        self.assertEqual(row["provisional_view"]["piles"][pile], row["view"]["piles"][pile] - 1)
+        ops = self.b.paint(tab, width=640, height=560)
+        self.assertTrue(any(op[0] == "brush" and op[1] == "#070b12a3" for op in ops))
+        self.assertTrue(any("pending" in op[3] for op in ops if op[0] == "text"))
+        self.b.release()
+        pump(self.a, self.b)
+        self.assertIsNone(self.ab.engine.session(sid).get("pending_action"))
+
+    def test_hexxagon_pending_conversion_is_translucent(self):
+        from radio_arcade.games.hexxagon import pack_move as pack_hex_move
+        sid = self._invite("hexxagon")
+        self._accept(sid)
+        tab = "game:" + sid
+        row = self.aa.engine.session(sid)
+        choice = row["view"]["legal_moves"][0]
+        self.aa.engine.legal_action(sid, pack_hex_move(*choice))
+        pump(self.a, self.b)
+        row = self.ab.engine.session(sid)
+        self.assertEqual(row["current_player"], "K7ABC")
+        choice = row["view"]["legal_moves"][0]
+        self.b.hold("paused")
+        self.ab.engine.legal_action(sid, pack_hex_move(*choice))
+        pump(self.a, self.b)
+        row = self.ab.engine.session(sid)
+        self.assertIsNotNone(row.get("provisional_view"))
+        original = {c["id"]: c["owner"] for c in row["view"]["cells"]}
+        self.assertTrue(any(original[c["id"]] != c["owner"] for c in row["provisional_view"]["cells"]))
+        ops = self.b.paint(tab, width=640, height=600)
+        self.assertTrue(any(op[0] == "pen" and op[1] == "#fbbf2499" for op in ops))
+        self.b.release()
+        pump(self.a, self.b)
+        self.assertIsNone(self.ab.engine.session(sid).get("pending_action"))
+
+    def test_replay_uses_only_confirmed_snapshots_and_sends_no_radio(self):
+        sid = self._invite()
+        self._accept(sid)
+        tab = "game:" + sid
+        self.aa.engine.legal_action(sid, bytes((0,)))
+        pump(self.a, self.b)
+        snapshots = self.ab.engine.replay_frames(sid)
+        self.assertGreaterEqual(len(snapshots), 2)
+        before = (len(self.a.sent), len(self.b.sent))
+        self.b.control(tab, "replay")
+        pump(self.a, self.b)
+        replay = self.ab.tabs.replays[tab]
+        self.assertEqual(replay["frames"], snapshots)
+        self.assertEqual(replay["index"], 0)
+        ops = self.b.paint(tab, width=640, height=560)
+        self.assertTrue(any("REPLAY" in op[3] for op in ops if op[0] == "text"))
+        self.assertEqual(self.ab.tabs.hitboxes.get(tab), None)
+        self.b.pointer(tab, "down", 320, 180)
+        pump(self.a, self.b)
+        self.assertEqual((len(self.a.sent), len(self.b.sent)), before)
+        self.b.control(tab, "replay-next")
+        pump(self.a, self.b)
+        self.assertEqual(replay["frames"][replay["index"]]["revision"], 1)
+        self.b.control(tab, "replay-prev")
+        pump(self.a, self.b)
+        self.assertEqual(replay["index"], 0)
+        self.b.control(tab, "replay-play")
+        pump(self.a, self.b)
+        self.assertTrue(replay["playing"])
+        self.b.advance(1.0)
+        pump(self.a, self.b)
+        self.assertEqual(replay["index"], len(snapshots) - 1)
+        self.assertFalse(replay["playing"])
+        self.assertEqual((len(self.a.sent), len(self.b.sent)), before)
+        self.b.control(tab, "replay-exit")
+        pump(self.a, self.b)
+        self.assertNotIn(tab, self.ab.tabs.replays)
+        self.assertEqual(self.ab.engine.session(sid)["revision"], 1)
+
+    def test_replay_cleanup_on_tab_close_and_game_updates(self):
+        sid = self._invite()
+        self._accept(sid)
+        tab = "game:" + sid
+        self.aa.engine.legal_action(sid, bytes((0,)))
+        pump(self.a, self.b)
+        self.b.control(tab, "replay")
+        pump(self.a, self.b)
+        self.b.control(tab, "replay-play")
+        pump(self.a, self.b)
+        timer = self.ab.tabs.replays[tab]["timer"]
+        self.assertIsNotNone(timer)
+        self.b.close_tab(tab)
+        pump(self.a, self.b)
+        self.assertTrue(timer.cancelled)
+        self.assertNotIn(tab, self.ab.tabs.replays)
+        self.b.advance(3.0)
+        pump(self.a, self.b)
+        self.assertEqual(self.b.errors, [])
 
     def test_cancel_new_game_form_does_not_transmit(self):
         self.a.control("arcade", "actions", "new")

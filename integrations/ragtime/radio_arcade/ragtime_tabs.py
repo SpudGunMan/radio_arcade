@@ -27,10 +27,18 @@ NATIVE_GAMES = frozenset(
 NATIVE_GRIDS = frozenset({"tic-tac-toe", "connect-four"})
 LOBBY_FILTERS = (
     ("all", "All"),
-    ("invites", "Invitations"),
-    ("active", "In progress"),
+    ("active", "In play"),
     ("turn", "My turn"),
+    ("waiting", "Waiting"),
+    ("invites", "Invitations"),
     ("history", "History"),
+)
+LOBBY_METRICS = (
+    ("active", "IN PLAY", "#00f5c4"),
+    ("turn", "MY TURN", "#b9a8fc"),
+    ("waiting", "WAITING", "#7dd3fc"),
+    ("invites", "INVITATIONS", "#fbbf24"),
+    ("history", "HISTORY", "#7d9dbd"),
 )
 LOBBY_VIEWS = (("tables", "Tables"), ("games", "Game library"))
 GAME_PANELS = (
@@ -154,10 +162,50 @@ def _arcade_brand_mark(canvas, x, y, size=27):
         canvas.rect(x + c + dx - 1.2, y + c - height / 2, 2.4, height, radius=1)
 
 
-def _arcade_eyebrow(canvas, x, y, words, colour=None):
+def _arcade_fit(words, width, size=14, *, bold=False):
+    """Conservatively elide captions within their *actual* canvas space.
+
+    Canvas font sizes are device pixels, not CSS points. Previously several
+    captions were painted at 10 px (barely 7 px cap height) and clipped using
+    fixed character counts regardless of letter widths. This approximation
+    costs no round-trip to Ragtime's asynchronous font-measure API, and keeps
+    the callsign/match ID readable even in a narrow native tab.
+    """
+    words = str(words)
+    if width <= 0:
+        return ""
+    def advance(ch):
+        if ch in "ilI.,:'`!| ":
+            factor = 0.33
+        elif ch in "MW@%#":
+            factor = 0.91
+        elif ord(ch) >= 0x2e80:
+            factor = 1.05
+        elif ch.isupper():
+            factor = 0.61
+        elif ch.isdigit():
+            factor = 0.62
+        else:
+            factor = 0.59
+        return size * factor * (1.05 if bold else 1.0)
+    if sum(advance(ch) for ch in words) <= width:
+        return words
+    reserve = advance("…") + 2
+    result, used = [], 0
+    for ch in words:
+        amount = advance(ch)
+        if used + amount + reserve > width:
+            break
+        result.append(ch)
+        used += amount
+    return "".join(result).rstrip() + "…" if result else "…"
+
+
+def _arcade_eyebrow(canvas, x, y, words, colour=None, *, width=None):
     canvas.text_colour(colour or ARCADE["muted"])
-    canvas.font(10, bold=True, family="sans")
-    canvas.text(x, y, words)
+    canvas.font(13, bold=True, family="sans")
+    canvas.text(x, y, _arcade_fit(words, width, 13, bold=True)
+                if width is not None else words)
 
 
 def _arcade_status_colour(row, call):
@@ -291,6 +339,8 @@ class NativeArcadeTabs:
         self.siege_card = {}
         self.siege_target = {}
         self.siege_reward = {}
+        self.replays = {}  # tab -> confirmed snapshots, cursor, playback timer
+        self.sync_feedback = {}  # tab -> manual request/reply status
         self._last_error = ""
         if self.enabled:
             plugin.on_paint(self.paint)
@@ -323,6 +373,10 @@ class NativeArcadeTabs:
         self.action_hover.clear()
         self.action_focus.clear()
         self.action_pressed.clear()
+        self.sync_feedback.clear()
+        for tab in list(self.replays):
+            self._replay_stop(tab)
+        self.replays.clear()
         self.changed()
 
     def _engine(self):
@@ -354,7 +408,8 @@ class NativeArcadeTabs:
         status = row.get("status")
         if status == "invited" and row.get("coordinator") != self.plugin.call:
             return 0
-        if status == "active" and row.get("current_player") == self.plugin.call:
+        if (status == "active" and row.get("current_player") == self.plugin.call
+                and not row.get("has_pending_action") and not row.get("pending_action")):
             return 1
         if status == "joining":
             return 2
@@ -368,38 +423,52 @@ class NativeArcadeTabs:
             return 6
         return 7
 
+    def _matches_lobby_filter(self, row, category):
+        """One source of truth for counter totals, list and native dropdown."""
+        status = row.get("status")
+        archived = bool(row.get("archived"))
+        if category == "history":
+            return archived or status in ("finished", "cancelled")
+        if archived:
+            return False
+        if category == "all":
+            return True
+        if category == "active":
+            return status == "active"
+        if category == "turn":
+            return (status == "active" and
+                    row.get("current_player") == self.plugin.call and
+                    not row.get("has_pending_action") and
+                    not row.get("pending_action"))
+        if category == "waiting":
+            return (status == "active" and
+                    (row.get("current_player") != self.plugin.call or
+                     bool(row.get("has_pending_action") or row.get("pending_action")))) or (
+                        status == "joining" or
+                        (status == "lobby" and bool(row.get("invited"))))
+        if category == "invites":
+            return status == "invited" and row.get("coordinator") != self.plugin.call
+        return False
+
+    def _category_rows(self, category):
+        return sorted((r for r in self._sessions()
+                       if self._matches_lobby_filter(r, category)),
+                      key=self._attention_rank)
+
     def _visible_sessions(self):
-        rows = self._sessions()
-        if self.filter == "invites":
-            rows = [
-                r
-                for r in rows
-                if not r.get("archived") and r["status"] in ("invited", "joining")
-            ]
-        elif self.filter == "active":
-            rows = [
-                r
-                for r in rows
-                if not r.get("archived")
-                and r["status"] in ("active", "lobby", "joining", "observing")
-            ]
-        elif self.filter == "turn":
-            rows = [
-                r
-                for r in rows
-                if not r.get("archived")
-                and r["status"] == "active"
-                and r.get("current_player") == self.plugin.call
-            ]
-        elif self.filter == "history":
-            rows = [
-                r
-                for r in rows
-                if r.get("archived") or r["status"] in ("finished", "cancelled")
-            ]
-        else:
-            rows = [r for r in rows if not r.get("archived")]
-        return sorted(rows, key=self._attention_rank)
+        return self._category_rows(self.filter)
+
+    def _select_lobby_filter(self, category):
+        if category not in {value for value, _ in LOBBY_FILTERS}:
+            return
+        self.filter = category
+        self.lobby_view = "tables"
+        rows = self._visible_sessions()
+        self.selected = rows[0]["id"] if rows else None
+        self.action_focus.pop(LOBBY, None)
+        self.action_pressed.pop(LOBBY, None)
+        self._layout(LOBBY, self._lobby_layout())
+        self.plugin.refresh(LOBBY)
 
     def _layout(self, tab, layout, focus=None):
         if not self.available():
@@ -427,6 +496,9 @@ class NativeArcadeTabs:
         self.action_hover.pop(tab, None)
         self.action_focus.pop(tab, None)
         self.action_pressed.pop(tab, None)
+        self.sync_feedback.pop(tab, None)
+        self._replay_stop(tab)
+        self.replays.pop(tab, None)
         if tab == LOBBY:
             self.home_session_hitboxes = []
         self.panels.pop(tab, None)
@@ -493,6 +565,8 @@ class NativeArcadeTabs:
     def _status(self, row):
         status = row.get("status", "unknown")
         if status == "active":
+            if row.get("has_pending_action") or row.get("pending_action"):
+                return "Move pending · awaiting confirmation"
             next_call = row.get("current_player")
             if next_call:
                 return (
@@ -562,29 +636,15 @@ class NativeArcadeTabs:
             # Surface a newly arrived invitation or turn, but leave ordinary
             # table selection to the operator.
             urgent = next((r for r in sessions if self._attention_rank(r) <= 1), None)
-            self.selected = urgent["id"] if urgent else None
+            self.selected = (sessions[0]["id"] if sessions and self.filter != "all"
+                             else urgent["id"] if urgent else None)
         catalog = self._catalog()
         if self.selected_game not in {g.key for g in catalog} and catalog:
             self.selected_game = catalog[0].key
         selected = next((s for s in sessions if s["id"] == self.selected), None)
         selected_game = self._game_info(self.selected_game)
-        active_count = sum(
-            r["status"] == "active" and not r.get("archived") for r in self._sessions()
-        )
-        invite_count = sum(
-            r["status"] in ("invited", "joining") and not r.get("archived")
-            for r in self._sessions()
-        )
-        turn_count = sum(
-            r["status"] == "active"
-            and r.get("current_player") == self.plugin.call
-            and not r.get("archived")
-            for r in self._sessions()
-        )
-        history_count = sum(
-            r.get("archived") or r["status"] in ("finished", "cancelled")
-            for r in self._sessions()
-        )
+        counters = {category: len(self._category_rows(category))
+                    for category, _, _ in LOBBY_METRICS}
 
         toolbar = [
             ui.choice(
@@ -692,14 +752,10 @@ class NativeArcadeTabs:
             "toolbar": toolbar,
             "side": side,
             "status": (
-                "%s  ·  %d active  ·  %d invitations  ·  %d your turn  ·  %d history"
-                % (
-                    self.plugin.call or "No callsign",
-                    active_count,
-                    invite_count,
-                    turn_count,
-                    history_count,
-                )
+                "%s · %d in play · %d your turn · %d waiting · %d invites · %d history"
+                % ((self.plugin.call or "No callsign"),
+                   counters["active"], counters["turn"], counters["waiting"],
+                   counters["invites"], counters["history"])
             ),
             "canvas": ui.canvas(background=ARCADE["bg"], hover=True, keys=True),
         }
@@ -865,6 +921,124 @@ class NativeArcadeTabs:
             self.drafts[tab] = ""
             self.changed(sid)
 
+    def _resync(self, tab, sid):
+        row = self._session(sid)
+        if not row or row["status"] not in ("active", "finished", "joining"):
+            return
+        old_synced = row.get("sync_at", 0)
+        if self._perform(self._engine().request_sync, sid):
+            latest = self._session(sid) or row
+            # Sending a request is not receipt of the authoritative state.
+            # The coordinator instead pushes its latest snapshot to peers.
+            self.sync_feedback[tab] = {
+                "start": self.plugin._clock(),
+                "old_sync_at": old_synced,
+                "host": row.get("coordinator") == self.plugin.call,
+            }
+            self._layout(tab, self._game_layout(latest, tab))
+            self.plugin.refresh(tab)
+
+    def _sync_message(self, tab, row):
+        feedback = self.sync_feedback.get(tab)
+        if not feedback:
+            return None
+        if row.get("sync_at", 0) > feedback["old_sync_at"]:
+            return "STATE REFRESHED · REV %s" % row.get("revision", 0)
+        if feedback["host"]:
+            return "SYNC SNAPSHOT QUEUED FOR PEERS"
+        if self.plugin._clock() - feedback["start"] > 18:
+            return "STILL WAITING FOR SNAPSHOT · RESYNC TO RETRY"
+        return "SYNC REQUEST QUEUED · AWAITING SNAPSHOT"
+
+    def _replay_stop(self, tab):
+        replay = self.replays.get(tab)
+        if not replay:
+            return
+        timer = replay.get("timer")
+        if timer is not None:
+            timer.cancel()
+        replay["timer"] = None
+        replay["playing"] = False
+
+    def _replay_open(self, tab, sid):
+        try:
+            frames = self._engine().replay_frames(sid)
+        except (KeyError, ValueError, RuntimeError) as exc:
+            return self._error(exc)
+        if not frames or not any(f["revision"] > 0 for f in frames):
+            return self._error("Instant Replay is available after a confirmed move.")
+        self._replay_stop(tab)
+        self.replays[tab] = {"frames": frames, "index": 0,
+                             "timer": None, "playing": False}
+        row = self._session(sid)
+        if row:
+            self._layout(tab, self._game_layout(row, tab))
+            self.plugin.refresh(tab)
+
+    def _replay_exit(self, tab):
+        self._replay_stop(tab)
+        self.replays.pop(tab, None)
+        row = self._session(tab[5:])
+        if row and tab in self.opened:
+            self._layout(tab, self._game_layout(row, tab))
+            self.plugin.refresh(tab)
+
+    def _replay_step(self, tab, change):
+        replay = self.replays.get(tab)
+        if not replay:
+            return
+        self._replay_stop(tab)
+        replay["index"] = _clamp(replay["index"] + change, 0,
+                                  len(replay["frames"]) - 1)
+        if tab in self.opened:
+            row = self._session(tab[5:])
+            if row:
+                self._layout(tab, self._game_layout(row, tab))
+            self.plugin.refresh(tab)
+
+    def _replay_tick(self, tab, replay):
+        # Timers may fire after tab close or after starting a different replay.
+        if self.replays.get(tab) is not replay or not replay["playing"] or tab not in self.opened:
+            return
+        replay["timer"] = None
+        if replay["index"] < len(replay["frames"]) - 1:
+            replay["index"] += 1
+            self.plugin.refresh(tab)
+        if replay["index"] < len(replay["frames"]) - 1:
+            replay["timer"] = self.plugin.after(0.85, self._replay_tick, tab, replay)
+        else:
+            replay["playing"] = False
+            self._layout(tab, self._game_layout(self._session(tab[5:]), tab))
+            self.plugin.refresh(tab)
+
+    def _replay_toggle(self, tab):
+        replay = self.replays.get(tab)
+        if not replay:
+            return
+        if replay["playing"]:
+            self._replay_stop(tab)
+        else:
+            if replay["index"] >= len(replay["frames"]) - 1:
+                replay["index"] = 0
+            replay["playing"] = True
+            replay["timer"] = self.plugin.after(0.85, self._replay_tick, tab, replay)
+        row = self._session(tab[5:])
+        if row:
+            self._layout(tab, self._game_layout(row, tab))
+            self.plugin.refresh(tab)
+
+    def _replay_command(self, tab, command):
+        if command == "replay":
+            return self._replay_open(tab, tab[5:])
+        if command == "replay-exit":
+            return self._replay_exit(tab)
+        if command == "replay-prev":
+            return self._replay_step(tab, -1)
+        if command == "replay-next":
+            return self._replay_step(tab, 1)
+        if command == "replay-play":
+            return self._replay_toggle(tab)
+
     def _game_layout(self, row, tab):
         sid = row["id"]
         state = row["status"]
@@ -890,6 +1064,7 @@ class NativeArcadeTabs:
             state == "active"
             and row.get("current_player") == me
             and not row.get("pending_action")
+            and tab not in self.replays
         )
         can_forfeit = state == "active" and me in row.get("players", [])
         can_archive = state in ("finished", "cancelled") and not row.get("archived")
@@ -1010,7 +1185,20 @@ class NativeArcadeTabs:
         # meaningful *now*; recovery and management live in More.
         # Keep a native, keyboard-accessible path in More. Prominent CTAs are
         # drawn as branded canvas controls, not generic wxWidgets buttons.
+        replay = self.replays.get(tab)
         toolbar = [ui.button("lobby", "← Arcade")]
+        if replay:
+            toolbar += [
+                ui.button("replay-exit", "← Live game"),
+                ui.button("replay-prev", "◀"),
+                ui.button("replay-play", "Pause" if replay["playing"] else "Play"),
+                ui.button("replay-next", "▶"),
+            ]
+        else:
+            toolbar += [
+                ui.button("sync", "↻ Resync", enabled=state in ("active", "finished", "joining")),
+                ui.button("replay", "▶ Replay", enabled=row.get("revision", 0) > 0),
+            ]
         table_actions = []
         if can_accept:
             table_actions.append(ui.item("accept", "Accept invitation"))
@@ -1024,6 +1212,20 @@ class NativeArcadeTabs:
             table_actions.append(ui.item("resend", "Resend pending move"))
         if table_actions:
             table_actions.append(ui.separator())
+        if replay:
+            table_actions = [
+                ui.item("replay-prev", "Previous confirmed position"),
+                ui.item("replay-play", "Pause replay" if replay["playing"] else "Play replay"),
+                ui.item("replay-next", "Next confirmed position"),
+                ui.item("replay-exit", "Return to live board"),
+                ui.separator(),
+            ]
+        else:
+            table_actions += [
+                ui.item("sync", "Request resync", enabled=state in ("active", "finished", "joining")),
+                ui.item("replay", "Instant Replay", enabled=row.get("revision", 0) > 0),
+                ui.separator(),
+            ]
         toolbar += [
             ui.stretch(),
             ui.menu(
@@ -1126,11 +1328,19 @@ class NativeArcadeTabs:
                         "siege-play", "Play card", enabled=bool(can_play and hand)
                     ),
                 ]
-        status = "%s  ·  %s%s" % (
-            info.name,
-            self._status(row),
-            "  ·  Move pending" if row.get("pending_action") else "",
-        )
+        if replay:
+            frame = replay["frames"][replay["index"]]
+            bottom = [ui.label("Instant Replay: confirmed states only · no RF or moves sent")]
+            status = "%s · Replay revision %s · %s of %s" % (
+                info.name, frame["revision"], replay["index"] + 1,
+                len(replay["frames"]),
+            )
+        else:
+            status = "%s  ·  %s%s" % (
+                info.name,
+                self._status(row),
+                "  ·  Move pending" if row.get("pending_action") else "",
+            )
         if row.get("archived"):
             status += "  ·  Archived locally"
         return {
@@ -1179,9 +1389,7 @@ class NativeArcadeTabs:
             elif control == "refresh":
                 self.changed()
             elif control == "filter" and value in {v for v, _ in LOBBY_FILTERS}:
-                self.filter, self.selected = value, None
-                self._layout(LOBBY, self._lobby_layout())
-                self.plugin.refresh(LOBBY)
+                self._select_lobby_filter(value)
             elif control == "lobby-view" and value in {v for v, _ in LOBBY_VIEWS}:
                 self.lobby_view = value
                 self._layout(LOBBY, self._lobby_layout())
@@ -1226,14 +1434,12 @@ class NativeArcadeTabs:
             self._layout(tab, self._game_layout(row, tab))
             self.plugin.refresh(tab)
         elif control == "more":
-            if value in ("accept", "start", "invite", "resend", "full"):
-                # Guard each command in the same handler as the canvas action.
+            if value in ("accept", "start", "invite", "resend", "full", "sync",
+                         "replay", "replay-prev", "replay-next", "replay-play", "replay-exit"):
                 self._activate_canvas_action(tab, {"id": value, "sid": sid})
             elif value == "guide":
                 self.panels[tab] = "guide"
                 self._layout(tab, self._game_layout(row, tab))
-            elif value == "sync" and row["status"] in ("active", "finished", "joining"):
-                self._perform(self._engine().request_sync, sid)
             elif value == "forfeit" and row["status"] == "active":
                 self._forfeit(sid)
             elif value == "archive" and row["status"] in ("finished", "cancelled"):
@@ -1252,8 +1458,9 @@ class NativeArcadeTabs:
         elif control == "invite":
             self._invite_more(sid)
         elif control == "sync":
-            if row["status"] in ("active", "finished", "joining"):
-                self._perform(self._engine().request_sync, sid)
+            self._resync(tab, sid)
+        elif control in ("replay", "replay-prev", "replay-next", "replay-play", "replay-exit"):
+            self._replay_command(tab, control)
         elif control == "resend":
             if row.get("pending_action"):
                 self._perform(self._engine().resend_pending_action, sid)
@@ -1330,8 +1537,9 @@ class NativeArcadeTabs:
         canvas.brush(fill)
         canvas.rect(x, y, width, height, radius=9)
         canvas.text_colour(foreground)
-        canvas.font(12, bold=True, family="sans")
-        canvas.text(x + width / 2, y + height / 2, label, anchor="c")
+        canvas.font(15, bold=True, family="sans")
+        canvas.text(x + width / 2, y + height / 2,
+                    _arcade_fit(label, width - 16, 15, bold=True), anchor="c")
         if focused:
             canvas.pen(accent, 1)
             canvas.brush(None)
@@ -1348,9 +1556,11 @@ class NativeArcadeTabs:
         """Use the same authoritative controls as native menus, not paint state."""
         command, sid = action["id"], action["sid"]
         if tab == LOBBY:
+            if command.startswith("filter:"):
+                return self._select_lobby_filter(command.split(":", 1)[1])
             if command == "new":
                 self._create()
-            elif command in ("accept", "open"):
+            elif command in ("accept", "open") or command == "open:" + str(sid):
                 row = self._session(sid)
                 if not row:
                     return
@@ -1366,6 +1576,12 @@ class NativeArcadeTabs:
         row = self._session(sid)
         if row is None:
             return
+        if command in ("replay", "replay-prev", "replay-next", "replay-play", "replay-exit"):
+            return self._replay_command(tab, command)
+        if command == "sync":
+            return self._resync(tab, sid)
+        if tab in self.replays:
+            return  # A replay is never allowed to make real moves.
         if command == "accept" and not (row["status"] == "invited" and
                                          row.get("coordinator") != self.plugin.call):
             return
@@ -1422,25 +1638,12 @@ class NativeArcadeTabs:
         """The recognizable Radio Arcade launcher in Ragtime's canvas."""
         w, h = canvas.width, canvas.height
         sessions = self._sessions()
-        active = [
-            r for r in sessions if r["status"] == "active" and not r.get("archived")
-        ]
-        invites = [
-            r
-            for r in sessions
-            if r["status"] in ("invited", "joining") and not r.get("archived")
-        ]
-        turns = [r for r in active if r.get("current_player") == self.plugin.call]
-        history = [
-            r
-            for r in sessions
-            if r.get("archived") or r["status"] in ("finished", "cancelled")
-        ]
         _arcade_brand_mark(canvas, 24, 20, 28)
         canvas.text_colour(ARCADE["text"])
-        canvas.font(20, bold=True)
-        canvas.text(65, 18, "RADIO ARCADE")
-        _arcade_eyebrow(canvas, 65, 47, "PLAY TOGETHER · OVER THE AIR")
+        canvas.font(24, bold=True)
+        canvas.text(65, 15, "RADIO ARCADE")
+        _arcade_eyebrow(canvas, 65, 46, "PLAY TOGETHER · OVER THE AIR",
+                        width=max(80, w - 90))
         if w >= 490:
             canvas.brush(ARCADE["mint"])
             canvas.pen(None)
@@ -1457,24 +1660,41 @@ class NativeArcadeTabs:
                 max(24, w - 174), 59, 150, 31,
             )
 
-        stats = (
-            ("IN PLAY", len(active), ARCADE["mint"]),
-            ("INVITATIONS", len(invites), ARCADE["amber"]),
-            ("YOUR TURN", len(turns), ARCADE["violet"]),
-            ("HISTORY", len(history), ARCADE["blue"]),
-        )
-        cols = 4 if w >= 535 else 2
+        stats = [
+            (category, label, len(self._category_rows(category)), accent)
+            for category, label, accent in LOBBY_METRICS
+        ]
+        cols = 5 if w >= 785 else 3 if w >= 315 else 2
         gap, margin = 10, 24
         stat_w = max(70, (w - 2 * margin - gap * (cols - 1)) / cols)
-        for i, (label, count, accent) in enumerate(stats):
-            col, row = i % cols, i // cols
-            x, y = margin + col * (stat_w + gap), 94 + row * 76
-            _arcade_panel(canvas, x, y, stat_w, 66, accent=accent)
-            _arcade_eyebrow(canvas, x + 14, y + 12, label, ARCADE["muted"])
+        for i, (category, label, count, accent) in enumerate(stats):
+            col, stat_row = i % cols, i // cols
+            x, y = margin + col * (stat_w + gap), 94 + stat_row * 76
+            selected = self.filter == category and self.lobby_view == "tables"
+            hovered = self.action_hover.get(LOBBY) == "filter:" + category
+            focused = self.action_focus.get(LOBBY) == "filter:" + category
+            _arcade_panel(canvas, x, y, stat_w, 66, accent=accent,
+                          selected=selected or hovered or focused)
+            # At 3 columns a full label can be wider than the tile; prefer
+            # 'INVITES' rather than silently shrinking the entire caption.
+            compact_label = "INVITES" if label == "INVITATIONS" and stat_w < 125 else label
+            _arcade_eyebrow(canvas, x + 12, y + 9, compact_label,
+                            accent if selected else ARCADE["muted"],
+                            width=stat_w - 22)
             canvas.text_colour(ARCADE["text"])
-            canvas.font(24, bold=True)
-            canvas.text(x + 14, y + 31, str(count))
+            canvas.font(26, bold=True)
+            canvas.text(x + 12, y + 26, str(count))
+            if stat_w >= 125:
+                _arcade_eyebrow(canvas, x + stat_w - 51, y + 43, "VIEW ›",
+                                accent if selected or hovered else ARCADE["quiet"])
+            self.action_hitboxes.setdefault(LOBBY, []).append({
+                "id": "filter:" + category, "sid": None,
+                "rect": (x, y, stat_w, 66),
+            })
         section_y = 94 + ((len(stats) + cols - 1) // cols) * 76 + 10
+        if self.filter != "all" and self.lobby_view == "tables":
+            self._paint_filtered_lobby(canvas, section_y)
+            return
         # Prioritize a received invitation or a playable turn *above* the
         # catalog. A narrow Ragtime tab must never bury the one-tap action.
         attention = next(
@@ -1496,10 +1716,11 @@ class NativeArcadeTabs:
             )
             peer = ", ".join(self._other_stations(attention)) or "another station"
             canvas.text_colour(ARCADE["text"])
-            canvas.font(14, bold=True)
-            limit = max(12, int((w - (223 if not narrow else 75)) / 7.3))
+            canvas.font(17, bold=True)
+            available = w - (260 if not narrow else 75)
             canvas.text(40, section_y + 32,
-                        (self._friendly_game(attention) + " · " + peer)[:limit])
+                        _arcade_fit(self._friendly_game(attention) + " · " + peer,
+                                    available, 17, bold=True))
             if narrow:
                 self._canvas_button(
                     canvas, LOBBY, "accept" if is_invite else "open",
@@ -1516,10 +1737,11 @@ class NativeArcadeTabs:
                 )
             section_y += alert_h + 13
         canvas.text_colour(ARCADE["text"])
-        canvas.font(16, bold=True)
+        canvas.font(19, bold=True)
         canvas.text(24, section_y, "CHOOSE YOUR GAME")
         _arcade_eyebrow(
-            canvas, 24, section_y + 24, "INVITE A STATION · OPEN A GAME TABLE"
+            canvas, 24, section_y + 26, "INVITE A STATION · OPEN A GAME TABLE",
+            width=w - 48,
         )
 
         catalog = self._catalog()
@@ -1546,32 +1768,28 @@ class NativeArcadeTabs:
             canvas.text_colour(accent)
             canvas.font(20, bold=True)
             canvas.text(x + 32, y + 19, GAME_GLYPHS.get(info.key, "◈"), anchor="n")
-            available = max(6, int((card_w - 72) / 7.3))
             canvas.text_colour(ARCADE["text"])
-            canvas.font(13, bold=True)
-            canvas.text(x + 60, y + 12, info.name[:available])
+            canvas.font(17, bold=True)
+            canvas.text(x + 60, y + 10,
+                        _arcade_fit(info.name, card_w - 76, 17, bold=True))
             _arcade_eyebrow(
                 canvas,
                 x + 60,
                 y + 33,
                 ("PLAY IN RAGTIME" if info.key in NATIVE_GAMES else "FULL GAME UI"),
-                accent,
+                accent, width=card_w - 72,
             )
             canvas.text_colour(ARCADE["muted"])
-            canvas.font(11)
-            canvas.text(
-                x + 14,
-                y + 58,
-                GAME_COPY.get(info.key, "Play over radio.")[
-                    : max(9, int((card_w - 22) / 6.5))
-                ],
-            )
+            canvas.font(14)
+            canvas.text(x + 14, y + 55,
+                        _arcade_fit(GAME_COPY.get(info.key, "Play over radio."),
+                                    card_w - 28, 14))
             _arcade_eyebrow(
                 canvas,
                 x + 14,
                 y + 80,
-                "%d–%d STATIONS  ·  CLICK TO INVITE"
-                % (info.min_players, info.max_players),
+                "%d–%d STATIONS · INVITE" % (info.min_players, info.max_players),
+                width=card_w - 28,
             )
             self.home_hitboxes[LOBBY].append((x, y, card_w, card_h, info.key))
 
@@ -1647,17 +1865,84 @@ class NativeArcadeTabs:
                     sid=next_table["id"],
                 )
 
+    def _paint_filtered_lobby(self, canvas, y):
+        """Full-width actionable list, backed by the same filter as Ragtime's table."""
+        rows = self._visible_sessions()
+        self.home_hitboxes[LOBBY] = []
+        self.home_session_hitboxes = []
+        labels = dict(LOBBY_FILTERS)
+        canvas.text_colour(ARCADE["text"])
+        canvas.font(20, bold=True)
+        canvas.text(24, y + 1, "%s · %d" % (labels.get(self.filter, "Games").upper(), len(rows)))
+        _arcade_eyebrow(canvas, 24, y + 31,
+                        "SELECT A GAME TO OPEN · ALL ACTIONS STAY IN RAGTIME",
+                        ARCADE["muted"], width=canvas.width - 48)
+        top, row_h, gap = y + 50, 88, 10
+        available = max(0, int((canvas.height - top - 14 + gap) // (row_h + gap)))
+        visible = rows[:min(500, available)]
+        for i, row in enumerate(visible):
+            x, card_y, card_w = 24, top + i * (row_h + gap), canvas.width - 48
+            accent = _arcade_status_colour(row, self.plugin.call)
+            selected = row["id"] == self.selected
+            _arcade_panel(canvas, x, card_y, card_w, row_h,
+                          accent=accent, selected=selected, radius=9)
+            peer = ", ".join(self._other_stations(row)) or row.get("coordinator") or "Station"
+            match = self._match_number(row)
+            canvas.text_colour(ARCADE["text"])
+            canvas.font(18, bold=True)
+            title_room = card_w - (161 if card_w >= 430 else 32)
+            canvas.text(x + 13, card_y + 9,
+                        _arcade_fit(self._friendly_game(row), title_room,
+                                    18, bold=True))
+            canvas.text_colour(accent)
+            canvas.font(16, bold=True)
+            canvas.text(x + 13, card_y + 33,
+                        _arcade_fit("WITH " + peer + " · MATCH #" + match,
+                                    title_room if card_w >= 430 else card_w - 28,
+                                    16, bold=True))
+            canvas.text_colour(ARCADE["muted"])
+            canvas.font(14)
+            canvas.text(x + 13, card_y + 61,
+                        _arcade_fit(self._status(row),
+                                    title_room if card_w >= 430 else card_w - 28, 14))
+            if card_w >= 430:
+                self._canvas_button(canvas, LOBBY, "open:" + row["id"], "OPEN TABLE ›",
+                                    x + card_w - 149, card_y + 17, 133, 41,
+                                    variant="secondary", sid=row["id"])
+            # The entire row also opens the game; the explicit button and
+            # the keyboard-visible native table remain available.
+            self.home_session_hitboxes.append((x, card_y, card_w, row_h, row["id"]))
+        if not rows:
+            _arcade_panel(canvas, 24, top, max(120, canvas.width - 48), 106,
+                          accent=ARCADE["violet"])
+            canvas.text_colour(ARCADE["text"])
+            canvas.font(18, bold=True)
+            canvas.text(40, top + 19, "NO GAMES IN THIS CATEGORY")
+            _arcade_eyebrow(canvas, 40, top + 55,
+                            "Choose another counter or start a game.")
+        elif len(rows) > len(visible):
+            _arcade_eyebrow(canvas, 24,
+                            min(canvas.height - 11, top + len(visible) * (row_h + gap)),
+                            "%d MORE · SEE ALL IN THE TABLE LIST →" % (len(rows) - len(visible)),
+                            ARCADE["violet"])
+
     def _paint_game(self, canvas, row, tab):
-        """Radio Arcade's game-room identity surrounding Ragtime's controls."""
+        """Authoritative board, or a local replay; never mix them."""
         info = self._engine().registry.by_id(row["game_id"])
+        replay = self.replays.get(tab)
+        frame = replay["frames"][replay["index"]] if replay else None
+        shown = dict(row, view=frame["view"], status="finished",
+                     pending_action=None, _replay=True) if frame else row
         width = canvas.width
         _arcade_brand_mark(canvas, 22, 12, 24)
         _arcade_eyebrow(
             canvas, 56, 14, "RADIO ARCADE  /  LIVE GAME TABLE", ARCADE["violet"]
         )
         canvas.text_colour(ARCADE["text"])
-        canvas.font(22, bold=True)
-        canvas.text(22, 36, info.name[: max(11, int((width - 48) / 12))])
+        canvas.font(24, bold=True)
+        title_space = width - (300 if width >= 540 else 48)
+        canvas.text(22, 34,
+                    _arcade_fit(info.name, title_space, 24, bold=True))
         players = row.get("players", [])
         if players:
             _arcade_eyebrow(
@@ -1666,13 +1951,13 @@ class NativeArcadeTabs:
                 63,
                 ("  vs  ".join(players))[: max(12, int((width - 48) / 7.1))],
             )
-        # Match the source UI's turn banner: mint for actions, violet while
-        # waiting, amber for radio confirmation. The copy is derived only
-        # from the authoritative session, never an optimistic local turn.
+        # Provisional actions are never the authoritative revision; a solid
+        # board is drawn only after the coordinator commits the move.
         status_color = (
+            ARCADE["violet"] if replay else
+            ARCADE["amber"] if row.get("pending_action") else
+            ARCADE["mint"] if self._sync_message(tab, row) else
             _arcade_status_colour(row, self.plugin.call)
-            if not row.get("pending_action")
-            else ARCADE["amber"]
         )
         _arcade_panel(
             canvas,
@@ -1685,36 +1970,86 @@ class NativeArcadeTabs:
             radius=7,
         )
         banner = (
-            "MOVE PENDING · AWAIT RADIO CONFIRMATION"
-            if row.get("pending_action")
-            else self._status(row).upper()
+            "REPLAY · REV %s · FRAME %s/%s · LOCAL ONLY" %
+            (frame["revision"], replay["index"] + 1, len(replay["frames"]))
+            if replay else
+            "MOVE PROVISIONAL · AWAITING COMMIT"
+            if row.get("pending_action") else
+            self._sync_message(tab, row) or self._status(row).upper()
         )
         canvas.text_colour(status_color)
-        canvas.font(12, bold=True)
-        canvas.text(37, 97, banner[: max(12, int((width - 104) / 7.0))])
+        canvas.font(15, bold=True)
+        canvas.text(37, 95,
+                    _arcade_fit(banner, width - (160 if width >= 465 else 68),
+                                15, bold=True))
         if width >= 465:
-            _arcade_eyebrow(
-                canvas,
-                width - 34,
-                101,
-                "REV %s" % row.get("revision", 0),
-                ARCADE["muted"],
-            )
+            canvas.text_colour(ARCADE["muted"])
+            canvas.font(13, bold=True)
+            canvas.text(width - 34, 98,
+                        "REV %s" % row.get("revision", 0), anchor="ne")
         self.hitboxes.pop(tab, None)
-        if row["status"] not in ("active", "finished"):
-            self._paint_waiting(canvas, row, tab)
+        if not replay and row["status"] in ("active", "finished", "joining") and width >= 535:
+            self._canvas_button(canvas, tab, "sync", "↻ RESYNC",
+                                width - 264, 37, 112, 34, variant="secondary", sid=row["id"])
+            if row.get("revision", 0) > 0:
+                self._canvas_button(canvas, tab, "replay", "▶ REPLAY",
+                                    width - 142, 37, 118, 34, variant="secondary", sid=row["id"])
+        if shown["status"] not in ("active", "finished"):
+            self._paint_waiting(canvas, shown, tab)
             return
         game = info.key
         if game in NATIVE_GRIDS:
-            self._paint_grid(canvas, row, tab, game)
+            self._paint_grid(canvas, shown, tab, game)
         elif game == "nim":
-            self._paint_nim(canvas, row, tab)
+            self._paint_nim(canvas, shown, tab)
         elif game == "hexxagon":
-            self._paint_hex(canvas, row, tab)
+            self._paint_hex(canvas, shown, tab)
         elif game == "signal-siege":
-            self._paint_siege(canvas, row, tab)
+            self._paint_siege(canvas, shown, tab)
         else:
-            self._paint_game_summary(canvas, row, info)
+            self._paint_game_summary(canvas, shown, info)
+        if replay:
+            self.hitboxes.pop(tab, None)
+            self._paint_replay_strip(canvas, tab, frame, replay)
+        elif row.get("provisional_view"):
+            self._paint_provisional_hint(canvas, info.key, row)
+
+    def _paint_replay_strip(self, canvas, tab, frame, replay):
+        width, height = canvas.width, canvas.height
+        if height < 305:
+            return  # Keyboard controls remain available in the native toolbar.
+        x, y, w = 24, height - 77, max(140, width - 48)
+        _arcade_panel(canvas, x, y, w, 65, accent=ARCADE["violet"])
+        desc = frame.get("description") or "Confirmed position"
+        actor = frame.get("actor") or "History"
+        text = "%s · %s" % (actor, desc)
+        _arcade_eyebrow(canvas, x + 12, y + 8, text[:max(12, int((w - 23) / 6))],
+                        ARCADE["violet"])
+        if width < 465:
+            return  # Native replay buttons are in the toolbar on small screens.
+        labels = (("replay-prev", "◀ BACK"),
+                  ("replay-play", "Ⅱ PAUSE" if replay["playing"] else "▶ PLAY"),
+                  ("replay-next", "NEXT ▶"), ("replay-exit", "LIVE ↗"))
+        gap, margin = 8, 12
+        item_width = (w - margin * 2 - gap * 3) / 4
+        for i, (action, label) in enumerate(labels):
+            self._canvas_button(canvas, tab, action, label,
+                                x + margin + i * (item_width + gap), y + 27,
+                                item_width, 30, variant="secondary", sid=tab[5:])
+
+    def _paint_provisional_hint(self, canvas, game, row):
+        # Generic acknowledgement for complex native games; grid/hex/nim
+        # overlays below additionally render the affected cells translucently.
+        if game == "signal-siege":
+            committed = row.get("view") or {}
+            predicted = row.get("provisional_view") or {}
+            a, b = committed.get("boss_hp"), predicted.get("boss_hp")
+            line = ("PENDING ATTACK  ·  BOSS %s → %s HP" % (a, b)
+                    if a is not None and b is not None and a != b else
+                    "CARD ACTION PROVISIONAL · AWAITING COMMIT")
+            canvas.text_colour("#fbbf24bb")
+            canvas.font(13, bold=True)
+            canvas.text(canvas.width / 2, canvas.height - 30, line, anchor="s")
 
     def _paint_waiting(self, canvas, row, tab):
         width = canvas.width
@@ -1733,12 +2068,14 @@ class NativeArcadeTabs:
         )
         _arcade_eyebrow(canvas, x + 19, y + 14, "THE NEXT MOVE", ARCADE["violet"])
         canvas.text_colour(ARCADE["text"])
-        canvas.font(17, bold=True)
-        canvas.text(x + 19, y + 38, title)
+        canvas.font(19, bold=True)
+        canvas.text(x + 19, y + 36,
+                    _arcade_fit(title, w - 38, 19, bold=True))
         players = ", ".join(row.get("players", []) + row.get("invited", []))
-        canvas.font(12)
+        canvas.font(14)
         canvas.text_colour(ARCADE["muted"])
-        canvas.text(x + 19, y + 72, (players or "No other stations yet")[:57])
+        canvas.text(x + 19, y + 72,
+                    _arcade_fit(players or "No other stations yet", w - 38, 14))
         if row["status"] == "invited":
             prompt = "Accept this invitation to play together in Ragtime."
         elif row["status"] == "joining":
@@ -1747,7 +2084,7 @@ class NativeArcadeTabs:
             prompt = "Invitation sent via Ragtime. You can return to chat."
         else:
             prompt = "Invite a friend or start when everyone is ready."
-        canvas.text(x + 19, y + 101, prompt[: max(20, int((w - 36) / 6))])
+        canvas.text(x + 19, y + 101, _arcade_fit(prompt, w - 38, 14))
         info = self._engine().registry.by_id(row["game_id"])
         state = row["status"]
         actions = []
@@ -1781,7 +2118,9 @@ class NativeArcadeTabs:
         columns, rows = view.get("width"), view.get("height")
         if not isinstance(columns, int) or not isinstance(rows, int):
             return
-        geometry = grid_geometry(canvas.width, canvas.height, columns, rows)
+        geometry = grid_geometry(canvas.width,
+                                 canvas.height - (85 if row.get("_replay") else 0),
+                                 columns, rows)
         if geometry is None:
             canvas.text_colour(ARCADE["muted"])
             canvas.font(14)
@@ -1824,8 +2163,26 @@ class NativeArcadeTabs:
                 canvas.brush(None)
                 canvas.pen(ARCADE["amber"], max(3, cell * 0.085))
                 canvas.circle(x + cell / 2, y + cell / 2, cell * 0.25)
+        # Draw only the delta as translucent preview. Existing pieces
+        # remain completely solid and the authoritative board stays intact.
+        predicted = (row.get("provisional_view") or {}).get("cells")
+        if predicted and len(predicted) == len(cells):
+            for index, (old, new) in enumerate(zip(cells, predicted)):
+                if old == new or new not in ("X", "O"):
+                    continue
+                r, c = divmod(index, columns)
+                x, y = ox + c * cell, oy + r * cell
+                canvas.pen("#00f5c47e" if new == "X" else "#fbbf247e",
+                           max(3, cell * 0.085), cap="round")
+                if new == "X":
+                    inset = cell * 0.28
+                    canvas.line(x + inset, y + inset, x + cell - inset, y + cell - inset)
+                    canvas.line(x + cell - inset, y + inset, x + inset, y + cell - inset)
+                else:
+                    canvas.brush(None)
+                    canvas.circle(x + cell / 2, y + cell / 2, cell * 0.25)
         canvas.text_colour(ARCADE["muted"])
-        canvas.font(12)
+        canvas.font(15)
         if row["status"] == "active":
             canvas.text(
                 canvas.width / 2,
@@ -1849,18 +2206,19 @@ class NativeArcadeTabs:
         if len(piles) != 4:
             return
         width, height = canvas.width, canvas.height
-        margin, top, bottom = 44, 155, height - 58
+        margin, top, bottom = 44, 155, height - (145 if row.get("_replay") else 58)
         col_w = max(1, (width - 2 * margin) / 4)
         max_pile = max(1, max(piles))
         gap = min(25.0, max(12.0, (bottom - top) / (max_pile + 1)))
         radius = min(13.0, col_w * 0.17, gap * 0.34)
         rects = []
-        selected = self.nim_pile.get(tab)
+        selected = None if row.get("_replay") else self.nim_pile.get(tab)
+        predicted = (row.get("provisional_view") or {}).get("piles", [])
         for index, count in enumerate(piles):
             cx = margin + col_w * (index + 0.5)
             rects.append((cx - col_w * 0.43, top - 16, col_w * 0.86, bottom - top + 38))
             canvas.text_colour(ARCADE["text"])
-            canvas.font(13, bold=True)
+            canvas.font(15, bold=True)
             canvas.text(cx, top - 10, "Pile %d" % (index + 1), anchor="s")
             for stone in range(count):
                 cy = bottom - radius - stone * gap
@@ -1872,9 +2230,18 @@ class NativeArcadeTabs:
                 canvas.ellipse(
                     cx - radius * 0.52, cy - radius * 0.65, radius * 0.9, radius * 0.38
                 )
+                if len(predicted) == len(piles) and stone >= predicted[index]:
+                    # A disappearing stone is only faded while unconfirmed.
+                    canvas.brush("#070b12a3")
+                    canvas.pen("#fbbf247e", 1.5)
+                    canvas.circle(cx, cy, radius)
             canvas.text_colour(ARCADE["muted"])
-            canvas.font(11)
-            canvas.text(cx, bottom + 17, "%d stones" % count, anchor="n")
+            canvas.font(13)
+            count_text = "%d → %d pending" % (count, predicted[index]) if (
+                len(predicted) == len(piles) and count != predicted[index]) else "%d stones" % count
+            canvas.text_colour(ARCADE["amber"] if "pending" in count_text else ARCADE["muted"])
+            canvas.text(cx, bottom + 17,
+                        _arcade_fit(count_text, col_w * 0.91, 13), anchor="n")
         self.hitboxes[tab] = {
             "kind": "nim",
             "sid": row["id"],
@@ -1893,13 +2260,14 @@ class NativeArcadeTabs:
             )
         else:
             canvas.text_colour(ARCADE["muted"])
-            canvas.font(13)
+            canvas.font(15)
             canvas.text(width / 2, 116, "Select a pile to make your move", anchor="n")
 
     def _paint_hex(self, canvas, row, tab):
         view = row.get("view") or {}
         cells = view.get("cells", [])
-        centres, radius = hex_geometry(canvas.width, canvas.height, cells)
+        centres, radius = hex_geometry(canvas.width,
+                                       canvas.height - (85 if row.get("_replay") else 0), cells)
         if not centres:
             canvas.text_colour(ARCADE["muted"])
             canvas.font(14)
@@ -1917,16 +2285,12 @@ class NativeArcadeTabs:
         }
         scores = view.get("scores", {})
         canvas.text_colour(ARCADE["muted"])
-        canvas.font(12)
-        canvas.text(
-            24,
-            116,
-            "You %s  ·  Opponent %s  ·  Click a piece, then a highlighted destination"
-            % (
-                scores.get(self.plugin.call, 0),
-                sum(scores.values()) - scores.get(self.plugin.call, 0),
-            ),
+        canvas.font(15)
+        guide = "You %s · Opponent %s · Select a piece, then a highlighted destination" % (
+            scores.get(self.plugin.call, 0),
+            sum(scores.values()) - scores.get(self.plugin.call, 0),
         )
+        canvas.text(24, 116, _arcade_fit(guide, canvas.width - 48, 15))
         for cell in cells:
             cell_id = cell["id"]
             cx, cy = centres[cell_id]
@@ -1967,6 +2331,20 @@ class NativeArcadeTabs:
                 canvas.brush(None)
                 canvas.pen("#ffffff", max(1.5, radius * 0.11))
                 canvas.circle(cx, cy, radius * 0.47)
+        projected = {c["id"]: c for c in (row.get("provisional_view") or {}).get("cells", [])}
+        if projected:
+            for cell in cells:
+                future = projected.get(cell["id"])
+                if future is None or cell.get("owner") == future.get("owner"):
+                    continue
+                cx, cy = centres[cell["id"]]
+                colour = "#00f5c471" if future.get("owner") == mine else "#b9a8fc71"
+                canvas.brush(colour)
+                canvas.pen("#fbbf2499", 2)
+                canvas.polygon([
+                    (cx + radius * cos(pi / 6 + i * pi / 3),
+                     cy + radius * sin(pi / 6 + i * pi / 3)) for i in range(6)
+                ])
         if view.get("winner"):
             canvas.text(
                 canvas.width / 2,
@@ -2137,6 +2515,8 @@ class NativeArcadeTabs:
                 if x <= e.x <= x + w and y <= e.y <= y + h:
                     self._create(game)
                     return
+            return
+        if e.tab in self.replays:
             return
         hit = self.hitboxes.get(e.tab)
         if not hit:

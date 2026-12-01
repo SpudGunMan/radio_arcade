@@ -158,6 +158,9 @@ class ArcadeService:
             archived = self.store.archived_ids()
             for row in self._sessions.values():
                 view = {k: v for k, v in row.items() if k not in ("state", "pending_action")}
+                # Expose only the pending *state*, never the action payload,
+                # so lobby counters distinguish a queued move from a turn.
+                view["has_pending_action"] = row.get("pending_action") is not None
                 view["game"] = self.registry.by_id(row["game_id"]).name
                 view["archived"] = row["id"] in archived
                 if row["state"] is not None:
@@ -231,9 +234,24 @@ class ArcadeService:
             result["last_move"] = ({"actor": row["last_actor"],
                                     "description": "forfeits the game" if row["last_action"] == FORFEIT_ACTION else game.describe_action(row["last_action"])}
                                    if row.get("last_actor") and row.get("last_action") is not None else None)
-            # Presentation-only prediction: authoritative state and turn remain
-            # unchanged until COMMIT. Both clients can animate while radio waits.
+            # Preview native-board moves locally until a COMMIT arrives. This
+            # never changes row/state/revision or transmits another packet.
+            # Restrict to public native boards; no private hands or fleets
+            # are exposed as speculative states.
             pending = row.get("pending_action")
+            if (state is not None and pending and game.key in
+                    ("tic-tac-toe", "connect-four", "nim", "hexxagon", "signal-siege")):
+                try:
+                    predicted = game.apply_action(
+                        game.decode_state(row["state"]), tuple(row["players"]),
+                        self.callsign, pending)
+                    result["provisional_view"] = game.view_model(
+                        predicted, tuple(row["players"]))
+                    result["provisional_revision"] = row["revision"] + 1
+                except (ValueError, IndexError, KeyError):
+                    # A re-sync can invalidate an old prediction. Never show
+                    # an illegal ghost piece as a confirmed state.
+                    pass
             if game.key == "scorched-earth" and state is not None and pending and pending[0] < 128:
                 predicted = game.apply_action(state, tuple(row["players"]), self.callsign, pending)
                 result["animation_view"] = game.view_model(predicted, tuple(row["players"]))
