@@ -51,13 +51,15 @@ separate from existing Radio Arcade/Ragtime desktops:
 The test profile runs the *real* desktop UI as station PLAYER in local
 practice mode, with no access to a rig, KISS host, or physical radio. Its
 game data lives in a dedicated Compose named volume and persists between
-restarts. The Compose host port defaults to 6091 on the machine's trusted
-10.168.1.109 LAN interface. Adjust DESKTOP_BIND and DESKTOP_PORT for a
-different host. noVNC has no built-in login or TLS; do not publish it to
-the public Internet.
+restarts. The Compose host port defaults to **6082** with the same host bind and VNC
+password file as the November 20 Radio Arcade desktop. This preserves the
+existing NetBird reverse proxy to radio-arcade.ag7su.com. The VNC handshake
+requires the original password, even though noVNC itself serves its HTML
+without a login. TLS is provided by the existing NetBird proxy; do not
+publish port 6082 directly to the public Internet.
 
 To access the demo, open
-http://10.168.1.109:6091/vnc.html?autoconnect=1&resize=scale
+https://radio-arcade.ag7su.com/vnc.html?autoconnect=1&resize=scale
 from the trusted LAN. To stop without deleting saved games:
 
     docker compose -f compose.world-desktop.yaml -p arcade-world stop

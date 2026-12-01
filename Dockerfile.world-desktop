@@ -14,3 +14,6 @@ WORKDIR /workspace
 ENV PYTHONPATH=/workspace PYTHONDONTWRITEBYTECODE=1 \
     RADIO_ARCADE_HOME=/home/dev/.local/share/radio-world-demo \
     APP_COMMAND="/opt/arcade-venv/bin/python -u -m radio_arcade.desktop --callsign PLAYER --transport practice"
+
+COPY --chmod=755 scripts/start-world-desktop.sh /usr/local/bin/start-world-desktop
+CMD ["/usr/local/bin/start-world-desktop"]
