@@ -1,0 +1,112 @@
+name: Game Request
+description: Suggest a new game for Radio Arcade
+title: "[Game Request]: "
+labels: ["game-request", "enhancement"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have a game you'd like to play over the air?
+        Tell us about it! You don't need to be a developer
+        or understand radio protocols to suggest a game.
+
+  - type: input
+    id: game-name
+    attributes:
+      label: Game Name
+      placeholder: Battleship, Cribbage, Yahtzee, etc.
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Game Description
+      description: Describe the game and how it is played.
+      placeholder: A brief description or link to the rules.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: players
+    attributes:
+      label: Number of Players
+      options:
+        - Single player
+        - Two players
+        - Multiple players
+        - Flexible
+        - Not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: gameplay
+    attributes:
+      label: Gameplay Style
+      options:
+        - Turn-based
+        - Real-time
+        - Asynchronous (play whenever available)
+        - Cooperative
+        - Other / Not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: interface
+    attributes:
+      label: Preferred Playing Experience
+      description: Where would you ideally play this game?
+      options:
+        - Directly within Ragtime
+        - Full Radio Arcade application
+        - Either
+        - No preference
+
+  - type: textarea
+    id: radio-suitability
+    attributes:
+      label: Playing Over Radio
+      description: |
+        How do you imagine this game working over the air?
+        Consider slow connections, delayed messages, and
+        stations occasionally going offline.
+        It's okay if you're not sure.
+      placeholder: >
+        Players could take turns throughout the day
+        without needing to stay connected.
+
+  - type: textarea
+    id: variations
+    attributes:
+      label: Rules and Variations
+      description: |
+        Are there specific rules, variants, scoring systems,
+        or house rules you'd like supported?
+
+  - type: textarea
+    id: references
+    attributes:
+      label: References and Examples
+      description: |
+        Links to rules, existing implementations, screenshots,
+        or anything else that helps explain your idea.
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional Ideas
+      description: |
+        Anything else? Tournaments, leaderboards,
+        spectators, team play, or other features?
+
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Getting Involved
+      options:
+        - label: I'd be interested in playtesting this game.
+        - label: I can help clarify the rules or game mechanics.
+        - label: I'd be interested in helping implement this game.
