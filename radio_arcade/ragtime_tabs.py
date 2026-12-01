@@ -537,7 +537,7 @@ class NativeArcadeTabs:
             ui.button("new", "New game…"),
             ui.button("refresh", "Refresh"),
             ui.stretch(),
-            ui.button("full", "Full UI"),
+            ui.button("full", "Open full app"),
         ]
         side = [
             ui.choice(
@@ -945,8 +945,9 @@ class NativeArcadeTabs:
                 ],
             ),
             ui.stretch(),
-            ui.button("full", "Full UI"),
         ]
+        if info.key not in NATIVE_GAMES:
+            toolbar.append(ui.button("full", "Open full game"))
         bottom = [
             ui.entry(
                 "chat-input",
@@ -1766,7 +1767,7 @@ class NativeArcadeTabs:
             canvas,
             42,
             y + 53,
-            "SPECIALIZED GAME CONTROLS  ·  FULL UI IN TOOLBAR",
+            "SPECIALIZED GAME CONTROLS  ·  OPEN FULL GAME IN TOOLBAR",
             ARCADE["violet"],
         )
         for index, line in enumerate(guide_for(info.key)[:2]):

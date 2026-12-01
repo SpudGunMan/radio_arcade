@@ -579,6 +579,13 @@ class RagtimeArcade:
             tab=path,
             call=target,
         )
+        # Ragtime's built-in bell is a local attention cue, not an App
+        # message. Avoid an unnecessary beep when this exact game tab is
+        # already open and its turn banner is visible.
+        if "game:" + sid not in getattr(self.plugin, "open_tabs", ()):
+            bell = getattr(self.plugin, "bell", None)
+            if bell is not None:
+                bell()
 
     def _refresh_station_menus(self):
         if not self.engine or not self.plugin.ready:

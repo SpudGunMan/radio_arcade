@@ -120,6 +120,31 @@ class NativeTabTests(unittest.TestCase):
             self.assertEqual(bridge.engine.session(sid)["view"]["cells"][0], "X")
         self.assertNotIn(("tab.paint", -32603), self.a.errors)
 
+    def test_native_and_specialized_games_offer_the_right_interface(self):
+        # Native games are playable entirely in Ragtime. The full app remains
+        # available from the lobby, but is not presented as a requirement.
+        sid = self._invite("tic-tac-toe")
+        self._accept(sid)
+        native = self.a.tabs["game:" + sid]
+        self.assertNotIn("full", [c.get("id") for c in native["toolbar"]])
+        self.assertEqual(
+            self.a.find_control("arcade", "full")["label"], "Open full app"
+        )
+
+        # Specialized games clearly direct the operator to the full client.
+        sid = self._invite("open-word-tiles")
+        self._accept(sid)
+        specialized = self.a.tabs["game:" + sid]
+        full = next(c for c in specialized["toolbar"] if c.get("id") == "full")
+        self.assertEqual(full["label"], "Open full game")
+        self.assertTrue(
+            any(
+                "OPEN FULL GAME" in op[3]
+                for op in self.a.paint("game:" + sid, width=760, height=560)
+                if op[0] == "text"
+            )
+        )
+
     def test_connect_four_board_and_turn_validation(self):
         sid = self._invite("connect-four")
         self._accept(sid)

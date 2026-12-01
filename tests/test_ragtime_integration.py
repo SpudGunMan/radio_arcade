@@ -123,10 +123,16 @@ class FakeAirTests(unittest.TestCase):
             self.assertEqual(bridge.engine.session(sid)["revision"], 1)
             self.assertEqual(bridge.engine.session(sid)["view"]["cells"][0], "X")
 
-    def test_turn_changes_create_deduplicated_ragtime_notes(self):
+    def test_turn_changes_create_deduplicated_ragtime_notes_and_background_bell(self):
+        start_session(self.a, self.b, has_app=True)
+        pump(self.a, self.b)
         self.a.invoke_menu("game:tic-tac-toe", "K7ABC")
         pump(self.a, self.b)
         sid = self.ab.engine.sessions()[0]["id"]
+        tab = "game:" + sid
+        self.aa.tabs.show_game(sid)
+        self.ab.tabs.show_game(sid)
+        pump(self.a, self.b)
         self.ab.engine.accept_invite(sid)
         pump(self.a, self.b)
 
@@ -135,23 +141,47 @@ class FakeAirTests(unittest.TestCase):
 
         self.assertEqual(len(turn_notes(self.a)), 1)
         self.assertEqual(len(turn_notes(self.b)), 0)
+        self.assertEqual(turn_notes(self.a)[0][0], "session")
+        self.assertEqual(turn_notes(self.a)[0][2], "K7ABC")
         self.assertIn("Tic-tac-toe", turn_notes(self.a)[0][1])
-        self.assertIn("K7ABC", turn_notes(self.a)[0][1])
+        # Both game tabs are open, so their turn banners are sufficient.
+        self.assertEqual((self.a.bells, self.b.bells), (0, 0))
 
         # Duplicate state/sync updates must not create duplicate notifications.
-        self.aa.engine._emit("session_updated", sid, session=self.aa.engine.session(sid))
+        self.aa.engine._emit(
+            "session_updated", sid, session=self.aa.engine.session(sid)
+        )
         pump(self.a, self.b)
         self.assertEqual(len(turn_notes(self.a)), 1)
 
-        # After the first station moves, the other station gets the turn note.
+        # A closed game tab gets a local Ragtime beep as well as the chat note.
+        self.b.close_tab(tab)
+        pump(self.a, self.b)
+        before_bell = self.b.bells
         self.aa.engine.legal_action(sid, bytes([0]))
         pump(self.a, self.b)
         self.assertEqual(len(turn_notes(self.a)), 1)
         self.assertEqual(len(turn_notes(self.b)), 1)
+        self.assertEqual(turn_notes(self.b)[0][0], "session")
+        self.assertEqual(turn_notes(self.b)[0][2], "AG7SU")
         self.assertIn("AG7SU", turn_notes(self.b)[0][1])
-        self.ab.engine._emit("session_updated", sid, session=self.ab.engine.session(sid))
+        self.assertEqual(self.b.bells, before_bell + 1)
+
+        # Repeated sync cannot beep again or duplicate the chat note.
+        self.ab.engine._emit(
+            "session_updated", sid, session=self.ab.engine.session(sid)
+        )
         pump(self.a, self.b)
         self.assertEqual(len(turn_notes(self.b)), 1)
+        self.assertEqual(self.b.bells, before_bell + 1)
+
+        # When the opponent moves back to us, our still-open tab suppresses
+        # the beep but the local Session note is still recorded.
+        self.ab.engine.legal_action(sid, bytes([1]))
+        pump(self.a, self.b)
+        self.assertEqual(len(turn_notes(self.a)), 2)
+        self.assertEqual(turn_notes(self.a)[-1][0], "session")
+        self.assertEqual(self.a.bells, 0)
 
     def test_table_chat_gets_local_ragtime_note(self):
         self.a.invoke_menu("game:tic-tac-toe", "K7ABC")

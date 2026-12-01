@@ -169,7 +169,10 @@ their game-specific actions, and only when the local station can play. The
 per-table side panel shows players, turn state, last move, move history, chat
 and instructions; incoming chat gets an unread count until the Chat panel is
 opened. Ragtime chat notes announce invitations, received messages and turns
-that pass to your station. Clicking an invitation's Radio Arcade notice opens
+that pass to your station. A closed game tab also triggers Ragtime's local
+system beep on your turn; no beep is needed while that game's turn banner is
+already visible. This is a local attention cue, not an RF transmission.
+Clicking an invitation's Radio Arcade notice opens
 the corresponding game tab. Ragtime owns PTT, airtime scheduling, and
 connection/session state; the game window uses the same Radio Arcade engine,
 not a second KISS socket.
@@ -197,10 +200,14 @@ pipes. A real-radio field test remains separate and opt-in.
   sync and pending-action resend, move history, table chat with unread count,
   game guides, and archive/restore/forfeit actions.
 - Native boards and game-specific controls for Tic-tac-toe, Connect Four, Nim,
-  Hexxagon and Signal Siege. Specialized games keep their existing full
-  desktop/browser interfaces rather than being forced into a generic board.
+  Hexxagon and Signal Siege. Their Ragtime tabs do not imply that the full app
+  is required. Specialized games keep their existing full desktop/browser
+  interfaces, with an explicit **Open full game** action, rather than being
+  forced into a generic board.
 - Ragtime notice links open the matching saved game; Ragtime chat notes cover
   invitations, game CQ, received table chat, and transitions into your turn.
+  When the relevant game tab is closed, a turn transition also uses Ragtime's
+  local system beep; an already-visible turn banner avoids redundant beeps.
 - Ragtime callsign menu: open the lobby, invite to any installed multiplayer
   game, and ask the operator to start a Ragtime ragchew.
 - Shared Radio Arcade engine: turns, sessions, two-player and hosted tables,
