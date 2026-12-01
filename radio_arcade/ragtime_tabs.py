@@ -2619,20 +2619,29 @@ class NativeArcadeTabs:
         from textwrap import wrap
         view = row["view"]
         draft = self.wayfarer_drafts.get(tab)
-        if draft is None or draft["revision"] != row.get("revision"):
+        if draft is None or (draft["revision"] != row.get("revision") and view.get("version") != 3):
             draft = {"revision": row.get("revision"), "actions": [], "error": ""}
             self.wayfarer_drafts[tab] = draft
+        draft["revision"] = row.get("revision")
         actions = draft["actions"]
         active = (row["status"] == "active" and row.get("current_player") == self.plugin.call
-                  and not row.get("pending_action") and not row.get("resync_pending"))
+                  and (view.get("version") == 3 or
+                       (not row.get("pending_action") and not row.get("resync_pending"))))
         preview = None
         if row["status"] == "active":
             try:
                 game = self._engine().registry.by_id(row["game_id"])
                 state = game.decode_state(row["state"])
-                preview = game.preview_expedition(state, tuple(row["players"]),
-                                                   row["current_player"], bytes(actions))
-            except ValueError as exc:
+                if view.get("version") == 3:
+                    from .games.wayfarer_local import simulate
+                    local = self._engine().store.load_wayfarer_local(row["id"],self.plugin.call)
+                    preview = simulate(state, row["players"].index(self.plugin.call),
+                                       local["position"], local["events"], bytes(actions))
+                else:
+                    preview = game.preview_expedition(state, tuple(row["players"]),
+                                                       row["current_player"], bytes(actions))
+                draft["error"] = ""
+            except (ValueError, IndexError) as exc:
                 draft["error"] = str(exc)
         canvas.text_colour(ARCADE["text"])
         canvas.font(13, bold=True)
@@ -2648,8 +2657,8 @@ class NativeArcadeTabs:
         inventory = ", ".join(preview["inventory"] if preview else view.get("inventory", [])) or "empty"
         canvas.text(20, 240, "Inventory: " + inventory[:max_chars-12])
         journal = view.get("journal", {})
-        canvas.text(20, 256, "Local journal: %d inspected · %d confirmed · 0 RF for drafts" %
-                    (journal.get("explored", 0), journal.get("confirmed", 0)))
+        canvas.text(20, 256, "Journal %d rooms · %d pending shared changes (RF only at check-in)" %
+                    (journal.get("explored", 0), view.get("pending_count", 0)))
         formatted = " ".join(ACTION_NAMES[action].upper() for action in actions)
         canvas.text_colour(ARCADE["mint"])
         canvas.font(12, bold=True)
@@ -2659,6 +2668,13 @@ class NativeArcadeTabs:
             canvas.font(11)
             canvas.text(20, 293, draft["error"][:max_chars])
         options = [("north", "NORTH"), ("east", "EAST"), ("south", "SOUTH"),
+                   ("west", "WEST"), ("search", "SEARCH"), ("take", "TAKE SIGIL"),
+                   ("answer north", "ANSWER N"), ("answer east", "ANSWER E"),
+                   ("answer south", "ANSWER S"), ("answer west", "ANSWER W"),
+                   ("undo", "UNDO"), ("clear", "CLEAR"),
+                   ("send", "EXPLORE LOCAL" if view.get("version") == 3 else "TRANSMIT"),
+                   ("checkin", "CHECK IN · RF")] if view.get("version") == 3 else [
+                   ("north", "NORTH"), ("east", "EAST"), ("south", "SOUTH"),
                    ("west", "WEST"), ("search", "SEARCH"), ("take", "TAKE SIGIL"),
                    ("answer north", "ANSWER N"), ("answer east", "ANSWER E"),
                    ("answer south", "ANSWER S"), ("answer west", "ANSWER W"),
@@ -2675,11 +2691,13 @@ class NativeArcadeTabs:
             if command == "take": enabled = enabled and obj == "sigil"
             if command.startswith("answer "): enabled = enabled and obj == "vault" and bool(preview and preview["inventory"])
             if command == "send": enabled = enabled and not draft.get("error")
+            if command == "checkin":
+                enabled = active and view.get("pending_count", 0) > 0 and not row.get("pending_action")
             canvas.brush(ARCADE["raised"])
             canvas.pen(ARCADE["muted"], 1)
             canvas.rect(x+2, y+2, width-4, 29, radius=5)
             canvas.text_colour(ARCADE["text"] if enabled else ARCADE["muted"])
-            canvas.font(11, bold=(command == "send"))
+            canvas.font(11, bold=(command in ("send", "checkin")))
             canvas.text(x+9, y+10, label)
             if enabled: rects.append((x, y, width, 33, command))
         self.hitboxes[tab] = dict(kind="wayfarer", sid=row["id"],
@@ -2688,15 +2706,28 @@ class NativeArcadeTabs:
     def _wayfarer_action(self, tab, row, command):
         from .games.wayfarer import DIRECTIONS, ACTION_NAMES
         draft = self.wayfarer_drafts.get(tab)
-        if draft is None or draft["revision"] != row.get("revision"):
+        if draft is None or (draft["revision"] != row.get("revision") and
+                             row["view"].get("version") != 3):
             return
+        draft["revision"] = row.get("revision")
         if (row["status"] != "active" or row.get("current_player") != self.plugin.call
-                or row.get("pending_action") or row.get("resync_pending")):
+                or (row["view"].get("version") != 3 and
+                    (row.get("pending_action") or row.get("resync_pending")))):
             return
         actions = draft["actions"]
-        if command == "send":
-            if actions and not draft.get("error") and self._perform(self._engine().legal_action, row["id"], bytes(actions)):
-                actions.clear()
+        if command == "checkin":
+            if row["view"].get("version") == 3 and not row.get("pending_action"):
+                self._perform(self._engine().checkin_wayfarer,row["id"])
+        elif command == "send":
+            if actions and not draft.get("error"):
+                if row["view"].get("version") == 3:
+                    operation = self._engine().explore_wayfarer
+                    payload = ", ".join(ACTION_NAMES[i] for i in actions)
+                else:
+                    operation = self._engine().legal_action
+                    payload = bytes(actions)
+                if self._perform(operation, row["id"], payload):
+                    actions.clear()
         elif command == "clear":
             actions.clear(); draft["error"] = ""
         elif command == "undo":

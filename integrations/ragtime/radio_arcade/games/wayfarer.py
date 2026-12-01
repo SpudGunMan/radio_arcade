@@ -1,8 +1,8 @@
 """Wayfarer: deterministic shared-world adventure with compact expedition actions.
 
-Engine v2 introduces generated objects and puzzle gates. V1 snapshots remain
-readable/playable with their original rules; peers cannot confuse v1 and v2
-snapshots because both have explicit distinct first-byte codec versions.
+Engine v3 separates local exploration from shared check-in claims. V1 and v2
+snapshots remain readable/playable under their original rules. V3 snapshots
+and check-ins have distinct, explicitly versioned binary representations.
 """
 from __future__ import annotations
 
@@ -13,7 +13,10 @@ import re
 
 from .table_games import TableGame
 
-VERSION = 2
+VERSION = 3
+# V3 shared event tags. Every event is exactly two bytes (type, index).
+RELIC_EVENT, SIGIL_EVENT, VAULT_EVENT = 0, 1, 2
+CHECKIN_LIMIT = 16
 DIRECTIONS = ("north", "east", "south", "west")
 PLACES = ("echoing cavern", "forgotten library", "mossy shrine", "ruined hall",
           "crystal grotto", "abandoned guardroom", "sunken vault", "stone gallery")
@@ -29,8 +32,12 @@ COMMANDS = {"n": 0, "north": 0, "e": 1, "east": 1,
             "search": 4, "take": 5, "get": 5, "collect": 5}
 
 
-def parse_expedition(text: str) -> bytes:
-    """Parse local-only text into 1–8 binary actions. Inspecting is RF-free."""
+def parse_expedition(text: str, limit: int = 8) -> bytes:
+    """Parse text into commands. Legacy RF actions limit to eight commands;
+    v3 local-first text frontends allow up to 64 without transmitting them.
+    """
+    if type(limit) is not int or not 1 <= limit <= 64:
+        raise ValueError("invalid expedition limit")
     if not isinstance(text, str):
         raise ValueError("enter a text command")
     tokens = re.split(r"[\s,;]+", text.strip().lower())
@@ -46,8 +53,8 @@ def parse_expedition(text: str) -> bytes:
         if not token:
             continue
         if token.isdecimal():
-            if not was_direction or not 1 <= int(token) <= 8:
-                raise ValueError("repeat count must follow a direction (1–8)")
+            if not was_direction or not 1 <= int(token) <= limit:
+                raise ValueError(f"repeat count must follow a direction (1–{limit})")
             result.extend([result[-1]] * (int(token) - 1))
             was_direction = False
         elif token == "answer":
@@ -67,8 +74,8 @@ def parse_expedition(text: str) -> bytes:
             was_direction = COMMANDS[token] < 4
         else:
             raise ValueError(f"unknown command: {token}")
-        if len(result) > 8:
-            raise ValueError("maximum eight steps per expedition")
+        if len(result) > limit:
+            raise ValueError(f"maximum {limit} steps per expedition")
     if not result:
         raise ValueError("enter a direction, search, take, or answer")
     return bytes(result)
@@ -181,6 +188,57 @@ class WayfarerGame(TableGame):
                     claimed=0, inventory=[0] * len(players), gates=0,
                     finished=False, winner=-1)
 
+    def can_act(self, state, players, actor):
+        self.validate_roster(state, players)
+        return not state["finished"] and actor in players if state.get("version") == 3 else actor == self.current_player(state, players)
+
+    def _checkin(self, state, players, actor, action):
+        """Commutative input intentions, first confirmed claim wins.
+
+        A check-in never uses local coordinates or rewinds exploration. The
+        coordinator serializes concurrent check-ins; duplicates become no-ops.
+        Gate opening requires the actor's *confirmed* matching sigil (possibly
+        claimed earlier in this same batch), so losing a contested sigil cannot
+        permit a phantom gate opening.
+        """
+        self.validate_roster(state, players)
+        if actor not in players or state["finished"]:
+            raise ValueError("not a participating active station")
+        if (not isinstance(action, bytes) or not 3 <= len(action) <= 1+2*CHECKIN_LIMIT
+                or len(action)%2 != 1 or action[0] != 0xFE):
+            raise ValueError("check-in requires a versioned event batch")
+        s = deepcopy(state)
+        seat = players.index(actor)
+        keys, vaults = story_positions(s["seed"])
+        for kind, index in zip(action[1::2], action[2::2]):
+            if kind == RELIC_EVENT:
+                if not world_room(s["seed"], index)[1]:
+                    raise ValueError("not a generated relic")
+                if index in vaults and not s["gates"] >> vaults.index(index) & 1:
+                    continue  # A still-sealed vault cannot be looted.
+                if s["claimed"] >> index & 1 or s["scores"][seat] >= 8:
+                    continue  # Already claimed, or this player's relic goal is met.
+                s["claimed"] |= 1 << index
+                s["scores"][seat] += 1
+            elif kind == SIGIL_EVENT:
+                if index >= 4:
+                    raise ValueError("invalid sigil index")
+                if any(mask >> index & 1 for mask in s["inventory"]):
+                    continue
+                s["inventory"][seat] |= 1 << index
+            elif kind == VAULT_EVENT:
+                if index >= 4:
+                    raise ValueError("invalid vault index")
+                if s["inventory"][seat] >> index & 1:
+                    s["gates"] |= 1 << index
+                # An unowned sigil is a speculative local event, not authority.
+            else:
+                raise ValueError("unknown world event")
+            if s["scores"][seat] >= 8 and s["gates"]:
+                s["finished"], s["winner"] = True, seat
+                break
+        return s
+
     def _expedition(self, state, players, actor, action):
         self.check(state, players, actor)
         version = state.get("version", 1)
@@ -241,10 +299,13 @@ class WayfarerGame(TableGame):
         return s, visited, events
 
     def apply_action(self, state, players, actor, action):
-        return self._expedition(state, players, actor, action)[0]
+        return (self._checkin(state, players, actor, action) if state.get("version") == 3
+                else self._expedition(state, players, actor, action)[0])
 
     def preview_expedition(self, state, players, actor, commands):
         """Local simulation only. This method never commits or transmits."""
+        if state.get("version") == 3:
+            raise ValueError("v3 previews require a station-local position and event queue")
         action = parse_expedition(commands) if isinstance(commands, str) else commands
         if action:
             projected, visited, events = self._expedition(state, players, actor, action)
@@ -273,51 +334,67 @@ class WayfarerGame(TableGame):
         packed = sum(1 << j for j, room_id in enumerate(slots) if s["claimed"] >> room_id & 1)
         header = (bytes([version, s["n"], s["turn"]]) + s["seed"].to_bytes(8, "big")
                   + bytes(s["positions"]) + bytes(s["scores"]))
-        if version == 2:
+        if version == 3:
+            # Local player locations are NOT shared. Third header byte remains
+            # a reserved zero for versions and robust v1/v2 separation.
+            header = bytes([3, s["n"], 0]) + s["seed"].to_bytes(8, "big") + bytes(s["scores"])
+            header += bytes(s["inventory"]) + bytes((s["gates"],))
+        elif version == 2:
             header += bytes(s["inventory"]) + bytes((s["gates"],))
         elif version != 1:
             raise ValueError("unknown Wayfarer state version")
         return header + packed.to_bytes((len(slots) + 7) // 8, "big")
 
     def decode_state(self, b):
-        if len(b) < 11 or b[0] not in (1, 2) or not 1 <= b[1] <= 4 or b[2] >= b[1]:
+        if len(b) < 11 or b[0] not in (1, 2, 3) or not 1 <= b[1] <= 4 or b[2] >= b[1]:
             raise ValueError("invalid Wayfarer snapshot")
         version, n, turn = b[:3]
         seed = int.from_bytes(b[3:11], "big")
         slots = relic_slots(seed) if version == 1 else world_relic_slots(seed)
         size = (len(slots) + 7) // 8
-        expected = 11 + 2*n + (n+1 if version == 2 else 0) + size
+        expected = (12+2*n+size if version == 3 else 11+2*n+(n+1 if version == 2 else 0)+size)
         if len(b) != expected:
             raise ValueError("invalid Wayfarer snapshot length")
-        positions = list(b[11:11+n])
-        scores = list(b[11+n:11+2*n])
-        offset = 11 + 2*n
-        inventory = list(b[offset:offset+n]) if version == 2 else [0]*n
-        gates = b[offset+n] if version == 2 else 0
+        if version == 3:
+            if turn != 0:
+                raise ValueError("reserved check-in turn byte must be zero")
+            positions = [0]*n  # local-only; NOT present in the snapshot
+            scores = list(b[11:11+n])
+            offset = 11+n
+        else:
+            positions = list(b[11:11+n])
+            scores = list(b[11+n:11+2*n])
+            offset = 11+2*n
+        inventory = list(b[offset:offset+n]) if version >= 2 else [0]*n
+        gates = b[offset+n] if version >= 2 else 0
         packed = int.from_bytes(b[-size:], "big")
         if packed >> len(slots):
             raise ValueError("nonzero claim padding")
         claimed = sum(1 << room_id for j, room_id in enumerate(slots) if packed >> j & 1)
         if (sum(scores) != claimed.bit_count() or max(scores) > 8
-            or scores.count(8) > 1 or (8 in scores and scores[turn] != 8)
+            or scores.count(8) > 1 or (version != 3 and 8 in scores and scores[turn] != 8)
             or any(mask & ~15 for mask in inventory)
             or sum(mask.bit_count() for mask in inventory) != (inventory[0] | (inventory[1] if n > 1 else 0)
                                                              | (inventory[2] if n > 2 else 0)
                                                              | (inventory[3] if n > 3 else 0)).bit_count()
             or gates & ~15
             or any(gates >> slot & 1 and not any(mask >> slot & 1 for mask in inventory) for slot in range(4))
-            or (version == 2 and any(claimed >> vault & 1 and not gates >> slot & 1
+            or (version >= 2 and any(claimed >> vault & 1 and not gates >> slot & 1
                                      for slot, vault in enumerate(story_positions(seed)[1])))
-            or (version == 2 and 8 in scores and not gates)):
+            or (version >= 2 and 8 in scores and not gates)):
             raise ValueError("inconsistent Wayfarer snapshot")
         result = dict(version=version, n=n, seed=seed, turn=turn,
                       positions=positions, scores=scores, claimed=claimed,
                       finished=8 in scores, winner=scores.index(8) if 8 in scores else -1)
-        if version == 2:
+        if version >= 2:
             result.update(inventory=inventory, gates=gates)
         return result
 
     def describe_action(self, action):
+        if (isinstance(action, bytes) and len(action)%2 == 1 and 3 <= len(action) <= 1+2*CHECKIN_LIMIT
+                and action[0] == 0xFE and all(a in (0,1,2) for a in action[1::2])):
+            names = ("relic", "sigil", "vault")
+            return "check in: " + ", ".join(f"{names[kind]} #{index}" for kind,index in zip(action[1::2],action[2::2]))
         if not isinstance(action, bytes) or not 1 <= len(action) <= 8 or any(a > 9 for a in action):
             raise ValueError("invalid expedition")
         return ", ".join(ACTION_NAMES[a] for a in action)
@@ -327,20 +404,20 @@ class WayfarerGame(TableGame):
         pos = s["positions"][seat]
         version = s.get("version", 1)
         title, relic = (room if version == 1 else world_room)(s["seed"], pos)
-        obj = story_object(s["seed"], pos) if version == 2 else None
+        obj = story_object(s["seed"], pos) if version >= 2 else None
         held = s.get("inventory", [0]*s["n"])[seat]
         masks = s.get("inventory", [])
         keys_claimed = 0
         for mask in masks: keys_claimed |= mask
         description = (room_prose(s["seed"], pos, held, s.get("gates", 0), keys_claimed, s["claimed"])
-                       if version == 2 else ("An unclaimed relic glimmers here." if relic and not s["claimed"] >> pos & 1 else "No unclaimed relic here."))
+                       if version >= 2 else ("An unclaimed relic glimmers here." if relic and not s["claimed"] >> pos & 1 else "No unclaimed relic here."))
         lines = [f"{players[seat]} — {title.title()} ({pos%16+1}, {pos//16+1})", description,
                  "Relics: " + " · ".join(f"{p}: {s['scores'][i]}/8" for i, p in enumerate(players))]
-        if version == 2:
+        if version >= 2:
             lines.append("Inventory: " + (", ".join(KEYS[i] for i in range(4) if held >> i & 1) or "empty"))
             lines.append(f"Opened vaults: {s['gates'].bit_count()}/4 · To win: eight relics and one opened vault")
         choices = []
-        if not s["finished"]:
+        if not s["finished"] and version != 3:
             choices.append(dict(label="Search / pass", action=[4]))
             if obj and obj[0] == "sigil" and not keys_claimed >> obj[1] & 1:
                 choices.append(dict(label=f"Take {KEYS[obj[1]]}", action=[5]))
@@ -357,18 +434,18 @@ class WayfarerGame(TableGame):
         for room_id in range(256):
             room_title, has_relic = (room if version == 1 else world_room)(s["seed"], room_id)
             code = PLACES.index(room_title) | (8 if has_relic else 0)
-            if version == 2:
+            if version >= 2:
                 obj_at = story_object(s["seed"], room_id)
                 if obj_at: code |= 16 if obj_at[0] == "sigil" else 32
             tiles.append(code)
-        keys, vaults = story_positions(s["seed"]) if version == 2 else ((), ())
+        keys, vaults = story_positions(s["seed"]) if version >= 2 else ((), ())
         return self.view(s, players, self.name, lines, choices, scores=dict(zip(players, s["scores"])),
                          location=pos, seed=f"{s['seed']:016X}", tile_codes=tiles,
                          claimed_rooms=[i for i in range(256) if s["claimed"] >> i & 1],
                          version=version, description=description,
                          inventory=[KEYS[i] for i in range(4) if held >> i & 1],
                          keys_claimed=keys_claimed, gates=s.get("gates", 0),
-                         object=obj[0] if obj else None,
+                         object=obj[0] if obj else None, anytime=(version==3),
                          world_objects={"keys": list(keys), "vaults": list(vaults),
                                         "answers": [puzzle_answer(s["seed"], i) for i in range(4)]},
                          inventory_mask=held)

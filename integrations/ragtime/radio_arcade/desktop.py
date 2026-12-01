@@ -2966,29 +2966,35 @@ class ArcadeWindow(QMainWindow):
             if session["game_id"] == 18:
                 from .games.wayfarer import parse_expedition
                 command = QLineEdit()
-                command.setPlaceholderText("east 2, search, take sigil, answer west — max 8 commands")
+                command.setPlaceholderText("east 2, search, take sigil, answer west — local v3 up to 64")
                 hint = QLabel("Compose an expedition locally; only Send transmits it.")
                 hint.setWordWrap(True)
-                send = QPushButton("Send expedition")
-                send.setEnabled(enabled)
-                command.setEnabled(enabled)
+                is_local = view.get("version") == 3
+                local_ok = (not self.settings.observer_mode and session["status"] == "active"
+                            and session["current_player"] == self.settings.callsign)
+                send = QPushButton("Explore locally · no RF" if is_local else "Transmit expedition")
+                send.setEnabled(local_ok if is_local else enabled)
+                command.setEnabled(local_ok if is_local else enabled)
                 def preview_wayfarer(text):
                     try:
-                        action = parse_expedition(text or "look")
+                        action = parse_expedition(text or "look",limit=64 if is_local else 8)
                         result = self.engine.preview_wayfarer(session["id"], text or "look")
                         details = result["description"]
                         if result["events"]: details += " " + " ".join(result["events"])
                         journal = result["journal"]
                         hint.setText(details + f"  · {journal['explored']} rooms in local journal"
-                                     + f" · {len(action)} RF action bytes (only on Send)")
-                        send.setEnabled(enabled and bool(action))
+                                     + (" · no RF until Check in" if is_local else f" · {len(action)} RF action bytes on Send"))
+                        send.setEnabled((local_ok if is_local else enabled) and bool(action))
                     except (ValueError, KeyError) as exc:
                         hint.setText(str(exc))
                         send.setEnabled(False)
                 def send_wayfarer():
                     try:
-                        action = parse_expedition(command.text())
-                        if action and enabled: self._submit_action(action)
+                        action = parse_expedition(command.text(),limit=64 if is_local else 8)
+                        if action and is_local and local_ok:
+                            self._run(partial(self.engine.explore_wayfarer, session["id"], command.text()))
+                        elif action and enabled:
+                            self._submit_action(action)
                     except ValueError as exc:
                         hint.setText(str(exc))
                 command.textChanged.connect(preview_wayfarer)
@@ -2997,6 +3003,16 @@ class ArcadeWindow(QMainWindow):
                 box.addWidget(command)
                 box.addWidget(hint)
                 box.addWidget(send)
+                if is_local:
+                    pending = view.get("pending_count", 0)
+                    status_text = QLabel(f"{pending} provisional shared changes · {view.get('checkin_feedback', '')}")
+                    status_text.setWordWrap(True)
+                    checkin = QPushButton("Check in shared changes · RF")
+                    checkin.setEnabled(local_ok and pending > 0 and not session.get("pending_action")
+                                      and (self.settings.transport == "practice" or self.settings.tx_enabled))
+                    checkin.clicked.connect(lambda: self._run(partial(self.engine.checkin_wayfarer, session["id"])))
+                    box.addWidget(status_text)
+                    box.addWidget(checkin)
                 preview_wayfarer("")
             box.addWidget(panel); self.board_layout.addWidget(host)
         elif view["kind"] == "grid":

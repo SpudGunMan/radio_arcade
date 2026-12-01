@@ -254,7 +254,7 @@ class WebController:
             return {"ok":True}
         if name == "call_cq" and data.get("matching") is True:
             engine.discovery_legacy_cq = False
-        transmit_commands = {"forfeit_game", "create_game", "call_cq", "answer_cq", "invite_player", "cancel_invitation", "accept_invite", "join_game", "announce_game", "set_reply_order", "start_game", "legal_action", "place_word", "exchange_word", "send_chat", "request_sync", "resend_pending_action", "connect_peer", "place_battleship_fleet"}
+        transmit_commands = {"forfeit_game", "create_game", "call_cq", "answer_cq", "invite_player", "cancel_invitation", "accept_invite", "join_game", "announce_game", "set_reply_order", "start_game", "legal_action", "place_word", "exchange_word", "send_chat", "request_sync", "resend_pending_action", "connect_peer", "place_battleship_fleet", "checkin_wayfarer"}
         if name in transmit_commands and self.settings.transport != "practice" and not self.settings.tx_enabled:
             raise ValueError("TX is disabled. Enable TX to send radio traffic.")
         sid = data.get("session_id")
@@ -266,6 +266,14 @@ class WebController:
             game = engine.registry.by_id(engine.session(sid)["game_id"])
             if not self.settings.can_offer_game(game.key):
                 raise ValueError(f"Enable Experimental games in settings to invite players to {game.name}.")
+        if name == "explore_wayfarer":
+            if not isinstance(data.get("text", ""), str) or len(data.get("text", "")) > 256:
+                raise ValueError("invalid Wayfarer local command")
+            result = engine.explore_wayfarer(sid, data.get("text", ""))
+            return {"ok": True, "exploration": result, "session": self._public_session(engine.session(sid))}
+        if name == "checkin_wayfarer":
+            result = engine.checkin_wayfarer(sid)
+            return {"ok": True, "checkin": result, "session": self._public_session(engine.session(sid))}
         if name == "preview_wayfarer":
             if not isinstance(data.get("text", ""), str) or len(data.get("text", "")) > 256:
                 raise ValueError("invalid Wayfarer preview command")

@@ -181,8 +181,9 @@ class ArcadeService:
             return sorted(result, key=lambda item: item.get("updated", 0), reverse=True)
 
     def preview_wayfarer(self, session_id: str | int, commands: str) -> dict[str, Any]:
-        """Preview and journal a route locally; no radio packets are emitted."""
+        """Local-only preview and visit journal; never transmits."""
         from .games.wayfarer import parse_expedition
+        from .games.wayfarer_local import simulate
         sid = self._sid(session_id)
         with self._lock:
             row = self._sessions[sid]
@@ -193,14 +194,81 @@ class ArcadeService:
             game = self.registry.by_id(18)
             players = tuple(row["players"])
             state = game.decode_state(row["state"])
-            action = parse_expedition(commands)
-            actor = self.callsign
-            if action and game.current_player(state, players) != actor:
-                raise ValueError("wait for your turn before drafting an expedition")
-            result = game.preview_expedition(state, players, actor, action)
+            if state.get("version") == 3:
+                local = self.store.load_wayfarer_local(sid, self.callsign)
+                result = simulate(state, players.index(self.callsign),local["position"],local["events"],commands)
+            else:
+                action = parse_expedition(commands)
+                actor = self.callsign
+                if action and game.current_player(state, players) != actor:
+                    raise ValueError("wait for your turn before drafting an expedition")
+                result = game.preview_expedition(state, players, actor, action)
             self.store.record_wayfarer_visits(sid, self.callsign, result["visited"])
             result["journal"] = self.store.wayfarer_journal(sid, self.callsign)
             return result
+
+    def explore_wayfarer(self, session_id: str | int, commands: str) -> dict[str, Any]:
+        """Persist local progress without RF; shared objects remain provisional."""
+        from .games.wayfarer_local import simulate
+        sid = self._sid(session_id)
+        with self._lock:
+            row = self._sessions[sid]
+            if row["game_id"] != 18 or row["state"] is None or row["status"] != "active":
+                raise ValueError("expected active Wayfarer")
+            if self.observer_mode or self.callsign not in row["players"]:
+                raise ValueError("only participating players can explore locally")
+            state = self.registry.by_id(18).decode_state(row["state"])
+            if state.get("version") != 3:
+                raise ValueError("v1/v2 Wayfarer uses synchronized expeditions")
+            local = self.store.load_wayfarer_local(sid,self.callsign)
+            result = simulate(state,row["players"].index(self.callsign),local["position"],local["events"],commands)
+            self.store.save_wayfarer_local(sid,self.callsign,result["location"],result["pending_events"],result["visited"])
+            result["journal"] = self.store.wayfarer_journal(sid,self.callsign)
+            self._emit("session_updated",sid,session=self.session(sid),local_only=True)
+            return result
+
+    def _rebase_wayfarer_local(self, row: dict[str, Any]) -> None:
+        """Reconcile known conflicts locally after committed shared-world updates."""
+        if row["game_id"] != 18 or self.observer_mode or self.callsign not in row["players"] or row["state"] is None:
+            return
+        from .games.wayfarer_local import compact_events
+        state = self.registry.by_id(18).decode_state(row["state"])
+        if state.get("version") != 3:
+            return
+        local = self.store.load_wayfarer_local(row["id"], self.callsign)
+        if not local["events"]:
+            return
+        usable, skipped = compact_events(state, row["players"].index(self.callsign),local["events"])
+        if skipped:
+            feedback = f"World changed: {len(skipped)} provisional claim(s) reconciled locally"
+            self.store.save_wayfarer_local(row["id"],self.callsign,local["position"],usable,feedback=feedback)
+
+    def checkin_wayfarer(self, session_id: str | int) -> dict[str, Any]:
+        """Transmit only useful shared changes; never transmit an empty visit."""
+        from .games.wayfarer_local import compact_events, pack_checkin
+        sid = self._sid(session_id)
+        with self._lock:
+            row = self._sessions[sid]
+            if row["game_id"] != 18 or row["state"] is None or row["status"] != "active":
+                raise ValueError("expected active Wayfarer")
+            if self.observer_mode or self.callsign not in row["players"]:
+                raise ValueError("only participating players can check in")
+            state = self.registry.by_id(18).decode_state(row["state"])
+            if state.get("version") != 3:
+                raise ValueError("legacy Wayfarer expeditions synchronize normally")
+            if row["pending_action"] is not None:
+                raise ValueError("previous check-in awaiting acknowledgment; retry or request sync")
+            local = self.store.load_wayfarer_local(sid,self.callsign)
+            usable, skipped = compact_events(state,row["players"].index(self.callsign),local["events"])
+            note = f"Skipped {len(skipped)} already-set or contested changes" if skipped else local["feedback"]
+            if skipped:
+                self.store.save_wayfarer_local(sid,self.callsign,local["position"],usable,feedback=note)
+            if not usable:
+                return {"transmitted":False,"events":0,"skipped":skipped,"feedback":note or "Nothing shared needs checking in"}
+            action = pack_checkin(usable[:16])
+            self.legal_action(sid,action)
+            return {"transmitted":True,"events":len(action)//2,"remaining":max(0,len(usable)-16),
+                    "bytes":len(action),"skipped":skipped,"feedback":note}
 
     def wayfarer_journal(self, session_id: str | int) -> dict[str, Any]:
         sid = self._sid(session_id)
@@ -236,12 +304,31 @@ class ArcadeService:
                     if own_word else None)
             state = game.decode_state(row["state"]) if row["state"] is not None else None
             result["view"] = game.view_model(state, tuple(row["players"])) if state is not None else None
+            if (game.key == "wayfarer" and state is not None and state.get("version") == 3
+                    and self.callsign in row["players"] and not self.observer_mode):
+                from .games.wayfarer_local import describe_local
+                local = self.store.load_wayfarer_local(sid,self.callsign)
+                detail = describe_local(state,row["players"].index(self.callsign),local["position"],local["events"])
+                view = result["view"]
+                view.update(detail)
+                view["pending_count"] = len(local["events"])
+                view["checkin_feedback"] = local["feedback"]
+                view["anytime"] = True
+                view["turn"] = self.callsign
+                view["lines"][0] = f"{self.callsign} — {detail['room'].title()} ({local['position']%16+1}, {local['position']//16+1})"
+                view["lines"][1] = detail["description"]
+                view["lines"].append(f"Provisional relics: {detail['provisional_score']} · {len(local['events'])} pending world changes")
+                result["current_player"] = self.callsign
             if (game.key == "wayfarer" and state is not None and self.callsign in row["players"]
                     and not self.observer_mode):
-                own_position = state["positions"][row["players"].index(self.callsign)]
-                self.store.record_wayfarer_visits(sid, self.callsign, [own_position], confirmed=True)
+                own_position = (self.store.load_wayfarer_local(sid,self.callsign)["position"]
+                                if state.get("version") == 3 else state["positions"][row["players"].index(self.callsign)])
+                self.store.record_wayfarer_visits(sid, self.callsign,
+                                                  [0 if state.get("version") == 3 else own_position], confirmed=True)
                 result["view"]["journal"] = self.store.wayfarer_journal(sid, self.callsign)
-            result["current_player"] = game.current_player(state, tuple(row["players"])) if state is not None else None
+            if not (game.key == "wayfarer" and state is not None and state.get("version") == 3
+                    and self.callsign in row["players"] and not self.observer_mode):
+                result["current_player"] = game.current_player(state, tuple(row["players"])) if state is not None else None
             if row["game_id"] in (12, 13):
                 private = self._private_game_view_data(sid)
                 if self.callsign in row["players"] and not self.observer_mode:
@@ -1314,6 +1401,10 @@ class ArcadeService:
         if new_state.get("finished"):
             row["status"] = "finished"
         self._save(row)
+        if row["game_id"] == 18 and new_state.get("version") == 3:
+            if actor == self.callsign:
+                self.store.finish_wayfarer_checkin(row["id"],actor,action,"Check-in confirmed")
+            self._rebase_wayfarer_local(row)
         if row["game_id"] in (9, 10):
             self.store.record_engine_action(row["id"], row["revision"], actor, action)
         if row.get("hosted"):
@@ -1929,6 +2020,10 @@ class ArcadeService:
         if new_state.get("finished"):
             row["status"] = "finished"
         self._save(row)
+        if row["game_id"] == 18 and new_state.get("version") == 3:
+            if actor == self.callsign:
+                self.store.finish_wayfarer_checkin(row["id"],actor,action,"Check-in confirmed")
+            self._rebase_wayfarer_local(row)
         if row["game_id"] in (9, 10):
             self.store.record_engine_action(row["id"], row["revision"], actor, action)
         self._emit("session_updated", row["id"], session=self.session(row["id"]),
@@ -2010,6 +2105,10 @@ class ArcadeService:
         row["sync_at"] = time.time()
         row["sync_requested_at"] = 0
         self._save(row)
+        if row["game_id"] == 18 and decoded.get("version") == 3:
+            if last_move and last_move[0] == self.callsign and last_move[1] != FORFEIT_ACTION:
+                self.store.finish_wayfarer_checkin(row["id"],self.callsign,last_move[1],"Confirmed through snapshot")
+            self._rebase_wayfarer_local(row)
         self._emit("session_updated", row["id"], session=self.session(row["id"]), synchronized=True)
         self._resolve_battleship_pending(row)
         return True

@@ -90,6 +90,13 @@ class SessionStore:
                 CREATE TABLE IF NOT EXISTS private_game_data(
                     session TEXT PRIMARY KEY, data TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS wayfarer_local(
+                    session TEXT NOT NULL, actor TEXT NOT NULL,
+                    position INTEGER NOT NULL DEFAULT 0,
+                    events TEXT NOT NULL DEFAULT '[]',
+                    feedback TEXT NOT NULL DEFAULT '',
+                    PRIMARY KEY(session, actor)
+                );
                 CREATE TABLE IF NOT EXISTS wayfarer_visits(
                     session TEXT NOT NULL, actor TEXT NOT NULL, room INTEGER NOT NULL,
                     confirmed INTEGER NOT NULL DEFAULT 0, seen_at REAL NOT NULL,
@@ -110,6 +117,51 @@ class SessionStore:
                 self.db.execute("ALTER TABLE sessions ADD COLUMN sync_at REAL NOT NULL DEFAULT 0")
             if "sync_requested_at" not in columns:
                 self.db.execute("ALTER TABLE sessions ADD COLUMN sync_requested_at REAL NOT NULL DEFAULT 0")
+
+    def load_wayfarer_local(self, session: str, actor: str) -> dict[str, Any]:
+        with self._lock:
+            row = self.db.execute("SELECT position,events,feedback FROM wayfarer_local WHERE session=? AND actor=?",
+                                  (session,actor)).fetchone()
+        if row is None:
+            return {"position": 0, "events": [], "feedback": ""}
+        return {"position": int(row["position"]), "events": [tuple(x) for x in json.loads(row["events"])],
+                "feedback": row["feedback"]}
+
+    def save_wayfarer_local(self, session: str, actor: str, position: int, events,
+                            visited=(), feedback: str = "") -> None:
+        if type(position) is not int or not 0 <= position < 256:
+            raise ValueError("invalid local position")
+        events = [tuple(item) for item in events]
+        if len(events) > 256 or any(len(item) != 2 or type(item[0]) is not int or
+                                     type(item[1]) is not int or not 0 <= item[0] <= 2 or
+                                     not 0 <= item[1] < 256 for item in events):
+            raise ValueError("invalid pending events")
+        rooms = sorted(set(visited))
+        if any(type(room) is not int or not 0 <= room < 256 for room in rooms):
+            raise ValueError("invalid visited room")
+        with self._lock, self.db:
+            self.db.execute("""INSERT INTO wayfarer_local(session,actor,position,events,feedback)
+                VALUES(?,?,?,?,?) ON CONFLICT(session,actor) DO UPDATE SET
+                position=excluded.position, events=excluded.events, feedback=excluded.feedback""",
+                (session,actor,position,json.dumps(events,separators=(",", ":")),feedback))
+            self.db.executemany("""INSERT OR IGNORE INTO wayfarer_visits
+                (session,actor,room,confirmed,seen_at) VALUES(?,?,?,0,?)""",
+                ((session,actor,room,time.time()) for room in rooms))
+
+    def finish_wayfarer_checkin(self, session: str, actor: str, action: bytes,
+                                feedback: str = "") -> None:
+        """Discard only the confirmed prefix. Never discard later offline work."""
+        accepted = [tuple(action[i:i+2]) for i in range(1,len(action),2)]
+        with self._lock, self.db:
+            row = self.db.execute("SELECT events FROM wayfarer_local WHERE session=? AND actor=?",
+                                  (session,actor)).fetchone()
+            if row is None: return
+            queued = [tuple(item) for item in json.loads(row["events"])]
+            if queued[:len(accepted)] != accepted:
+                return  # stale/reordered: preserve events for user reconciliation
+            new_events = queued[len(accepted):]
+            self.db.execute("UPDATE wayfarer_local SET events=?,feedback=? WHERE session=? AND actor=?",
+                            (json.dumps(new_events,separators=(",", ":")),feedback,session,actor))
 
     def record_wayfarer_visits(self, session: str, actor: str, rooms, confirmed: bool = False) -> None:
         """Record local observations only; these rows are NEVER sent over RF."""
@@ -334,7 +386,7 @@ class SessionStore:
         """Remove one local game's saved state and related queued data."""
         with self._lock, self.db:
             self.db.execute("DELETE FROM sessions WHERE id=?", (session,))
-            for table in ("outbox", "chat", "opaque_states", "cancelled_invites", "pico8_actions", "private_game_data", "move_history", "archived_sessions", "hidden_sessions", "state_history", "wayfarer_visits"):
+            for table in ("outbox", "chat", "opaque_states", "cancelled_invites", "pico8_actions", "private_game_data", "move_history", "archived_sessions", "hidden_sessions", "state_history", "wayfarer_visits", "wayfarer_local"):
                 self.db.execute(f"DELETE FROM {table} WHERE session=?", (session,))
 
     def record_pico8_action(self, session: str, revision: int, actor: str, body: bytes) -> None:

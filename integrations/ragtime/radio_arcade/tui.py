@@ -854,16 +854,25 @@ class ArcadeTUI(App):
                 else:
                     await board.mount(Static(f"MISSION {state['result'].upper()}", classes="word-meta"))
             elif state["kind"] == "table-game" and session.get("game_id") == 18:
+                is_local = state.get("version") == 3
                 enabled = (not self.settings.observer_mode and session["status"] == "active"
-                           and not session["pending_action"] and not session.get("resync_pending")
-                           and (self.settings.transport == "practice" or
-                                (self.settings.tx_enabled and turn == self.settings.callsign)))
+                           and (is_local or (not session["pending_action"] and not session.get("resync_pending")
+                                            and (self.settings.transport == "practice" or
+                                                 (self.settings.tx_enabled and turn == self.settings.callsign)))))
                 for line in state["lines"]:
                     await board.mount(Static(line, markup=False))
-                await board.mount(Static("Draft locally: east 2, search, take sigil, answer west · look/inventory/journal cost no RF", classes="muted"))
+                await board.mount(Static("Local-first: up to 64 commands; look/inventory/journal cost no RF. Check in separately.",classes="muted"))
                 await board.mount(Input(placeholder="e.g. east 2, south, take sigil", id="wayfarer-command", disabled=not enabled))
                 await board.mount(Static("Enter commands for a local preview; nothing has transmitted.", id="wayfarer-preview", classes="muted"))
-                await board.mount(Button("Transmit expedition", id="wayfarer-send", disabled=not enabled, variant="primary"))
+                await board.mount(Button("Explore locally (no RF)" if is_local else "Transmit expedition",
+                                         id="wayfarer-send", disabled=not enabled, variant="primary"))
+                if is_local:
+                    await board.mount(Static(f"{state.get('pending_count',0)} provisional shared changes · "
+                                             f"{state.get('checkin_feedback','')}",classes="muted"))
+                    await board.mount(Button("Check in shared changes (RF)",id="wayfarer-checkin",
+                                             disabled=not enabled or not state.get("pending_count") or
+                                             bool(session.get("pending_action")) or
+                                             (self.settings.transport!="practice" and not self.settings.tx_enabled)))
                 for i, choice in enumerate(state["choices"]):
                     await board.mount(Button(choice["label"], id=f"wayfarer-choice-{i}", classes="wayfarer-choice", disabled=not enabled))
             elif state["kind"] == "piles":
@@ -1401,7 +1410,8 @@ class ArcadeTUI(App):
         from .games.wayfarer import parse_expedition
         if not self.engine or not self.selected_id: return
         try:
-            action = parse_expedition(event.value or "look")
+            session = self.engine.session(self.selected_id)
+            action = parse_expedition(event.value or "look",limit=64 if session["view"].get("version")==3 else 8)
             result = self.engine.preview_wayfarer(self.selected_id, event.value or "look")
             message = (f"Local: {result['description']}"
                        f" · Journal {result['journal']['explored']} rooms"
@@ -1417,13 +1427,23 @@ class ArcadeTUI(App):
         from .games.wayfarer import parse_expedition
         try:
             command = self.query_one("#wayfarer-command", Input).value
-            action = parse_expedition(command)
+            view = self.engine.session(self.selected_id)["view"]
+            action = parse_expedition(command,limit=64 if view.get("version")==3 else 8)
             if not action:
                 self.notify("Look is local; your current room is shown above. No transmission.")
                 return
-            self._run_action(partial(self.engine.legal_action, self.selected_id, action))
+            view = self.engine.session(self.selected_id)["view"]
+            if view.get("version") == 3:
+                self._run_action(partial(self.engine.explore_wayfarer, self.selected_id, command))
+            else:
+                self._run_action(partial(self.engine.legal_action, self.selected_id, action))
         except ValueError as exc:
             self.notify(str(exc), severity="error")
+
+    @on(Button.Pressed, "#wayfarer-checkin")
+    def _wayfarer_checkin(self):
+        if self.engine and self.selected_id:
+            self._run_action(partial(self.engine.checkin_wayfarer, self.selected_id))
 
     @on(Button.Pressed, "#plugin-submit")
     def _plugin_submit(self):

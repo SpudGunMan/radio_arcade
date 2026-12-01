@@ -2061,7 +2061,7 @@ function renderWorldConquest(session, view, host) {
   draw();
 }
 
-function compileWayfarer(text) {
+function compileWayfarer(text,limit=8) {
   const dirs={n:0,north:0,e:1,east:1,s:2,south:2,w:3,west:3};
   const local=["look","l","inventory","i","inspect","examine","journal","map","read"];
   const tokens=text.trim().toLowerCase().split(/[\s,;]+/).filter(Boolean);
@@ -2072,7 +2072,7 @@ function compileWayfarer(text) {
     const token=tokens[i];
     if(/^\d+$/.test(token)){
       const count=Number(token);
-      if(!previousWasDirection||count<1||count>8)throw Error("Repeat count must follow a direction (1–8)");
+      if(!previousWasDirection||count<1||count>limit)throw Error("Repeat count must follow a direction (1–"+limit+")");
       for(let n=1;n<count;n++)data.push(data[data.length-1]);
       previousWasDirection=false;
     }else if(token==="answer"){
@@ -2085,7 +2085,7 @@ function compileWayfarer(text) {
       if(!(token in aliases))throw Error("Unknown command: "+token);
       data.push(aliases[token]);previousWasDirection=aliases[token]<4;
     }
-    if(data.length>8)throw Error("Maximum eight steps per expedition");
+    if(data.length>limit)throw Error("Maximum "+limit+" steps per expedition");
   }
   if(!data.length)throw Error("Enter a direction, search, take, or answer");
   return data;
@@ -2096,7 +2096,8 @@ function previewWayfarerDraft(view, action){
                 "crystal grotto","abandoned guardroom","sunken vault","stone gallery"];
   let x=view.location%16, y=Math.floor(view.location/16);
   let inventory=view.inventory_mask||0, claimedKeys=view.keys_claimed||0, gates=view.gates||0;
-  const claimed=new Set(view.claimed_rooms||[]);let collected=0;
+  const claimed=new Set([...(view.claimed_rooms||[]),
+    ...(view.pending_events||[]).filter(item=>item[0]===0).map(item=>item[1])]);let collected=0;
   const world=view.world_objects||{keys:[],vaults:[],answers:[]};
   for(const code of action){
     if(code===0)y--;if(code===1)x++;if(code===2)y++;if(code===3)x--;
@@ -2126,25 +2127,34 @@ function renderWayfarer(session, view, block) {
     "LOCAL JOURNAL · "+journal.explored+" rooms inspected, "+journal.confirmed+" confirmed"));
   const panel=node("div","table-game-choices");
   const input=node("input","wayfarer-command");input.type="text";
-  input.placeholder="east 2, search, take sigil, answer west";
+  input.placeholder="east 2, search, take sigil, answer west (64 local steps)";
   input.setAttribute("aria-label","Draft a Wayfarer expedition locally");
-  input.disabled=!canAct(session);
+  input.disabled=!(localAllowed||canAct(session));
   const hint=node("p","turn-meta","Your draft stays local until you send it.");
-  const send=node("button","button primary","Transmit expedition");send.disabled=true;
+  const asyncWorld=view.version===3;
+  const localAllowed=asyncWorld && !isObserver() && session.status==="active" &&
+    session.current_player===state.snapshot?.callsign;
+  const send=node("button","button primary",asyncWorld?"Explore locally (no RF)":"Transmit expedition");send.disabled=true;
   const inspect=node("button","button secondary","Inspect & save in journal (no RF)");
   inspect.disabled=!journal;
   const preview=()=>{
     try {
-      const action=compileWayfarer(input.value||"look");
+      const action=compileWayfarer(input.value||"look",asyncWorld?64:8);
       const result=previewWayfarerDraft(view,action);
       hint.textContent=(action.length?result.summary:"Look, inventory and reading stay local.")+
-                       " · One expedition submission, not one transmission per action.";
-      send.disabled=!canAct(session)||!action.length;
+                       (asyncWorld?" · Local-only; check in shared changes later.":" · One expedition submission.");
+      send.disabled=!(localAllowed||canAct(session))||!action.length;
     }catch(err){hint.textContent=err.message;send.disabled=true;}
   };
   input.addEventListener("input",preview);
   input.addEventListener("keydown",event=>{if(event.key==="Enter"&&!send.disabled){event.preventDefault();send.click();}});
-  send.onclick=()=>{try{const action=compileWayfarer(input.value);if(action.length)submitAction(action);}catch(err){hint.textContent=err.message;}};
+  send.onclick=()=>{try{
+    const action=compileWayfarer(input.value,asyncWorld?64:8);
+    if(action.length){
+      if(asyncWorld)sendCommand("explore_wayfarer",{session_id:session.id,text:input.value});
+      else submitAction(action);
+    }
+  }catch(err){hint.textContent=err.message;}};
   inspect.onclick=async()=>{
     try {
       const result=await request("/api/command",{method:"POST",body:JSON.stringify({
@@ -2154,6 +2164,15 @@ function renderWayfarer(session, view, block) {
     }catch(err){hint.textContent=err.message;}
   };
   panel.append(input,send,inspect,hint);
+  if(asyncWorld){
+    const status=node("p","turn-meta",(view.pending_count||0)+
+      " provisional shared changes waiting for check-in. Local movement is never transmitted.");
+    const checkin=node("button","button primary","Check in shared changes (RF)");
+    checkin.disabled=!canAct(session)||!(view.pending_count>0);
+    checkin.onclick=()=>sendCommand("checkin_wayfarer",{session_id:session.id});
+    panel.append(status,checkin);
+    if(view.checkin_feedback)panel.append(node("p","turn-meta",view.checkin_feedback));
+  }
   for(const choice of view.choices){
     const b=node("button","button secondary",choice.label);
     b.disabled=!canAct(session);b.onclick=()=>submitAction(choice.action);panel.append(b);
@@ -2614,7 +2633,7 @@ document.querySelectorAll("[data-onboard]").forEach(b=>b.addEventListener("click
 }));
 
 async function sendCommand(command, extra = {}) {
-  const move=["legal_action","place_word","exchange_word","place_battleship_fleet"].includes(command)&&extra.session_id;
+  const move=["legal_action","place_word","exchange_word","place_battleship_fleet","checkin_wayfarer"].includes(command)&&extra.session_id;
   if(move&&state.submitting.has(extra.session_id))return null;
   if(move){state.submitting.add(extra.session_id);if(state.session?.id===extra.session_id)setTurnBanner(state.session);}
   try {
