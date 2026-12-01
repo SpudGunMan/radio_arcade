@@ -63,7 +63,7 @@ class GameRegistry:
             raise ValueError("game IDs must fit in one byte; zero is reserved")
         if game.game_id == 4:
             raise ValueError("game ID 4 is retired and must not be reused")
-        if game.game_id in (1, 2, 3, 6, 7, 8, 9, 10, 11, 12, 13):
+        if game.game_id in (1, 2, 3, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16):
             from .tictactoe import TicTacToeGame
             from .nim import NimGame
             from .scrabble import OpenWordTilesGame
@@ -75,10 +75,11 @@ class GameRegistry:
             from .signal_siege import SignalSiegeGame
             from .battleship import BattleshipGame
             from .sea_warfare import SeaWarfareGame
+            from .table_games import DotsGame, UnoGame, PokerGame
             assigned = {1: TicTacToeGame, 2: NimGame, 3: OpenWordTilesGame,
                         6: ConnectFourGame, 7: ScorchedEarthGame, 8: HexxagonGame,
                         9: Pico8CartridgeGame, 10: ExternalGame, 11: SignalSiegeGame,
-                        12: BattleshipGame, 13: SeaWarfareGame}
+                        12: BattleshipGame, 13: SeaWarfareGame, 14: DotsGame, 15: UnoGame, 16: PokerGame}
             if type(game) is not assigned[game.game_id]:
                 raise ValueError(f"game ID {game.game_id} is permanently assigned to a built-in game")
         if not 1 <= game.min_players <= game.max_players <= 255:
@@ -148,6 +149,9 @@ def builtin_registry(load_plugins: bool = True) -> GameRegistry:
     registry.register(BattleshipGame())
     from .sea_warfare import SeaWarfareGame
     registry.register(SeaWarfareGame())
+    from .table_games import DotsGame, UnoGame, PokerGame
+    for game in (DotsGame(), UnoGame(), PokerGame()):
+        registry.register(game)
     if load_plugins:
         registry.load_plugins()
     return registry
