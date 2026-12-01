@@ -210,7 +210,14 @@ class RagtimeTransport:
             self._active = self._waiting.popleft()
         try:
             self._path, self._to = self._select_path(self._active)
-            self._notice = self._invitation_notice(self._active)
+            # Native Ragtime cards already announce the invitation in chat.
+            # Suppress the older App-note as it otherwise adds duplicate
+            # (sometimes repeated on retry) text lines beside the card.
+            # A legacy receiver's plugin still posts its own text fallback.
+            self._notice = (
+                None if getattr(self.plugin, "has_cards", False)
+                else self._invitation_notice(self._active)
+            )
             self._parts = fragment(self._active, self.plugin.room(self._path, self._notice))
             self._part_index = 0
             self._trace("drain", getattr(decode(self._active), "kind", "?"), "parts", len(self._parts), "path", self._path, "room", self.plugin.room(self._path))
@@ -400,6 +407,18 @@ class RagtimeArcade:
         # notices are emitted only on a transition into our turn.
         self._turn_notice_state = {}
         self._turn_notice_lock = threading.Lock()
+        # One stable chat card per game and chat tab. Ragtime updates a card
+        # in place by ID, so a move changes the existing game card rather
+        # than appending a new line for every revision.
+        self._card_state = {}
+        self._card_routes = {}
+        # Ragtime drops a *new* chat card within two seconds of another
+        # plugin note/card, but still acknowledges the RPC. Pace our own
+        # new cards; updates to an already shown card can go immediately.
+        self._card_new_ids = set()
+        self._card_new_after = 0.0
+        self._card_new_queue = {}
+        self._card_queue_timer = None
         self._station_menus = {}
         from .ragtime_tabs import NativeArcadeTabs
         self.tabs = NativeArcadeTabs(plugin, self)
@@ -411,6 +430,8 @@ class RagtimeArcade:
         plugin.on_window_raise(self.raise_window)
         if hasattr(plugin, "on_notice_opened"):  # Ragtime Python SDK 1.4+
             plugin.on_notice_opened(self._notice_opened)
+        if hasattr(plugin, "on_card_clicked"):  # Ragtime Python SDK 1.6+
+            plugin.on_card_clicked(self._card_clicked)
         plugin.on_session(self._session)
         plugin.on_limits(lambda limits: self.transport._drain())
         plugin.on_shutdown(self.shutdown)
@@ -428,6 +449,31 @@ class RagtimeArcade:
             {"id": "ragchew", "label": "Ask for a ragchew", "needs": "broadcast"},
         ])
         self.tabs.ready()
+        self._restore_action_cards()
+
+    def _restore_action_cards(self):
+        """Restore a few actionable chat shortcuts after Ragtime restarts.
+
+        Cards are local chat UI, not saved game packets. Without republishing
+        them, a returning player with a pending turn loses the convenient
+        one-click entry point until another radio event arrives. Only restore
+        actionable tables, capped to avoid flooding a busy chat history.
+        """
+        if self.engine is None or not self._card_capable():
+            return
+        actionable = [
+            row for row in self.engine.sessions()
+            if not row.get("archived")
+            and (
+                (row.get("status") == "invited"
+                 and row.get("coordinator") != self.plugin.call)
+                or (row.get("status") == "active"
+                    and row.get("current_player") == self.plugin.call)
+                or row.get("pending_action")
+            )
+        ]
+        for row in actionable[:5]:
+            self._publish_session_card(row)
 
     def _create_engine(self):
         if not self.plugin.call:
@@ -442,6 +488,14 @@ class RagtimeArcade:
                 row["id"]: (row.get("status"), row.get("current_player"), row.get("revision"))
                 for row in self.engine.sessions()
             }
+        self._card_state.clear()
+        self._card_routes.clear()
+        self._card_new_ids.clear()
+        self._card_new_after = 0.0
+        self._card_new_queue.clear()
+        if self._card_queue_timer is not None:
+            self._card_queue_timer.cancel()
+            self._card_queue_timer = None
         self.engine.subscribe(self._engine_event)
         settings = Settings(callsign=self.plugin.call, transport="broadcast",
                             host="Ragtime", group="RAGTIME",
@@ -497,7 +551,12 @@ class RagtimeArcade:
             self.transport.transport_changed(self.plugin.transport)
 
     def _engine_event(self, event):
-        if event.name not in ("invitation", "session_updated", "cq_request", "chat_message"):
+        if event.name not in (
+            "invitation",
+            "session_updated",
+            "cq_request",
+            "chat_message",
+        ):
             return
         if event.name in ("invitation", "session_updated"):
             self.plugin.call_soon(self._refresh_station_menus)
@@ -509,21 +568,22 @@ class RagtimeArcade:
             return
         if event.name == "invitation" and event.session:
             self.plugin.call_soon(self._remember_turn_state, event.session)
+            self.plugin.call_soon(self._invitation_notice, event.session, event.data)
+            return
+
         def note():
             now = time.monotonic()
             if now - self._last_note < 2.1:
                 return
             self._last_note = now
-            if event.name == "invitation":
-                sender = event.data.get("sender", "A station")
-                title = event.data.get("game", "a game")
-                self.plugin.note("%s invited you to %s; open Radio Arcade to play" % (sender, title),
-                                 tab="broadcast", call=sender if sender != "A station" else None)
-            elif event.name == "cq_request":
+            if event.name == "cq_request":
                 sender = event.data.get("callsign")
-                self.plugin.note("%s is looking for a game of %s" %
-                                 (sender, event.data.get("game", "Radio Arcade")),
-                                 tab="broadcast", call=sender)
+                self.plugin.note(
+                    "%s is looking for a game of %s"
+                    % (sender, event.data.get("game", "Radio Arcade")),
+                    tab="broadcast",
+                    call=sender,
+                )
             elif event.name == "chat_message":
                 message = event.data.get("message", {})
                 sender = message.get("sender")
@@ -532,9 +592,339 @@ class RagtimeArcade:
                 body = str(message.get("body", ""))
                 body = " ".join(body.split())
                 path = "session" if self.plugin.partner == sender else "broadcast"
-                self.plugin.note(("%s (Radio Arcade): %s" % (sender, body))[:200],
-                                 tab=path, call=sender)
+                self.plugin.note(
+                    ("%s (Radio Arcade): %s" % (sender, body))[:200],
+                    tab=path,
+                    call=sender,
+                )
+
         self.plugin.call_soon(note)
+
+    def _invitation_notice(self, sid, data):
+        """Show an actionable invitation card, or a legacy text note."""
+        if self.engine is None:
+            return
+        try:
+            row = self.engine.session(sid)
+        except (KeyError, ValueError):
+            return
+        if self._publish_session_card(row):
+            return
+        now = time.monotonic()
+        if now - self._last_note < 2.1:
+            return
+        self._last_note = now
+        sender = data.get("sender", "A station")
+        title = data.get("game", "a game")
+        self.plugin.note(
+            "%s invited you to %s; open Radio Arcade to play" % (sender, title),
+            tab="broadcast",
+            call=sender if sender != "A station" else None,
+        )
+
+    def _card_capable(self):
+        return bool(
+            getattr(self.plugin, "has_cards", False)
+            and callable(getattr(self.plugin, "card", None))
+            and callable(getattr(self.plugin, "card_canvas", None))
+        )
+
+    @staticmethod
+    def _card_id(sid, tab):
+        value = str(sid).lower()
+        if len(value) != 16 or any(ch not in "0123456789abcdef" for ch in value):
+            return None
+        return "ra-" + value + ("-s" if tab == "session" else "-b")
+
+    def _card_route(self, sid, row):
+        sid = str(sid)
+        if sid in self._card_routes:
+            return self._card_routes[sid]
+        peers = [
+            call
+            for call in row.get("players", []) + row.get("invited", [])
+            if call and call not in (self.plugin.call, "*")
+        ]
+        peer = peers[0] if len(peers) == 1 else row.get("coordinator")
+        transport = getattr(self.plugin, "transport", None)
+        path = (
+            "session"
+            if peer
+            and self.plugin.partner == peer
+            and transport is not None
+            and getattr(transport, "session_up", False)
+            else "broadcast"
+        )
+        self._card_routes[sid] = path
+        return path
+
+    def _schedule_new_card(self):
+        if self._card_queue_timer is not None or not self._card_new_queue:
+            return
+        delay = max(0.06, self._card_new_after - self.plugin._clock() + 0.07)
+        self._card_queue_timer = self.plugin.after(
+            delay, self._flush_new_card
+        )
+
+    def _flush_new_card(self):
+        self._card_queue_timer = None
+        if not self.engine or not self._card_new_queue:
+            return
+        sid = next(iter(self._card_new_queue))
+        del self._card_new_queue[sid]
+        try:
+            row = self.engine.session(sid)
+        except (KeyError, ValueError):
+            row = None
+        if row and not row.get("archived"):
+            self._publish_session_card(row)
+        self._schedule_new_card()
+
+    def _card_picture(self, game, headline, station, station_label, match, accent):
+        """The other station is first-class; match ID is a secondary locator.
+
+        Kept within a 320px-wide Ragtime chat card: primary game title,
+        prominently readable opponent callsign, a small match badge, then
+        the status. No rendering depends on the active Ragtime theme.
+        """
+        from .ragtime_tabs import ARCADE
+
+        canvas = self.plugin.card_canvas(320, 122)
+        canvas.pen("#29384c", 1)
+        canvas.brush("#101826")
+        canvas.rect(0, 0, 320, 122, radius=9)
+        canvas.pen(None)
+        canvas.brush(accent)
+        canvas.rect(0, 0, 5, 122, radius=2)
+
+        canvas.text_colour(ARCADE["muted"])
+        canvas.font(9, bold=True, family="sans")
+        canvas.text(16, 9, "RADIO ARCADE  /  GAME TABLE")
+        canvas.text_colour(ARCADE["text"])
+        canvas.font(17, bold=True, family="sans")
+        canvas.text(16, 28, game[:24])
+
+        canvas.text_colour(ARCADE["muted"])
+        canvas.font(9, bold=True, family="sans")
+        canvas.text(16, 56, station_label)
+        canvas.text_colour(ARCADE["text"])
+        canvas.font(18, bold=True, family="sans")
+        canvas.text(16, 71, station[:14])
+
+        # Deliberately smaller/lower-contrast than the opponent callsign.
+        canvas.brush("#1b293a")
+        canvas.pen("#35465c", 1)
+        canvas.rect(216, 73, 91, 25, radius=6)
+        canvas.text_colour(ARCADE["muted"])
+        canvas.font(10, bold=True, family="sans")
+        canvas.text(261, 85, "MATCH #" + match, anchor="c")
+
+        canvas.text_colour(accent)
+        canvas.font(11, bold=True, family="sans")
+        canvas.text(16, 103, headline[:38])
+        return canvas
+
+    def _publish_session_card(self, row):
+        """Create/update one local, actionable card for this game session.
+
+        Returns True when native cards are supported, including when an
+        unchanged card is deliberately left alone. Older Ragtime builds use
+        the existing chat.note fallback instead.
+        """
+        if not self._card_capable() or not isinstance(row, dict) or not row.get("id"):
+            return False
+        sid = str(row["id"])
+        tab = self._card_route(sid, row)
+        card_id = self._card_id(sid, tab)
+        if card_id is None:
+            return False
+        new_card = (sid, tab) not in self._card_new_ids
+        if new_card and self.plugin._clock() < self._card_new_after:
+            self._card_new_queue[sid] = None  # latest session fetched at send time
+            self._schedule_new_card()
+            return True
+        state = (
+            row.get("status"),
+            row.get("revision"),
+            row.get("current_player"),
+            bool(row.get("pending_action")),
+            tuple(row.get("players", ())),
+            tuple(row.get("invited", ())),
+            bool(row.get("archived")),
+        )
+        if self._card_state.get((sid, tab)) == state:
+            return True
+        self._card_state[(sid, tab)] = state
+
+        from .ragtime_tabs import ARCADE, GAME_ACCENTS
+
+        try:
+            info = self.engine.registry.by_id(row["game_id"])
+            game = info.name
+            game_key = info.key
+        except (AttributeError, KeyError, ValueError):
+            game = str(row.get("game", "Radio Arcade"))
+            game_key = ""
+        me = self.plugin.call
+        peers = list(dict.fromkeys(
+            call
+            for call in row.get("players", []) + row.get("invited", [])
+            if call and call not in (me, "*")
+        ))
+        # In a multi-station game, the coordinator may be us. Never mistake
+        # our own callsign for the opponent on the card or its chat link.
+        peer = peers[0] if peers else None
+        status = row.get("status", "")
+        current = row.get("current_player")
+        headline = "GAME TABLE"
+        buttons = [("open", "Open game")]
+        if (
+            status == "invited"
+            and row.get("coordinator") != me
+            and me in row.get("players", [])
+        ):
+            text = "%s invited you to %s" % (row.get("coordinator") or "A station", game)
+            headline = "GAME INVITATION"
+            buttons = [("accept", "Accept"), ("open", "Open game")]
+        elif status == "joining":
+            text = "Invitation accepted for %s · waiting for %s" % (
+                game,
+                row.get("coordinator", "the host"),
+            )
+            headline = "WAITING FOR THE TABLE"
+        elif status == "lobby":
+            invited = row.get("invited", [])
+            if invited:
+                text = "Invitation sent to %s · %s" % (", ".join(invited), game)
+                headline = "INVITATION SENT"
+            else:
+                text = "%s lobby · waiting for players" % game
+                headline = "WAITING FOR PLAYERS"
+        elif status == "active":
+            if row.get("pending_action"):
+                headline = "MOVE PENDING · AWAITING RADIO"
+                text = "Your move in %s is awaiting radio confirmation" % game
+            elif current == me:
+                headline = "YOUR TURN"
+                text = "Your turn in %s%s" % (game, " with " + peer if peer else "")
+            else:
+                headline = (current or "ANOTHER STATION").upper() + " TO MOVE"
+                text = "%s to move in %s" % (current or "Another station", game)
+            try:
+                history = self.engine.move_history(sid)
+            except (KeyError, ValueError):
+                history = []
+            if history and history[-1].get("revision") == row.get("revision"):
+                description = history[-1].get("description", "")
+                if description:
+                    text += " · Last move: %s" % description
+        elif status == "finished":
+            headline = "GAME FINISHED"
+            text = "%s finished · open the table to review" % game
+        elif status == "cancelled":
+            headline = "GAME CANCELLED"
+            text = "%s was cancelled" % game
+        elif row.get("archived"):
+            headline = "GAME ARCHIVED"
+            text = "%s · archived" % game
+        else:
+            text = "%s · %s" % (game, status or "game update")
+
+        accent = GAME_ACCENTS.get(game_key, ARCADE["mint"])
+        if status == "invited":
+            accent = ARCADE["amber"]
+        elif status == "active":
+            accent = (
+                ARCADE["mint"]
+                if current == me and not row.get("pending_action")
+                else ARCADE["violet"]
+            )
+            if row.get("pending_action"):
+                accent = ARCADE["amber"]
+        elif status in ("finished", "cancelled"):
+            accent = ARCADE["blue"]
+        match = sid[-4:].upper()
+        # Give the game and opponent equal visual weight; match ID is still
+        # available to distinguish parallel games with the same station.
+        if status == "invited" and row.get("coordinator") != me:
+            station_label = "INVITED BY"
+        elif status == "lobby" and row.get("invited"):
+            station_label = "INVITED STATION" if len(peers) == 1 else "INVITED STATIONS"
+        elif len(peers) > 1:
+            station_label = "OTHER STATIONS"
+        elif peers:
+            station_label = "OPPONENT"
+        else:
+            station_label = "YOUR STATION"
+        station = (peer or me or "NO STATION")
+        if len(peers) > 1:
+            station += " +%d" % (len(peers) - 1)
+
+        # A station may have several simultaneous matches of the same game
+        # against the same opponent. Keep the ID in text and picture, but
+        # make the opponent explicit in the accessible card text too.
+        if game in text:
+            text = text.replace(game, "%s · Match %s" % (game, match), 1)
+        if peers and not any(call in text for call in peers):
+            text += " · With " + ", ".join(peers)
+        picture = self._card_picture(
+            game, headline, station, station_label, match, accent
+        )
+        self.plugin.card(
+            text[:200],
+            tab=tab,
+            id=card_id,
+            call=peer,
+            picture=picture,
+            background="#0b111b",
+            buttons=buttons,
+        )
+        if new_card:
+            self._card_new_ids.add((sid, tab))
+            self._card_new_after = self.plugin._clock() + 2.15
+        return True
+
+    def _card_clicked(self, tab, card_id, button):
+        """Handle local chat-card actions; only Accept sends a game frame."""
+        if self.engine is None or tab not in ("broadcast", "session"):
+            return
+        if (
+            not isinstance(card_id, str)
+            or not card_id.startswith("ra-")
+            or len(card_id) != 21
+        ):
+            return
+        suffix = "-s" if tab == "session" else "-b"
+        if not card_id.endswith(suffix):
+            return
+        sid = card_id[3:-2]
+        if len(sid) != 16 or any(ch not in "0123456789abcdef" for ch in sid):
+            return
+        try:
+            row = self.engine.session(sid)
+        except (KeyError, ValueError):
+            return
+        participants = set(row.get("players", []) + row.get("invited", []))
+        if self.plugin.call not in participants:
+            return
+        if button == "accept":
+            # Accept is an explicit operator action and therefore sends the
+            # normal Radio Arcade ACCEPT frame. Stale cards never accept.
+            if (
+                row.get("status") == "invited"
+                and row.get("coordinator") != self.plugin.call
+                and self.plugin.call in row.get("players", [])
+            ):
+                try:
+                    self.engine.accept_invite(sid)
+                except (KeyError, ValueError, OSError, RuntimeError) as exc:
+                    self.plugin.log("Radio Arcade card accept failed:", exc)
+            elif row.get("status") not in ("joining", "active", "finished"):
+                return
+        elif button not in ("", "open"):
+            return
+        if not self.tabs.show_game(sid):
+            self.raise_full_window(sid)
 
     def _remember_turn_state(self, sid):
         if not self.engine or not sid:
@@ -551,10 +941,11 @@ class RagtimeArcade:
             )
 
     def _turn_changed(self, sid, row):
-        """Add a Ragtime chat note only when a table transitions into our turn."""
+        """Update the game's chat card and alert on transitions into our turn."""
         if not sid or not isinstance(row, dict):
             return
         sid = str(sid)
+        card_available = self._publish_session_card(row)
         state = (row.get("status"), row.get("current_player"), row.get("revision"))
         with self._turn_notice_lock:
             previous = self._turn_notice_state.get(sid)
@@ -573,15 +964,17 @@ class RagtimeArcade:
         path = "session" if in_session else "broadcast"
         target = self.plugin.partner if in_session else peer
         game = row.get("game", "your game")
-        self.plugin.note(
-            ("Your turn in %s%s; open Radio Arcade to play" %
-             (game, " with " + peer if peer else "")),
-            tab=path,
-            call=target,
-        )
-        # Ragtime's built-in bell is a local attention cue, not an App
-        # message. Avoid an unnecessary beep when this exact game tab is
-        # already open and its turn banner is visible.
+        if not card_available:
+            self.plugin.note(
+                (
+                    "Your turn in %s%s; open Radio Arcade to play"
+                    % (game, " with " + peer if peer else "")
+                ),
+                tab=path,
+                call=target,
+            )
+        # Keep a local attention cue when the game itself is not open. The
+        # actionable card is in chat; the bell complements it, not airtime.
         if "game:" + sid not in getattr(self.plugin, "open_tabs", ()):
             bell = getattr(self.plugin, "bell", None)
             if bell is not None:
@@ -658,7 +1051,7 @@ class RagtimeArcade:
                     else:
                         self.engine.request_sync(sid)
                 if not self.tabs.show_game(sid):
-                    self.raise_full_window()
+                    self.raise_full_window(sid)
             except (ValueError, KeyError, OSError) as exc:
                 self.plugin.log("Radio Arcade menu action failed", call, exc)
 
@@ -684,10 +1077,10 @@ class RagtimeArcade:
                                         max(360, half_width - 20),
                                         max(400, half_height - 45))
             self.window.transport_label.setText("RAGTIME · RADIO GAMES")
-            self.window.tx_toggle.setEnabled(False)
-            self.window.tx_toggle.setText("TX CONTROLLED BY RAGTIME")
+            self.window.ragtime_managed_tx = True
             self.window.tx_toggle.setToolTip("Use Ragtime's transmission and safety controls")
             self.window.connect_service()
+            self.window._apply_workspace_visibility()
 
             bridge = self
             class ActivityFilter(QObject):
@@ -721,9 +1114,17 @@ class RagtimeArcade:
             return
         self.raise_full_window()
 
-    def raise_full_window(self):
+    def raise_full_window(self, sid=None):
         self.plugin.operator_active()
         if self.qt_app is not None and (self.window is not None or self._open_qt()):
+            if sid and self.engine:
+                try:
+                    self.engine.session(sid)
+                except (KeyError, ValueError):
+                    pass
+                else:
+                    self.window._created_game(sid)
+                    self.window._refresh_sessions()
             self.window.show()
             self.window.raise_()
             self.window.activateWindow()

@@ -11,7 +11,7 @@ from radio_arcade.ragtime_integration import (
     RagtimeArcade,
     fragment,
 )
-from radio_arcade.wire import Kind, Packet, encode
+from radio_arcade.wire import Kind, Packet, decode, encode
 
 try:
     from ragtime_plugin import Plugin, FakeRagtime, pair, pump, start_session
@@ -79,7 +79,7 @@ class FakeAirTests(unittest.TestCase):
         self.pb.stop()
         pump(self.a, self.b)
 
-    def test_invitation_creates_remote_game_and_ragtime_note(self):
+    def test_invitation_creates_remote_game_and_actionable_ragtime_card(self):
         self.assertEqual(len(self.a.menu), 3)
         self.a.invoke_menu("game:tic-tac-toe", "K7ABC")
         pump(self.a, self.b)
@@ -87,9 +87,36 @@ class FakeAirTests(unittest.TestCase):
         self.assertEqual(len(sessions), 1)
         self.assertEqual(sessions[0]["status"], "invited")
         self.assertTrue(self.a.sent[0].start)
-        self.assertIn("Tic-tac-toe", self.a.sent[0].notice)
+        self.assertFalse(self.a.sent[0].notice)  # card replaces duplicate App notes
         self.assertEqual(self.a.sent[0].path, "broadcast")
-        self.assertTrue(any("invited" in x[1] for x in self.b.notes))
+        card = next(c for c in self.b.cards if c["id"].startswith("ra-"))
+        self.assertEqual(card["tab"], "broadcast")
+        self.assertEqual(card["call"], "AG7SU")
+        self.assertIn("invited you to Tic-tac-toe", card["text"])
+        self.assertEqual({b["id"] for b in card["buttons"]}, {"accept", "open"})
+        self.assertEqual(card["picture"]["width"], 320)
+        self.assertEqual(card["picture"]["height"], 122)
+        picture_ops = card["picture"]["ops"]
+        titles = [op[3] for op in picture_ops if op[0] == "text"]
+        self.assertIn("RADIO ARCADE  /  GAME TABLE", titles)
+        self.assertIn("INVITED BY", titles)
+        self.assertIn("AG7SU", titles)
+        self.assertIn("MATCH #" + sessions[0]["id"][-4:].upper(), titles)
+        self.assertIn("Tic-tac-toe", titles)
+        # The peer is large/bold, while the match ID remains a small badge.
+        def text_font(target):
+            last_font = None
+            for op in picture_ops:
+                if op[0] == "font":
+                    last_font = op
+                if op[0] == "text" and op[3] == target:
+                    return last_font
+            self.fail("Missing card text %r" % target)
+        call_font = text_font("AG7SU")
+        match_font = text_font("MATCH #" + sessions[0]["id"][-4:].upper())
+        self.assertEqual(call_font[1], 18)
+        self.assertTrue(call_font[2].get("bold"))
+        self.assertLess(match_font[1], call_font[1])
         self.assertIn("AG7SU", self.ab._station_menus or {})
         self.assertTrue(
             any(
@@ -123,7 +150,7 @@ class FakeAirTests(unittest.TestCase):
             self.assertEqual(bridge.engine.session(sid)["revision"], 1)
             self.assertEqual(bridge.engine.session(sid)["view"]["cells"][0], "X")
 
-    def test_turn_changes_create_deduplicated_ragtime_notes_and_background_bell(self):
+    def test_turn_changes_update_one_actionable_card_and_background_bell(self):
         start_session(self.a, self.b, has_app=True)
         pump(self.a, self.b)
         self.a.invoke_menu("game:tic-tac-toe", "K7ABC")
@@ -136,52 +163,181 @@ class FakeAirTests(unittest.TestCase):
         self.ab.engine.accept_invite(sid)
         pump(self.a, self.b)
 
-        def turn_notes(host):
-            return [item for item in host.notes if "Your turn in" in item[1]]
+        def game_card(host):
+            return next(c for c in host.cards if c["id"].startswith("ra-"))
 
-        self.assertEqual(len(turn_notes(self.a)), 1)
-        self.assertEqual(len(turn_notes(self.b)), 0)
-        self.assertEqual(turn_notes(self.a)[0][0], "session")
-        self.assertEqual(turn_notes(self.a)[0][2], "K7ABC")
-        self.assertIn("Tic-tac-toe", turn_notes(self.a)[0][1])
-        # Both game tabs are open, so their turn banners are sufficient.
+        a_card = game_card(self.a)
+        b_card = game_card(self.b)
+        self.assertIn("Your turn in Tic-tac-toe", a_card["text"])
+        self.assertIn("AG7SU to move in Tic-tac-toe", b_card["text"])
+        self.assertEqual(a_card["tab"], "session")
+        self.assertEqual(b_card["tab"], "session")
+        # Both stations see the *other* callsign, even when it is not
+        # explicitly mentioned by the local turn-status text.
+        for card, expected in ((a_card, "K7ABC"), (b_card, "AG7SU")):
+            labels = [op[3] for op in card["picture"]["ops"] if op[0] == "text"]
+            self.assertIn(expected, labels)
+            self.assertIn("OPPONENT", labels)
+            self.assertNotIn("YOUR STATION", labels)
+            self.assertIn(expected, card["text"])
+        self.assertEqual(len(self.a.cards), 1)
+        self.assertEqual(len(self.b.cards), 1)
+        # The game tabs are open, so their turn banners are enough.
         self.assertEqual((self.a.bells, self.b.bells), (0, 0))
+        self.assertFalse(
+            any("Your turn in" in note[1] for note in self.a.notes + self.b.notes)
+        )
 
-        # Duplicate state/sync updates must not create duplicate notifications.
+        # Duplicate state/sync updates replace nothing and create no new card.
+        before = dict(game_card(self.a))
         self.aa.engine._emit(
             "session_updated", sid, session=self.aa.engine.session(sid)
         )
         pump(self.a, self.b)
-        self.assertEqual(len(turn_notes(self.a)), 1)
+        self.assertEqual(len(self.a.cards), 1)
+        self.assertEqual(game_card(self.a), before)
 
-        # A closed game tab gets a local Ragtime beep as well as the chat note.
+        # A closed game tab gets a local Ragtime beep and an updated turn card.
         self.b.close_tab(tab)
         pump(self.a, self.b)
         before_bell = self.b.bells
         self.aa.engine.legal_action(sid, bytes([0]))
         pump(self.a, self.b)
-        self.assertEqual(len(turn_notes(self.a)), 1)
-        self.assertEqual(len(turn_notes(self.b)), 1)
-        self.assertEqual(turn_notes(self.b)[0][0], "session")
-        self.assertEqual(turn_notes(self.b)[0][2], "AG7SU")
-        self.assertIn("AG7SU", turn_notes(self.b)[0][1])
+        self.assertIn("K7ABC to move in Tic-tac-toe", game_card(self.a)["text"])
+        self.assertIn("Your turn in Tic-tac-toe", game_card(self.b)["text"])
         self.assertEqual(self.b.bells, before_bell + 1)
+        self.assertEqual(len(self.b.cards), 1)
 
-        # Repeated sync cannot beep again or duplicate the chat note.
+        # Repeated sync cannot duplicate the card or beep again.
         self.ab.engine._emit(
             "session_updated", sid, session=self.ab.engine.session(sid)
         )
         pump(self.a, self.b)
-        self.assertEqual(len(turn_notes(self.b)), 1)
+        self.assertEqual(len(self.b.cards), 1)
         self.assertEqual(self.b.bells, before_bell + 1)
 
-        # When the opponent moves back to us, our still-open tab suppresses
-        # the beep but the local Session note is still recorded.
+        # When the opponent moves back to us, the open tab suppresses the beep.
         self.ab.engine.legal_action(sid, bytes([1]))
         pump(self.a, self.b)
-        self.assertEqual(len(turn_notes(self.a)), 2)
-        self.assertEqual(turn_notes(self.a)[-1][0], "session")
+        self.assertIn("Your turn in Tic-tac-toe", game_card(self.a)["text"])
+        self.assertIn("AG7SU to move in Tic-tac-toe", game_card(self.b)["text"])
         self.assertEqual(self.a.bells, 0)
+
+    def test_card_open_is_local_and_accept_is_an_explicit_game_action(self):
+        self.a.invoke_menu("game:tic-tac-toe", "K7ABC")
+        pump(self.a, self.b)
+        sid = self.ab.engine.sessions()[0]["id"]
+        card = next(c for c in self.b.cards if c["id"].startswith("ra-"))
+        before = len(self.b.sent)
+
+        # Opening a card only navigates to the game tab; it sends no RF frame.
+        self.b.click_card(card["id"], "open")
+        pump(self.a, self.b)
+        self.assertIn("game:" + sid.lower(), self.ab.tabs.opened)
+        self.assertEqual(len(self.b.sent), before)
+
+        # Accept is the one explicit card action that sends the normal
+        # Radio Arcade ACCEPT packet. It is never a chat message.
+        self.b.click_card(card["id"], "accept")
+        pump(self.a, self.b)
+        sent = [decode(item.data) for item in self.b.sent if item.data]
+        self.assertTrue(
+            any(isinstance(item, Packet) and item.kind == Kind.ACCEPT for item in sent)
+        )
+        self.assertFalse(
+            any(isinstance(item, Packet) and item.kind == Kind.CHAT for item in sent)
+        )
+        self.assertEqual(self.ab.engine.session(sid)["status"], "active")
+        # A stale/delayed Accept click after the invitation has been consumed
+        # may navigate, but it must never send a second ACCEPT frame.
+        sent_after_accept = len(self.b.sent)
+        self.b.click_card(card["id"], "accept")
+        pump(self.a, self.b)
+        self.assertEqual(len(self.b.sent), sent_after_accept)
+
+    def test_invitation_card_restores_after_plugin_restart_without_airtime(self):
+        self.a.invoke_menu("game:tic-tac-toe", "K7ABC")
+        pump(self.a, self.b)
+        sid = self.ab.engine.sessions()[0]["id"]
+        self.assertEqual(self.ab.engine.session(sid)["status"], "invited")
+        # Simulate a restart with the same persistent state but a fresh UI.
+        self.pb.stop()
+        pump(self.a, self.b)
+        returned_host = FakeRagtime(call="K7ABC", app=1, room_broadcast=225)
+        returned_plugin = Plugin(
+            app=1, name="Radio Arcade", version="0.3.0", max_data=240
+        )
+        returned_bridge = RagtimeArcade(
+            returned_plugin, data_dir=self.temp_b.name, enable_web=False
+        )
+        returned_host.attach(returned_plugin)
+        pump(returned_host)
+        self.addCleanup(returned_plugin.stop)
+        self.assertEqual(returned_bridge.engine.session(sid)["status"], "invited")
+        restored = [
+            c for c in returned_host.cards if c["id"].startswith("ra-")
+        ]
+        self.assertEqual(len(restored), 1)
+        self.assertEqual({b["id"] for b in restored[0]["buttons"]}, {"accept", "open"})
+        self.assertEqual(returned_host.sent, [])
+        self.assertEqual(returned_host.bells, 0)
+
+    def test_two_games_against_same_station_have_distinct_match_cards(self):
+        self.a.invoke_menu("game:tic-tac-toe", "K7ABC")
+        pump(self.a, self.b)
+        first = self.ab.engine.sessions()[0]["id"]
+        self.ab.engine.accept_invite(first)
+        pump(self.a, self.b)
+        self.a.invoke_menu("game:tic-tac-toe", "K7ABC")
+        pump(self.a, self.b)
+        ids = {s["id"] for s in self.ab.engine.sessions()}
+        self.assertEqual(len(ids), 2)
+        # Ragtime accepts but drops a second new card within two seconds.
+        # The plugin should queue it instead of silently losing the shortcut.
+        self.assertEqual(len(self.b.cards), 1)
+        self.b.advance(2.3)
+        pump(self.a, self.b)
+        cards = [c for c in self.b.cards if c["id"].startswith("ra-")]
+        self.assertEqual(len(cards), 2)
+        for sid in ids:
+            card = next(c for c in cards if sid.lower() in c["id"])
+            number = sid[-4:].upper()
+            self.assertIn("Match " + number, card["text"])
+            labels = [
+                op[3] for op in card["picture"]["ops"] if op[0] == "text"
+            ]
+            self.assertIn("Tic-tac-toe", labels)
+            self.assertIn("AG7SU", labels)
+            self.assertIn("MATCH #" + number, labels)
+
+    def test_card_sender_and_legacy_receiver_still_show_an_invitation(self):
+        # Mixed Ragtime versions must not lose the invite just because the
+        # sender supports native cards and suppresses redundant App notes.
+        self.pa.has_cards = True
+        self.pb.has_cards = False
+        self.a.invoke_menu("game:tic-tac-toe", "K7ABC")
+        pump(self.a, self.b)
+        self.assertFalse(self.a.sent[0].notice)
+        self.assertTrue(
+            any("invited you to Tic-tac-toe" in note[1] for note in self.b.notes)
+        )
+
+    def test_legacy_ragtime_without_cards_keeps_text_note_fallback(self):
+        self.pa.has_cards = False
+        self.pb.has_cards = False
+        self.a.invoke_menu("game:tic-tac-toe", "K7ABC")
+        pump(self.a, self.b)
+        self.assertTrue(
+            any("invited you to Tic-tac-toe" in note[1] for note in self.b.notes)
+        )
+        sid = self.ab.engine.sessions()[0]["id"]
+        self.ab.engine.accept_invite(sid)
+        pump(self.a, self.b)
+        self.assertTrue(
+            any("Your turn in Tic-tac-toe" in note[1] for note in self.a.notes)
+        )
+        self.assertEqual(self.a.cards, [])
+        self.assertEqual(self.b.cards, [])
 
     def test_table_chat_gets_local_ragtime_note(self):
         self.a.invoke_menu("game:tic-tac-toe", "K7ABC")
@@ -227,7 +383,9 @@ class FakeAirTests(unittest.TestCase):
         self.assertEqual(len(self.ab.engine.sessions()), 1)
 
     def test_session_notice_click_opens_existing_game_without_transmission(self):
-        """PR #229 also links plugin notices in Ragtime's Session tab."""
+        """Legacy Session notices remain actionable when cards are unavailable."""
+        self.pa.has_cards = False
+        self.pb.has_cards = False
         start_session(self.a, self.b, has_app=True)
         pump(self.a, self.b)
         self.a.invoke_menu("game:nim", "K7ABC")

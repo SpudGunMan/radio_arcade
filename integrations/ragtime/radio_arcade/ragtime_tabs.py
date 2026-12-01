@@ -245,6 +245,11 @@ def _clamp(value, low, high):
     return max(low, min(high, value))
 
 
+def _within(rect, x, y):
+    left, top, width, height = rect
+    return left <= x < left + width and top <= y < top + height
+
+
 class NativeArcadeTabs:
     """A dashboard and up to seven independently closeable game tabs."""
 
@@ -274,6 +279,12 @@ class NativeArcadeTabs:
         self.hitboxes = {}
         self.home_hitboxes = {}
         self.home_session_hitboxes = []
+        # Canvas CTA hit targets are rebuilt on every paint, and validated
+        # against the current session again on activation (never stale radio).
+        self.action_hitboxes = {}
+        self.action_hover = {}
+        self.action_focus = {}
+        self.action_pressed = {}
         self.nim_pile = {}
         self.nim_amount = {}
         self.hex_source = {}
@@ -284,6 +295,8 @@ class NativeArcadeTabs:
         if self.enabled:
             plugin.on_paint(self.paint)
             plugin.on_pointer(self.pointer)
+            if hasattr(plugin, "on_key"):
+                plugin.on_key(self.key)
             plugin.on_control(self.control)
             plugin.on_tab_closed(self.closed)
 
@@ -306,6 +319,10 @@ class NativeArcadeTabs:
         self.unread_chat.clear()
         self.selected = None
         self.selected_game = "tic-tac-toe"
+        self.action_hitboxes.clear()
+        self.action_hover.clear()
+        self.action_focus.clear()
+        self.action_pressed.clear()
         self.changed()
 
     def _engine(self):
@@ -331,6 +348,25 @@ class NativeArcadeTabs:
             return self._engine().session(sid) if self._engine() else None
         except (KeyError, ValueError):
             return None
+
+    def _attention_rank(self, row):
+        """Put actionable tables ahead of passive history, without reshuffling peers."""
+        status = row.get("status")
+        if status == "invited" and row.get("coordinator") != self.plugin.call:
+            return 0
+        if status == "active" and row.get("current_player") == self.plugin.call:
+            return 1
+        if status == "joining":
+            return 2
+        if status == "lobby" and row.get("invited"):
+            return 3
+        if status == "active":
+            return 4
+        if status == "lobby":
+            return 5
+        if status == "observing":
+            return 6
+        return 7
 
     def _visible_sessions(self):
         rows = self._sessions()
@@ -363,7 +399,7 @@ class NativeArcadeTabs:
             ]
         else:
             rows = [r for r in rows if not r.get("archived")]
-        return rows
+        return sorted(rows, key=self._attention_rank)
 
     def _layout(self, tab, layout, focus=None):
         if not self.available():
@@ -387,6 +423,10 @@ class NativeArcadeTabs:
         self.drafts.pop(tab, None)
         self.hitboxes.pop(tab, None)
         self.home_hitboxes.pop(tab, None)
+        self.action_hitboxes.pop(tab, None)
+        self.action_hover.pop(tab, None)
+        self.action_focus.pop(tab, None)
+        self.action_pressed.pop(tab, None)
         if tab == LOBBY:
             self.home_session_hitboxes = []
         self.panels.pop(tab, None)
@@ -461,7 +501,12 @@ class NativeArcadeTabs:
                     else "Waiting for " + next_call
                 )
         if status == "invited":
-            return "Invitation received"
+            return "Invitation from " + str(row.get("coordinator") or "another station")
+        if status == "lobby":
+            invited = row.get("invited", [])
+            if invited:
+                return "Waiting for " + ", ".join(invited[:2]) + " to accept"
+            return "Waiting for players"
         if status == "joining":
             return "Joining · awaiting confirmation"
         if status == "finished":
@@ -482,18 +527,29 @@ class NativeArcadeTabs:
             if call and call not in (self.plugin.call, "*")
         ]
 
+    @staticmethod
+    def _match_number(row):
+        """A short, stable identifier users can match between cards and tabs."""
+        return str(row.get("id", ""))[-4:].upper()
+
+    def _friendly_game(self, row):
+        info = self._game_info(row.get("game"))
+        return info.name if info else str(row.get("game") or "Game")
+
     def _short_status(self, row):
         status = row.get("status", "")
         if status == "active":
             return (
                 "YOUR TURN"
                 if row.get("current_player") == self.plugin.call
-                else "IN PLAY"
+                else "WAITING"
             )
+        if status == "lobby" and row.get("invited"):
+            return "INVITE SENT"
         return {
-            "invited": "INVITED",
+            "invited": "ACCEPT INVITE",
             "joining": "JOINING",
-            "lobby": "LOBBY",
+            "lobby": "SETTING UP",
             "finished": "FINISHED",
             "cancelled": "CANCELLED",
             "observing": "OBSERVING",
@@ -503,7 +559,10 @@ class NativeArcadeTabs:
         sessions = self._visible_sessions()
         ids = {row["id"] for row in sessions}
         if self.selected not in ids:
-            self.selected = None
+            # Surface a newly arrived invitation or turn, but leave ordinary
+            # table selection to the operator.
+            urgent = next((r for r in sessions if self._attention_rank(r) <= 1), None)
+            self.selected = urgent["id"] if urgent else None
         catalog = self._catalog()
         if self.selected_game not in {g.key for g in catalog} and catalog:
             self.selected_game = catalog[0].key
@@ -534,10 +593,17 @@ class NativeArcadeTabs:
                 value=self.filter,
                 tip="Filter your local game tables",
             ),
-            ui.button("new", "New game…"),
-            ui.button("refresh", "Refresh"),
             ui.stretch(),
-            ui.button("full", "Open full app"),
+            ui.menu(
+                "actions", "Actions",
+                [
+                    ui.item("new", "New game…"),
+                    ui.item("refresh", "Refresh tables"),
+                    ui.separator(),
+                    ui.item("full", "Open full Radio Arcade"),
+                ],
+                tip="Keyboard-friendly alternatives to Radio Arcade's canvas actions",
+            ),
         ]
         side = [
             ui.choice(
@@ -552,7 +618,7 @@ class NativeArcadeTabs:
                     g.key,
                     g.name,
                     "%d–%d" % (g.min_players, g.max_players),
-                    "Native" if g.key in NATIVE_GAMES else "Full UI",
+                    "Play here" if g.key in NATIVE_GAMES else "Full app",
                 )
                 for g in catalog
             ]
@@ -576,20 +642,22 @@ class NativeArcadeTabs:
         else:
             session_rows = []
             for row in sessions[:500]:
-                peers = ", ".join(self._other_stations(row)) or "Solo / open"
                 session_rows.append(
                     ui.cells(
                         row["id"],
-                        row.get("game", "Game"),
-                        peers,
-                        self._short_status(row),
+                        "%s · %s #%s"
+                        % (
+                            self._short_status(row),
+                            self._friendly_game(row),
+                            self._match_number(row),
+                        ),
                     )
                 )
             side += [
                 ui.label("YOUR TABLES"),
                 ui.table(
                     "sessions",
-                    ["Game", "Station", "Status"],
+                    ["GAME TABLE · STATUS"],
                     session_rows,
                     value=self.selected,
                 ),
@@ -597,36 +665,28 @@ class NativeArcadeTabs:
                     self._session_summary(selected)
                     if selected
                     else (
-                        "No tables match this filter."
+                        (
+                            "No games yet. Choose a game card to invite a friend over "
+                            "Ragtime, or use New game above."
+                            if self.filter == "all"
+                            else "No tables need attention in this view."
+                        )
                         if not sessions
-                        else "Select a table to see its details, or double-click to open."
+                        else "Select a table for details, or double-click to play."
                     )
                 ),
-                ui.button("open", "Open table", enabled=selected is not None),
-                ui.button(
-                    "accept",
-                    "Accept invitation",
-                    enabled=bool(
-                        selected
-                        and selected["status"] == "invited"
-                        and selected.get("coordinator") != self.plugin.call
-                    ),
-                ),
-                ui.button(
-                    "archive",
-                    "Archive locally",
-                    enabled=bool(
-                        selected
-                        and selected["status"] in ("finished", "cancelled")
-                        and not selected.get("archived")
-                    ),
-                ),
-                ui.button(
-                    "restore",
-                    "Restore to tables",
-                    enabled=bool(selected and selected.get("archived")),
-                ),
             ]
+            if selected:
+                table_items = [ui.item("open", "Open table")]
+                if (selected["status"] == "invited"
+                        and selected.get("coordinator") != self.plugin.call):
+                    table_items.append(ui.item("accept", "Accept invitation"))
+                if (selected["status"] in ("finished", "cancelled")
+                        and not selected.get("archived")):
+                    table_items.append(ui.item("archive", "Archive locally"))
+                if selected.get("archived"):
+                    table_items.append(ui.item("restore", "Restore to tables"))
+                side.append(ui.menu("table-actions", "Table actions", table_items))
         return {
             "title": "Radio Arcade",
             "toolbar": toolbar,
@@ -641,18 +701,18 @@ class NativeArcadeTabs:
                     history_count,
                 )
             ),
-            "canvas": ui.canvas(background=ARCADE["bg"]),
+            "canvas": ui.canvas(background=ARCADE["bg"], hover=True, keys=True),
         }
 
     def _session_summary(self, row):
         if not row:
             return ""
         peers = ", ".join(self._other_stations(row)) or "No other stations yet"
-        return "%s\n%s\n%s\nRevision %s" % (
-            row.get("game", "Game"),
+        return "%s · Match %s\nWith %s\n%s" % (
+            self._friendly_game(row),
+            self._match_number(row),
             peers,
             self._status(row),
-            row.get("revision", 0),
         )
 
     def _create(self, game_key=None):
@@ -661,29 +721,44 @@ class NativeArcadeTabs:
         catalog = self._catalog()
         if not catalog:
             return self._error("No games are currently available")
-        options = [ui.option(g.key, g.name) for g in catalog]
+        options = [
+            ui.option(
+                g.key,
+                g.name + (" · play in Ragtime" if g.key in NATIVE_GAMES else " · full app"),
+            )
+            for g in catalog
+        ]
         key = game_key if game_key in {g.key for g in catalog} else self.selected_game
         info = self._game_info(key)
+        can_solo = bool(info and info.min_players == 1)
+        picking_game = game_key is None
         fields = [
             ui.text_field(
-                "peer", "Station callsign (leave blank for a solo game)", max=10
+                "peer",
+                "Friend's callsign (optional for solo)"
+                if can_solo and not picking_game
+                else "Friend's callsign",
+                max=10,
             )
         ]
         if game_key is None:
             fields.insert(0, ui.choice_field("game", options, value=key, label="Game"))
         text = (
-            "Invite another station to %s. The invitation is sent through Ragtime."
-            % info.name
-            if info
-            else "Choose a game and invite another station."
+            "Choose a game and enter your friend's callsign. Ragtime delivers "
+            "the invitation, and your friend can accept from chat."
+            if picking_game
+            else "Send a %s invitation over Ragtime. Your friend can accept it "
+            "from chat without leaving Ragtime." % info.name
         )
-        if info and info.min_players == 1:
-            text += " This game can also be started locally without an opponent."
+        if can_solo and not picking_game:
+            text += " Leave the callsign blank to play locally."
+        elif picking_game and any(g.min_players == 1 for g in catalog):
+            text += " Games with a solo mode can start without a callsign."
         self.plugin.ask(
             "Start a game",
             fields=fields,
             text=text,
-            ok="Start / invite",
+            ok="Start or invite" if picking_game or can_solo else "Send invitation",
             tab=LOBBY,
             on_answer=lambda values: self._created(values, key if game_key else None),
         )
@@ -703,7 +778,7 @@ class NativeArcadeTabs:
                 sid = self._engine().create_game(game)
                 self._engine().start_game(sid)
             else:
-                raise ValueError("Enter another station's callsign for this game")
+                raise ValueError("Enter the callsign of the friend you want to invite")
             self.selected = sid
             self.show_game(sid)
             self.changed(sid)
@@ -916,38 +991,57 @@ class NativeArcadeTabs:
                     if row.get("last_move")
                     else "No moves yet."
                 ),
-                ui.label("SESSION"),
-                ui.label("%s  ·  Revision %s" % (sid, row.get("revision", 0))),
+                ui.label("GAME PROGRESS"),
+                ui.label(
+                    "%s confirmed move%s · Match %s"
+                    % (
+                        row.get("revision", 0),
+                        "" if row.get("revision", 0) == 1 else "s",
+                        self._match_number(row),
+                    )
+                ),
             ]
             if row.get("invited"):
                 side.append(ui.label("Invited: " + ", ".join(row["invited"])))
             if row.get("error"):
                 side.append(ui.label("Radio: " + str(row["error"])[:120]))
 
-        toolbar = [
-            ui.button("lobby", "All games"),
-            ui.button("accept", "Accept invitation", enabled=can_accept),
-            ui.button("start", "Start game", enabled=can_start),
-            ui.button("invite", "Invite station", enabled=can_invite),
-            ui.button(
-                "sync", "Sync", enabled=state in ("active", "finished", "joining")
-            ),
-            ui.button("resend", "Resend", enabled=bool(row.get("pending_action"))),
+        # A table is a narrow pane in Ragtime. Only show actions that are
+        # meaningful *now*; recovery and management live in More.
+        # Keep a native, keyboard-accessible path in More. Prominent CTAs are
+        # drawn as branded canvas controls, not generic wxWidgets buttons.
+        toolbar = [ui.button("lobby", "← Arcade")]
+        table_actions = []
+        if can_accept:
+            table_actions.append(ui.item("accept", "Accept invitation"))
+        if can_start:
+            table_actions.append(ui.item("start", "Start game"))
+        if can_invite:
+            table_actions.append(ui.item("invite", "Invite another station"))
+        if info.key not in NATIVE_GAMES:
+            table_actions.append(ui.item("full", "Open full game"))
+        if row.get("pending_action"):
+            table_actions.append(ui.item("resend", "Resend pending move"))
+        if table_actions:
+            table_actions.append(ui.separator())
+        toolbar += [
+            ui.stretch(),
             ui.menu(
                 "more",
                 "More",
-                [
+                table_actions + [
                     ui.item("guide", "How to play"),
+                    ui.item(
+                        "sync", "Request game sync",
+                        enabled=state in ("active", "finished", "joining"),
+                    ),
                     ui.separator(),
                     ui.item("forfeit", "Forfeit game", enabled=can_forfeit),
                     ui.item("archive", "Archive locally", enabled=can_archive),
                     ui.item("restore", "Restore to tables", enabled=can_restore),
                 ],
             ),
-            ui.stretch(),
         ]
-        if info.key not in NATIVE_GAMES:
-            toolbar.append(ui.button("full", "Open full game"))
         bottom = [
             ui.entry(
                 "chat-input",
@@ -1032,21 +1126,20 @@ class NativeArcadeTabs:
                         "siege-play", "Play card", enabled=bool(can_play and hand)
                     ),
                 ]
-        status = "%s  ·  %s  ·  Rev %s%s" % (
-            sid,
+        status = "%s  ·  %s%s" % (
+            info.name,
             self._status(row),
-            row.get("revision", 0),
             "  ·  Move pending" if row.get("pending_action") else "",
         )
         if row.get("archived"):
             status += "  ·  Archived locally"
         return {
-            "title": info.name[:68],
+            "title": ("%s #%s" % (info.name, self._match_number(row)))[:68],
             "toolbar": toolbar,
             "side": side,
             "bottom": bottom,
             "status": status,
-            "canvas": ui.canvas(background=ARCADE["bg"]),
+            "canvas": ui.canvas(background=ARCADE["bg"], hover=True, keys=True),
         }
 
     def _error(self, message):
@@ -1070,7 +1163,15 @@ class NativeArcadeTabs:
         if tab not in self.opened:
             return
         if control == "full":
-            self.bridge.raise_full_window()
+            self.bridge.raise_full_window(
+                tab[5:] if tab.startswith("game:") else None
+            )
+            return
+        if tab == LOBBY and control in ("actions", "table-actions"):
+            if value in ("new", "refresh", "full") and control == "actions":
+                self.control(tab, value, None, "")
+            elif value in ("open", "accept", "archive", "restore") and control == "table-actions":
+                self.control(tab, value, None, "")
             return
         if tab == LOBBY:
             if control == "new":
@@ -1125,9 +1226,14 @@ class NativeArcadeTabs:
             self._layout(tab, self._game_layout(row, tab))
             self.plugin.refresh(tab)
         elif control == "more":
-            if value == "guide":
+            if value in ("accept", "start", "invite", "resend", "full"):
+                # Guard each command in the same handler as the canvas action.
+                self._activate_canvas_action(tab, {"id": value, "sid": sid})
+            elif value == "guide":
                 self.panels[tab] = "guide"
                 self._layout(tab, self._game_layout(row, tab))
+            elif value == "sync" and row["status"] in ("active", "finished", "joining"):
+                self._perform(self._engine().request_sync, sid)
             elif value == "forfeit" and row["status"] == "active":
                 self._forfeit(sid)
             elif value == "archive" and row["status"] in ("finished", "cancelled"):
@@ -1202,10 +1308,104 @@ class NativeArcadeTabs:
         elif control == "send-chat":
             self._send_chat(tab, sid)
 
+    def _canvas_button(self, canvas, tab, action, label, x, y, width, height,
+                       *, variant="primary", sid=None):
+        """Branded click target; native action menus supply keyboard fallback."""
+        if width < 82 or height < 27 or y + height > canvas.height:
+            return
+        focused = self.action_focus.get(tab) == action
+        hovered = self.action_hover.get(tab) == action
+        active = focused or hovered or self.action_pressed.get(tab) == action
+        if variant == "primary":
+            accent = ARCADE["mint"]
+            fill = "#50ffdc" if active else accent
+            foreground = ARCADE["surface"]
+            border = "#c2fff1" if active else "#00bfa2"
+        else:
+            accent = ARCADE["violet"]
+            fill = "#27334f" if active else "#1b2940"
+            foreground = ARCADE["text"]
+            border = accent if active else "#475b78"
+        canvas.pen(border, 2 if active else 1)
+        canvas.brush(fill)
+        canvas.rect(x, y, width, height, radius=9)
+        canvas.text_colour(foreground)
+        canvas.font(12, bold=True, family="sans")
+        canvas.text(x + width / 2, y + height / 2, label, anchor="c")
+        if focused:
+            canvas.pen(accent, 1)
+            canvas.brush(None)
+            canvas.rect(x - 3, y - 3, width + 6, height + 6, radius=12)
+        self.action_hitboxes.setdefault(tab, []).append(
+            {"id": action, "sid": sid, "rect": (x, y, width, height)}
+        )
+
+    def _canvas_target(self, tab, x, y):
+        return next((action for action in self.action_hitboxes.get(tab, ())
+                     if _within(action["rect"], x, y)), None)
+
+    def _activate_canvas_action(self, tab, action):
+        """Use the same authoritative controls as native menus, not paint state."""
+        command, sid = action["id"], action["sid"]
+        if tab == LOBBY:
+            if command == "new":
+                self._create()
+            elif command in ("accept", "open"):
+                row = self._session(sid)
+                if not row:
+                    return
+                if command == "accept":
+                    if row.get("status") != "invited" or row.get("coordinator") == self.plugin.call:
+                        return
+                    if not self._perform(self._engine().accept_invite, sid):
+                        return
+                self.show_game(sid)
+            return
+        if not tab.startswith("game:") or sid != tab[5:]:
+            return
+        row = self._session(sid)
+        if row is None:
+            return
+        if command == "accept" and not (row["status"] == "invited" and
+                                         row.get("coordinator") != self.plugin.call):
+            return
+        if command == "start":
+            info = self._engine().registry.by_id(row["game_id"])
+            if not (row["status"] == "lobby" and row.get("coordinator") == self.plugin.call
+                    and not row.get("invited") and len(row.get("players", ())) >= info.min_players):
+                return
+        if command == "invite" and not (row["status"] == "lobby" and
+                                          row.get("coordinator") == self.plugin.call):
+            return
+        self.control(tab, command, None, "")
+
+    def key(self, e):
+        """Arrow/Tab navigation inside a focused canvas; menus remain accessible."""
+        if e.tab not in self.opened or getattr(e, "repeat", False):
+            return
+        actions = self.action_hitboxes.get(e.tab, ())
+        if not actions:
+            return
+        ids = [a["id"] for a in actions]
+        if e.key in ("Tab", "Right", "Down", "Left", "Up"):
+            current = self.action_focus.get(e.tab)
+            step = -1 if e.key in ("Left", "Up") or (e.key == "Tab" and e.shift) else 1
+            index = ids.index(current) if current in ids else (-1 if step > 0 else 0)
+            self.action_focus[e.tab] = ids[(index + step) % len(ids)]
+            self.plugin.refresh(e.tab)
+        elif e.key in ("Enter", "Space", " "):
+            action = next((a for a in actions if a["id"] == self.action_focus.get(e.tab)), None)
+            if action:
+                self._activate_canvas_action(e.tab, action)
+        elif e.key == "Escape":
+            self.action_focus.pop(e.tab, None)
+            self.plugin.refresh(e.tab)
+
     def paint(self, canvas):
         tab = canvas.tab
         if tab not in self.opened:
             return
+        self.action_hitboxes[tab] = []
         _arcade_backdrop(canvas)
         if tab == LOBBY:
             self._paint_lobby(canvas)
@@ -1249,6 +1449,14 @@ class NativeArcadeTabs:
                 canvas, w - 131, 26, self.plugin.call or "NO STATION", ARCADE["mint"]
             )
 
+        # New Game is the first branded CTA, and never triggers radio until
+        # the operator completes the native confirmation form.
+        if w >= 285:
+            self._canvas_button(
+                canvas, LOBBY, "new", "+  NEW GAME",
+                max(24, w - 174), 59, 150, 31,
+            )
+
         stats = (
             ("IN PLAY", len(active), ARCADE["mint"]),
             ("INVITATIONS", len(invites), ARCADE["amber"]),
@@ -1267,6 +1475,46 @@ class NativeArcadeTabs:
             canvas.font(24, bold=True)
             canvas.text(x + 14, y + 31, str(count))
         section_y = 94 + ((len(stats) + cols - 1) // cols) * 76 + 10
+        # Prioritize a received invitation or a playable turn *above* the
+        # catalog. A narrow Ragtime tab must never bury the one-tap action.
+        attention = next(
+            (r for r in sorted(sessions, key=self._attention_rank)
+             if not r.get("archived") and self._attention_rank(r) <= 1),
+            None,
+        )
+        if attention:
+            is_invite = self._attention_rank(attention) == 0
+            narrow = w < 425
+            alert_h = 116 if narrow else 79
+            accent = ARCADE["amber"] if is_invite else ARCADE["mint"]
+            _arcade_panel(canvas, 24, section_y, max(120, w - 48), alert_h,
+                          accent=accent, selected=True)
+            _arcade_eyebrow(
+                canvas, 40, section_y + 11,
+                "NEW GAME INVITATION" if is_invite else "READY FOR YOUR MOVE",
+                accent,
+            )
+            peer = ", ".join(self._other_stations(attention)) or "another station"
+            canvas.text_colour(ARCADE["text"])
+            canvas.font(14, bold=True)
+            limit = max(12, int((w - (223 if not narrow else 75)) / 7.3))
+            canvas.text(40, section_y + 32,
+                        (self._friendly_game(attention) + " · " + peer)[:limit])
+            if narrow:
+                self._canvas_button(
+                    canvas, LOBBY, "accept" if is_invite else "open",
+                    "ACCEPT INVITATION" if is_invite else "OPEN TABLE",
+                    40, section_y + 67, min(192, w - 80), 36,
+                    variant="primary", sid=attention["id"],
+                )
+            else:
+                self._canvas_button(
+                    canvas, LOBBY, "accept" if is_invite else "open",
+                    "ACCEPT INVITATION" if is_invite else "OPEN TABLE",
+                    w - 213, section_y + 24, 175, 37,
+                    variant="primary", sid=attention["id"],
+                )
+            section_y += alert_h + 13
         canvas.text_colour(ARCADE["text"])
         canvas.font(16, bold=True)
         canvas.text(24, section_y, "CHOOSE YOUR GAME")
@@ -1345,9 +1593,8 @@ class NativeArcadeTabs:
         next_table = next(
             (
                 r
-                for r in sessions
-                if not r.get("archived")
-                and (r["status"] == "invited" or r in turns or r in active)
+                for r in sorted(sessions, key=self._attention_rank)
+                if not r.get("archived") and self._attention_rank(r) <= 4
             ),
             None,
         )
@@ -1362,11 +1609,24 @@ class NativeArcadeTabs:
                 accent=_arcade_status_colour(next_table, self.plugin.call),
             )
             _arcade_eyebrow(
-                canvas, 39, preview_y + 10, "CONTINUE PLAYING", ARCADE["mint"]
+                canvas,
+                39,
+                preview_y + 10,
+                "ACCEPT INVITATION"
+                if self._attention_rank(next_table) == 0
+                else "YOUR TURN"
+                if self._attention_rank(next_table) == 1
+                else "CONTINUE PLAYING",
+                ARCADE["mint"],
             )
             canvas.text_colour(ARCADE["text"])
             canvas.font(14, bold=True)
-            canvas.text(39, preview_y + 29, next_table.get("game", "Game")[:28])
+            canvas.text(
+                39, preview_y + 29,
+                self._friendly_game(next_table)[
+                    : (max(10, int((w - 245) / 7.3)) if w >= 450 else 28)
+                ],
+            )
             _arcade_eyebrow(
                 canvas,
                 39,
@@ -1376,6 +1636,16 @@ class NativeArcadeTabs:
             self.home_session_hitboxes.append(
                 (24, preview_y, max(100, w - 48), 79, next_table["id"])
             )
+            if w >= 450 and not (attention and next_table["id"] == attention["id"]):
+                is_invite = self._attention_rank(next_table) == 0
+                self._canvas_button(
+                    canvas, LOBBY,
+                    "accept" if is_invite else "open",
+                    "ACCEPT INVITE" if is_invite else "OPEN TABLE",
+                    w - 189, preview_y + 24, 151, 36,
+                    variant="primary" if is_invite else "secondary",
+                    sid=next_table["id"],
+                )
 
     def _paint_game(self, canvas, row, tab):
         """Radio Arcade's game-room identity surrounding Ragtime's controls."""
@@ -1432,7 +1702,7 @@ class NativeArcadeTabs:
             )
         self.hitboxes.pop(tab, None)
         if row["status"] not in ("active", "finished"):
-            self._paint_waiting(canvas, row)
+            self._paint_waiting(canvas, row, tab)
             return
         game = info.key
         if game in NATIVE_GRIDS:
@@ -1446,13 +1716,15 @@ class NativeArcadeTabs:
         else:
             self._paint_game_summary(canvas, row, info)
 
-    def _paint_waiting(self, canvas, row):
+    def _paint_waiting(self, canvas, row, tab):
         width = canvas.width
         x, y, w = 24, 158, max(120, width - 48)
-        _arcade_panel(canvas, x, y, w, 149, accent=ARCADE["violet"])
+        _arcade_panel(canvas, x, y, w, 190, accent=ARCADE["violet"])
         title = (
-            "A CHALLENGER APPROACHES"
+            "INVITED BY " + str(row.get("coordinator") or "A STATION")
             if row["status"] == "invited"
+            else "WAITING FOR " + ", ".join(row.get("invited", [])[:2])
+            if row["status"] == "lobby" and row.get("invited")
             else "WAITING FOR STATIONS"
             if row["status"] == "lobby"
             else "CONNECTING THE TABLE"
@@ -1468,12 +1740,41 @@ class NativeArcadeTabs:
         canvas.text_colour(ARCADE["muted"])
         canvas.text(x + 19, y + 72, (players or "No other stations yet")[:57])
         if row["status"] == "invited":
-            prompt = "ACCEPT INVITATION in the toolbar to join this game."
+            prompt = "Accept this invitation to play together in Ragtime."
         elif row["status"] == "joining":
-            prompt = "Your acceptance is on the radio. Awaiting the dealer."
+            prompt = "Acceptance sent. Waiting for the other station."
+        elif row["status"] == "lobby" and row.get("invited"):
+            prompt = "Invitation sent via Ragtime. You can return to chat."
         else:
-            prompt = "Use INVITE / START in the toolbar when your table is ready."
+            prompt = "Invite a friend or start when everyone is ready."
         canvas.text(x + 19, y + 101, prompt[: max(20, int((w - 36) / 6))])
+        info = self._engine().registry.by_id(row["game_id"])
+        state = row["status"]
+        actions = []
+        if state == "invited" and row.get("coordinator") != self.plugin.call:
+            actions.append(("accept", "ACCEPT INVITATION", "primary"))
+        if state == "lobby" and row.get("coordinator") == self.plugin.call:
+            if len(row.get("players", ())) >= info.min_players and not row.get("invited"):
+                actions.append(("start", "START GAME", "primary"))
+            if (not row.get("hosted") and
+                    len(row.get("players", ())) + len(row.get("invited", ())) < info.max_players):
+                actions.append(("invite", "INVITE ANOTHER", "secondary" if actions else "primary"))
+        if info.key not in NATIVE_GAMES:
+            actions.append(("full", "OPEN FULL GAME", "secondary" if actions else "primary"))
+        available = max(0, w - 38)
+        if available < 120:
+            return  # The native action menu stays usable in very narrow tabs.
+        if len(actions) > 1 and available >= 345:
+            action_w = (available - 10) / 2
+            positioned = [(i * (action_w + 10), action_w, action)
+                          for i, action in enumerate(actions[:2])]
+        else:
+            positioned = [(0, min(194, available), actions[0])] if actions else []
+        for offset, action_w, (action_id, label, variant) in positioned:
+            self._canvas_button(
+                canvas, tab, action_id, label, x + 19 + offset, y + 136,
+                action_w, 38, variant=variant, sid=row["id"],
+            )
 
     def _paint_grid(self, canvas, row, tab, game):
         view = row.get("view") or {}
@@ -1751,7 +2052,8 @@ class NativeArcadeTabs:
         y = 150
         canvas.brush(ARCADE["raised"])
         canvas.pen(None)
-        canvas.rect(24, y, max(120, canvas.width - 48), 180, radius=10)
+        canvas.rect(24, y, max(120, canvas.width - 48),
+                    235 if canvas.height >= y + 239 else 180, radius=10)
         canvas.text_colour(ARCADE["text"])
         canvas.font(17, bold=True)
         canvas.text(42, y + 22, info.name)
@@ -1767,7 +2069,7 @@ class NativeArcadeTabs:
             canvas,
             42,
             y + 53,
-            "SPECIALIZED GAME CONTROLS  ·  OPEN FULL GAME IN TOOLBAR",
+            "SPECIALIZED GAME CONTROLS  ·  RADIO ARCADE",
             ARCADE["violet"],
         )
         for index, line in enumerate(guide_for(info.key)[:2]):
@@ -1780,6 +2082,10 @@ class NativeArcadeTabs:
                 y + 143,
                 "  ·  ".join(details)[: max(16, int((canvas.width - 85) / 6.8))],
             )
+        self._canvas_button(
+            canvas, "game:" + str(row["id"]), "full", "OPEN FULL GAME",
+            42, y + 181, min(196, canvas.width - 84), 39, sid=row["id"],
+        )
 
     def _session_for_hit(self, tab, hit):
         row = self._session(hit.get("sid"))
@@ -1794,8 +2100,34 @@ class NativeArcadeTabs:
         return row
 
     def pointer(self, e):
-        if e.what != "down" or e.button != "left":
+        if e.tab not in self.opened:
             return
+        if e.what in ("move", "leave"):
+            hovered = (self._canvas_target(e.tab, e.x, e.y)
+                       if e.what == "move" else None)
+            new_id = hovered["id"] if hovered else None
+            if self.action_hover.get(e.tab) != new_id:
+                self.action_hover[e.tab] = new_id
+                self.plugin.refresh(e.tab)
+            if e.what == "leave":
+                self.action_pressed.pop(e.tab, None)
+            return
+        if e.button != "left":
+            return
+        target = self._canvas_target(e.tab, e.x, e.y)
+        if e.what == "up":
+            pressed = self.action_pressed.pop(e.tab, None)
+            if pressed and target and target["id"] == pressed:
+                self._activate_canvas_action(e.tab, target)
+            return
+        if e.what != "down":
+            return
+        if target:
+            self.action_pressed[e.tab] = target["id"]
+            self.action_focus[e.tab] = target["id"]
+            self.plugin.refresh(e.tab)
+            return
+        self.action_pressed.pop(e.tab, None)
         if e.tab == LOBBY:
             for x, y, w, h, sid in self.home_session_hitboxes:
                 if x <= e.x <= x + w and y <= e.y <= y + h:

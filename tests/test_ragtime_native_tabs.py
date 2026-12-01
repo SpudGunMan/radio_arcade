@@ -76,7 +76,7 @@ class NativeTabTests(unittest.TestCase):
         pump(self.a, self.b)
 
     def _invite(self, game="tic-tac-toe"):
-        self.a.control("arcade", "new")
+        self.a.control("arcade", "actions", "new")
         pump(self.a, self.b)
         self.assertEqual(len(self.a.asks), 1)
         self.a.answer_ask({"peer": "K7ABC", "game": game})
@@ -86,15 +86,21 @@ class NativeTabTests(unittest.TestCase):
         self.assertIn("arcade", self.b.tabs)
         return sid
 
+    def _canvas_click(self, fake, tabs, tab, action, *, width=700, height=560):
+        fake.paint(tab, width=width, height=height)
+        button = next(a for a in tabs.action_hitboxes.get(tab, ()) if a["id"] == action)
+        x, y, w, h = button["rect"]
+        fake.pointer(tab, "down", x + w / 2, y + h / 2)
+        fake.pointer(tab, "up", x + w / 2, y + h / 2)
+        pump(self.a, self.b)
+
     def _accept(self, sid):
         self.b.control("arcade", "sessions", sid, "open")
         pump(self.a, self.b)
         self.assertIn("game:" + sid, self.b.tabs)
-        self.b.control("game:" + sid, "accept")
-        pump(self.a, self.b)
+        self._canvas_click(self.b, self.ab.tabs, "game:" + sid, "accept")
         if self.aa.engine.session(sid)["status"] == "lobby":
-            self.a.control("game:" + sid, "start")
-            pump(self.a, self.b)
+            self._canvas_click(self.a, self.aa.tabs, "game:" + sid, "start")
         self.assertEqual(self.aa.engine.session(sid)["status"], "active")
         self.assertEqual(self.ab.engine.session(sid)["status"], "active")
 
@@ -127,16 +133,15 @@ class NativeTabTests(unittest.TestCase):
         self._accept(sid)
         native = self.a.tabs["game:" + sid]
         self.assertNotIn("full", [c.get("id") for c in native["toolbar"]])
-        self.assertEqual(
-            self.a.find_control("arcade", "full")["label"], "Open full app"
-        )
+        actions = self.a.find_control("arcade", "actions")
+        self.assertIn("full", [item.get("id") for item in actions["items"]])
 
         # Specialized games clearly direct the operator to the full client.
         sid = self._invite("open-word-tiles")
         self._accept(sid)
         specialized = self.a.tabs["game:" + sid]
-        full = next(c for c in specialized["toolbar"] if c.get("id") == "full")
-        self.assertEqual(full["label"], "Open full game")
+        more = next(c for c in specialized["toolbar"] if c.get("id") == "more")
+        self.assertIn("full", [item.get("id") for item in more["items"]])
         self.assertTrue(
             any(
                 "OPEN FULL GAME" in op[3]
@@ -165,7 +170,7 @@ class NativeTabTests(unittest.TestCase):
         self._accept(sid)
         before = len(self.a.sent)
         self.a.paint("game:" + sid)
-        self.a.control("arcade", "refresh")
+        self.a.control("arcade", "actions", "refresh")
         pump(self.a, self.b)
         self.assertEqual(len(self.a.sent), before)
         self.assertEqual(self.a.errors, [])
@@ -192,7 +197,9 @@ class NativeTabTests(unittest.TestCase):
         self.assertIn(tab, self.a.tabs)
 
     def test_ragtime_notice_links_open_received_and_own_game_invites(self):
-        """PR #229's notice.opened carries the original App record bytes."""
+        """Legacy Ragtime notices still link to a game without card support."""
+        self.pa.has_cards = False
+        self.pb.has_cards = False
         sid = self._invite()
         tab = "game:" + sid
         self.assertNotIn(tab, self.b.tabs)
@@ -294,6 +301,113 @@ class NativeTabTests(unittest.TestCase):
         pump(self.a, self.b)
         self.assertIn("game:" + sid, self.b.tabs)
         self.assertEqual(self.b.errors, [])
+
+    def test_new_game_form_explains_inviting_and_never_promises_solo_play(self):
+        self.a.control("arcade", "actions", "new")
+        pump(self.a, self.b)
+        form = self.a.asks[-1]
+        self.assertEqual(form.params["ok"], "Start or invite")
+        self.assertEqual(form.field("peer")["label"], "Friend's callsign")
+        self.assertIn("accept from chat", form.text)
+        self.a.answer_ask(None)
+        pump(self.a, self.b)
+        self.assertFalse(self.a.sent)
+
+    def test_specialized_full_game_handoff_selects_requested_match(self):
+        self.a.invoke_menu("game:open-word-tiles", "K7ABC")
+        pump(self.a, self.b)
+        sid = self.aa.engine.sessions()[0]["id"]
+        self.aa.tabs.show_game(sid)
+        pump(self.a, self.b)
+        more = self.a.find_control("game:" + sid, "more")
+        self.assertIn("full", [item.get("id") for item in more["items"]])
+        requested = []
+        original = self.aa.raise_full_window
+        try:
+            self.aa.raise_full_window = lambda selected=None: requested.append(selected)
+            self._canvas_click(self.a, self.aa.tabs, "game:" + sid, "full")
+            pump(self.a, self.b)
+        finally:
+            self.aa.raise_full_window = original
+        self.assertEqual(requested, [sid])
+
+    def test_parallel_games_have_distinguishable_tabs_and_compact_table_rows(self):
+        first = self._invite()
+        self._accept(first)
+        self.a.invoke_menu("game:tic-tac-toe", "K7ABC")
+        pump(self.a, self.b)
+        second = next(
+            row["id"] for row in self.aa.engine.sessions() if row["id"] != first
+        )
+        self.aa.tabs.show_game(second)
+        pump(self.a, self.b)
+        for sid in (first, second):
+            tab = "game:" + sid
+            self.assertIn("Tic-tac-toe", self.a.tabs[tab]["title"])
+            self.assertIn("#" + sid[-4:], self.a.tabs[tab]["title"])
+        self.assertNotEqual(
+            self.a.tabs["game:" + first]["title"],
+            self.a.tabs["game:" + second]["title"],
+        )
+        table = self.a.find_control("arcade", "sessions")
+        self.assertEqual(
+            [col["label"] for col in table["columns"]], ["GAME TABLE · STATUS"]
+        )
+        self.assertEqual(len(table["rows"]), 2)
+        for row in table["rows"]:
+            self.assertEqual(len(row["cells"]), 1)
+            self.assertIn("#" + row["id"][-4:], row["cells"][0])
+        side_text = [
+            c["label"] for c in self.a.tabs["game:" + first]["side"]
+            if c.get("kind") == "label"
+        ]
+        self.assertIn("GAME PROGRESS", side_text)
+        self.assertFalse(any(first in s for s in side_text))
+
+    def test_incoming_invite_is_raised_above_games_waiting_for_your_turn(self):
+        existing = self._invite()
+        self._accept(existing)
+        self.assertEqual(
+            self.aa.engine.session(existing)["current_player"], "AG7SU"
+        )
+        self.b.invoke_menu("game:connect-four", "AG7SU")
+        pump(self.a, self.b)
+        received = next(
+            row for row in self.aa.engine.sessions()
+            if row["status"] == "invited"
+            and row.get("coordinator") == "K7ABC"
+        )
+        self.assertEqual(self.aa.tabs._visible_sessions()[0]["id"], received["id"])
+        self.aa.tabs.selected = None
+        self.aa.tabs.changed()
+        pump(self.a, self.b)
+        self.assertEqual(self.aa.tabs.selected, received["id"])
+        table = self.a.find_control("arcade", "sessions")
+        self.assertEqual(table["rows"][0]["id"], received["id"])
+        table_actions = self.a.find_control("arcade", "table-actions")
+        self.assertIn("accept", [item.get("id") for item in table_actions["items"]])
+        self.a.control("arcade", "table-actions", "accept")
+        pump(self.a, self.b)
+        self.assertIn(
+            self.aa.engine.session(received["id"])["status"], ("joining", "active")
+        )
+
+    def test_pending_table_copy_distinguishes_sent_and_received_invitations(self):
+        sid = self._invite()
+        self.ab.tabs.show_game(sid)
+        pump(self.a, self.b)
+        sent = [
+            op[3] for op in self.a.paint("game:" + sid, width=900, height=540)
+            if op[0] == "text"
+        ]
+        received = [
+            op[3] for op in self.b.paint("game:" + sid, width=900, height=540)
+            if op[0] == "text"
+        ]
+        self.assertIn("WAITING FOR K7ABC", sent)
+        self.assertIn("INVITED BY AG7SU", received)
+        self.assertTrue(any("return to chat" in item for item in sent))
+        self.assertTrue(any("ACCEPT INVITATION" in item for item in received))
 
     def test_lobby_dashboard_library_and_quick_start(self):
         layout = self.a.tabs["arcade"]
@@ -520,8 +634,69 @@ class NativeTabTests(unittest.TestCase):
             )
         )
 
+    def test_new_game_cta_hover_keyboard_and_release_outside(self):
+        ops = self.a.paint("arcade", width=620, height=560)
+        self.assertIn("+  NEW GAME", [op[3] for op in ops if op[0] == "text"])
+        self.assertTrue(self.a.tabs["arcade"]["canvas"]["hover"])
+        self.assertTrue(self.a.tabs["arcade"]["canvas"]["keys"])
+        action = next(a for a in self.aa.tabs.action_hitboxes["arcade"] if a["id"] == "new")
+        x, y, w, h = action["rect"]
+        self.assertLessEqual(x + w, 620)
+        self.assertLessEqual(y + h, 560)
+        before = len(self.a.sent)
+        self.a.pointer("arcade", "move", x + w / 2, y + h / 2)
+        pump(self.a, self.b)
+        self.assertEqual(self.aa.tabs.action_hover["arcade"], "new")
+        self.assertEqual(len(self.a.sent), before)
+        self.a.pointer("arcade", "down", x + 3, y + 3)
+        self.a.pointer("arcade", "up", 10, 10)
+        pump(self.a, self.b)
+        self.assertEqual(self.a.asks, [])
+        self.a.key("arcade", "Tab")
+        self.a.key("arcade", "Enter")
+        pump(self.a, self.b)
+        self.assertEqual(len(self.a.asks), 1)
+        self.a.cancel_ask()
+        pump(self.a, self.b)
+        self.assertEqual(len(self.a.sent), before)
+
+    def test_lobby_prioritizes_incoming_invitation_above_game_library(self):
+        sid = self._invite()
+        ops = self.b.paint("arcade", width=500, height=650)
+        words = [op[3] for op in ops if op[0] == "text"]
+        self.assertIn("NEW GAME INVITATION", words)
+        self.assertIn("ACCEPT INVITATION", words)
+        action = next(a for a in self.ab.tabs.action_hitboxes["arcade"]
+                      if a["id"] == "accept" and a["sid"] == sid)
+        self.assertLessEqual(action["rect"][1] + action["rect"][3], 350)
+        self.assertLessEqual(action["rect"][0] + action["rect"][2], 500)
+        self._canvas_click(self.b, self.ab.tabs, "arcade", "accept",
+                           width=500, height=650)
+        self.assertIn("game:" + sid, self.b.tabs)
+        self.assertNotEqual(self.ab.engine.session(sid)["status"], "invited")
+
+    def test_branded_invitation_and_native_more_fallback(self):
+        sid = self._invite()
+        tab = "game:" + sid
+        self.ab.tabs.show_game(sid)
+        pump(self.a, self.b)
+        ops = self.b.paint(tab, width=510, height=500)
+        self.assertIn("ACCEPT INVITATION", [op[3] for op in ops if op[0] == "text"])
+        actions = self.ab.tabs.action_hitboxes[tab]
+        self.assertIn("accept", [a["id"] for a in actions])
+        more = self.b.find_control(tab, "more")
+        self.assertIn("accept", [item.get("id") for item in more["items"]])
+        self._canvas_click(self.b, self.ab.tabs, tab, "accept", width=510, height=500)
+        self.assertNotEqual(self.ab.engine.session(sid)["status"], "invited")
+        before = len(self.b.sent)
+        # Stale hitboxes or a second click must not send a second acceptance.
+        self.b.pointer(tab, "down", 55, 310)
+        self.b.pointer(tab, "up", 55, 310)
+        pump(self.a, self.b)
+        self.assertEqual(len(self.b.sent), before)
+
     def test_cancel_new_game_form_does_not_transmit(self):
-        self.a.control("arcade", "new")
+        self.a.control("arcade", "actions", "new")
         pump(self.a, self.b)
         self.a.cancel_ask()
         pump(self.a, self.b)

@@ -37,8 +37,11 @@ tests reject an out-of-sync source plugin. An optional terminal installer is
 also available at `integrations/ragtime/install.py`.
 For a no-RF two-station test with native tabs, run
 `python3 scripts/ragtime_two_station.py start --native-tabs` (two Ragtime
-windows). Omit `--native-tabs` for the original four-window layout. Use `stop`
-when done. See
+windows). Omit `--native-tabs` for the original four-window layout. The
+Ragtime chat-card integration uses local invitation and game-state cards;
+**Open game** is navigation only, while **Accept** sends the expected game
+invitation-acceptance App packet after an explicit click. Older Ragtime builds
+fall back to text notes. Use `stop` when done. See
 [`integrations/ragtime/README.md`](integrations/ragtime/README.md) for
 limitations, deployment, and no-RF testing.
 

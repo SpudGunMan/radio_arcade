@@ -9,9 +9,10 @@ invitation and history views, and quick-start game cards. Each session has its
 own tab with a consistent overview, move history, table chat, how-to-play guide,
 and contextual actions. Tic-tac-toe, Connect Four, Nim, Hexxagon and Signal
 Siege have playable native boards and controls. More specialized games use
-**Full UI** to open the existing Qt desktop window or localhost browser
-interface. Old Ragtime builds without plugin tabs fall back to that same
-desktop/browser frontend. All views share the existing v6 game engine; the
+**Open full game** to launch the existing Qt desktop window or localhost
+browser interface. The lobby also retains **Open full app** for the complete
+standalone experience. Old Ragtime builds without plugin tabs fall back to
+that same desktop/browser frontend. All views share the existing v6 game engine; the
 plugin never opens Data2G itself. The native canvas deliberately retains
 Radio Arcade's midnight-blue arena, mint/violet/amber visual identity, branded
 game cards and turn banners, while Ragtime renders its own tabs, menus, lists
@@ -24,8 +25,20 @@ This works for both our own sent invitations and ones received from another
 station. If the notice describes a game we don't have locally (or its App
 record can't identify a game safely), the click opens the lobby instead.
 The action only navigates the UI: it doesn't accept an invitation, create
-a session, or transmit. Ragtime's Python SDK **1.4.0** is bundled with
-source installs and ZIP releases, so no separate SDK installation is needed.
+a session, or transmit.
+
+**Ragtime PR #231 (chat cards):** On Ragtime builds that answer cards=true,
+Radio Arcade puts invitations and game state into native chat cards. An
+invitation offers **Accept** and **Open game**. The game card updates in place
+as the table starts and moves, with a clear **Your turn** / opponent-turn
+status and an **Open game** action. Clicking the picture or Open game only
+opens the local game tab. Clicking Accept is an explicit operator action that
+sends the normal Radio Arcade ACCEPT App packet; it does not send a chat line.
+Cards are station-local and consume no airtime. The current game protocol has
+no decline-invitation action, so the card does not offer a misleading Decline
+button. Older Ragtime builds that don't advertise cards retain the plain
+chat.note fallback. Ragtime's Python SDK **1.6.0** is bundled with source
+installs and ZIP releases, so no separate SDK installation is needed.
 
 ## Install from a source checkout (Ragtime's intended workflow)
 
@@ -190,6 +203,17 @@ The tests pair two `FakeRagtime` stations to exchange invitations, moves,
 ACKs, and chat without a rig, audio device, or Data2G host. A smoke test of
 an installed plugin may also exercise its JSON-RPC hello and shutdown over
 pipes. A real-radio field test remains separate and opt-in.
+
+## Branded native-tab actions
+
+The Radio Arcade canvas paints its own mint primary and violet secondary
+actions for **New game**, incoming invitations, **Start game**, additional
+players, and the deliberate **Open full game** handoff. An invitation or
+playable turn gets a prominent action above the game library. Canvas actions
+activate on mouse release inside the button; hover, focus, and disabled/game
+state are handled by the plugin, with a fresh session validation on activation.
+For keyboard-only use, the same commands remain in Ragtime's native **Actions**,
+**Table actions**, and **More** menus. Ragtime itself is not modified.
 
 ## Capabilities
 

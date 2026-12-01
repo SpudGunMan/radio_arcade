@@ -1455,8 +1455,13 @@ class ArcadeWindow(QMainWindow):
         self.chat_toggle.setVisible(not compact)
         self.focus_toggle.setVisible(not compact)
         self.tx_toggle.setVisible(not practice or compact)
-        self.tx_toggle.setText("NO RF" if practice else "TX ENABLED" if self.settings.tx_enabled else "TX DISABLED")
-        self.tx_toggle.setEnabled(not practice)
+        ragtime_hosted = getattr(self, "ragtime_managed_tx", False)
+        self.tx_toggle.setText(
+            "TX VIA RAGTIME" if ragtime_hosted
+            else "NO RF" if practice
+            else "TX ENABLED" if self.settings.tx_enabled else "TX DISABLED"
+        )
+        self.tx_toggle.setEnabled(not practice and not ragtime_hosted)
         self.tx_toggle.blockSignals(True)
         self.tx_toggle.setChecked(not practice and self.settings.tx_enabled)
         self.tx_toggle.blockSignals(False)
@@ -2178,6 +2183,15 @@ class ArcadeWindow(QMainWindow):
 
     @Slot(bool)
     def _set_tx_enabled(self, enabled: bool):
+        if getattr(self, "ragtime_managed_tx", False):
+            # Embedded Arcade uses Ragtime's RF controls. Do not persist an
+            # independent TX setting from its full-screen game interface.
+            self.tx_toggle.blockSignals(True)
+            self.tx_toggle.setChecked(bool(self.settings.tx_enabled))
+            self.tx_toggle.blockSignals(False)
+            self.tx_toggle.setText("TX VIA RAGTIME")
+            self.tx_toggle.setEnabled(False)
+            return
         if self.settings.transport == "practice":
             enabled = True
         self.settings.tx_enabled = enabled
@@ -2502,8 +2516,12 @@ class ArcadeWindow(QMainWindow):
         elif event.name == "tx_state":
             self.tx_toggle.blockSignals(True)
             self.tx_toggle.setChecked(bool(event.data.get("enabled")))
-            self.tx_toggle.setText("NO RF" if self.settings.transport == "practice" else "TX ENABLED" if event.data.get("enabled") else "TX DISABLED")
             self.tx_toggle.blockSignals(False)
+            if getattr(self, "ragtime_managed_tx", False):
+                self.tx_toggle.setText("TX VIA RAGTIME")
+                self.tx_toggle.setEnabled(False)
+            else:
+                self.tx_toggle.setText("NO RF" if self.settings.transport == "practice" else "TX ENABLED" if event.data.get("enabled") else "TX DISABLED")
         if self.settings.sound_enabled and (event.name == "invitation" or
                 (event.name == "session_updated" and event.data.get("committed") and
                  event.data["session"].get("current_player") == self.settings.callsign)):
