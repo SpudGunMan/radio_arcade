@@ -542,7 +542,8 @@ class RagtimeArcade:
         try:
             row = self.engine.session(sid)
         except (KeyError, ValueError):
-            self._turn_notice_state.pop(str(sid), None)
+            with self._turn_notice_lock:
+                self._turn_notice_state.pop(str(sid), None)
             return
         with self._turn_notice_lock:
             self._turn_notice_state[str(sid)] = (
