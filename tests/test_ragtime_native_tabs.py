@@ -3,7 +3,7 @@
 import tempfile
 import unittest
 
-from radio_arcade.ragtime_tabs import ARCADE, _arcade_fit, grid_action, grid_geometry
+from radio_arcade.ragtime_tabs import (ARCADE, HEX_BOARD_TOP, HEX_GUIDE_Y, _arcade_fit, grid_action, grid_geometry, hex_geometry)
 from radio_arcade.ragtime_integration import RagtimeArcade, fragment, MAX_FRAME
 from radio_arcade.wire import Packet, Kind, encode, encode_compact
 
@@ -675,6 +675,42 @@ class NativeTabTests(unittest.TestCase):
             self.assertEqual(row["revision"], 1)
             self.assertEqual(row["view"]["piles"], [1, 1, 5, 7])
         self.assertEqual(self.a.errors, [])
+
+    def test_hexxagon_guidance_never_overlaps_status_banner(self):
+        sid = self._invite("hexxagon")
+        self._accept(sid)
+        tab = "game:" + sid
+        # Regression for the reported 1477px-wide screenshot: the banner
+        # extends down to y=122, so text starting at y=116 crossed its border.
+        for height in (166, 235, 520, 750):
+            ops = self.a.paint(tab, width=1477, height=height)
+            hints = [op for op in ops if op[0] == "text" and (
+                "Select a piece" in op[3] or "Expand the game area" in op[3])]
+            self.assertEqual(len(hints), 1, (height, hints))
+            self.assertEqual(hints[0][2], HEX_GUIDE_Y)
+            self.assertGreaterEqual(hints[0][2], 122 + 10)
+            hit = self.aa.tabs.hitboxes.get(tab)
+            if height < 250:
+                self.assertIsNone(hit)
+                self.assertIn("Expand the game area", hints[0][3])
+            else:
+                self.assertEqual(hit["kind"], "hex")
+                centres, radius = hit["centres"], hit["radius"]
+                self.assertGreaterEqual(min(y - radius for _, y in centres.values()), HEX_BOARD_TOP - .1)
+                self.assertLessEqual(max(y + radius for _, y in centres.values()), height - 22 + .1)
+
+    def test_nim_guidance_and_tiny_canvas_do_not_overlap_banner(self):
+        sid = self._invite("nim")
+        self._accept(sid)
+        tab = "game:" + sid
+        for height in (166, 290, 560):
+            ops = self.a.paint(tab, width=750, height=height)
+            hints = [op for op in ops if op[0] == "text" and (
+                "Select a pile" in op[3] or "Expand the game area" in op[3])]
+            self.assertEqual(len(hints), 1)
+            self.assertEqual(hints[0][2], HEX_GUIDE_Y)
+            self.assertGreater(hints[0][2], 122)
+            self.assertEqual(self.aa.tabs.hitboxes.get(tab) is None, height < 330)
 
     def test_native_hexxagon_board_selects_and_moves(self):
         sid = self._invite("hexxagon")

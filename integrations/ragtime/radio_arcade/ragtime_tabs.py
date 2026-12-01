@@ -250,9 +250,20 @@ def grid_action(game, view, geometry, x, y):
     return None
 
 
+HEX_GUIDE_Y = 137  # Status banner spans y=87..122; instructions go below.
+HEX_BOARD_TOP = 169  # Reserve a full line of readable guidance before the board.
+
+
 def hex_geometry(width, height, cells):
-    """Map axial Hexxagon coordinates to a centered set of hex hit targets."""
-    if width <= 0 or height <= 0 or not cells:
+    """Fit Hexxagon's clickable board *below* the banner and instructions.
+
+    Height can be extremely small if Ragtime's other panes are expanded.
+    Never draw hit targets across the status/guide region or below the view.
+    Replay passes a height reduced by its local playback strip.
+    """
+    footer = 22
+    board_bottom = height - footer
+    if width <= 80 or board_bottom - HEX_BOARD_TOP < 40 or not cells:
         return {}, 0.0
     points = {
         int(cell["id"]): (sqrt(3) * (cell["q"] + cell["r"] / 2), 1.5 * cell["r"])
@@ -263,11 +274,13 @@ def hex_geometry(width, height, cells):
     min_y = min(y for _, y in points.values())
     max_y = max(y for _, y in points.values())
     radius = min(
-        (width - 64) / (max_x - min_x + 2), (height - 178) / (max_y - min_y + 2), 27.0
+        (width - 64) / (max_x - min_x + 2),
+        (board_bottom - HEX_BOARD_TOP) / (max_y - min_y + 2),
+        27.0,
     )
     if radius < 5:
         return {}, 0.0
-    mid_x, mid_y = width / 2, 145 + max(0, height - 310) / 2
+    mid_x, mid_y = width / 2, (HEX_BOARD_TOP + board_bottom) / 2
     centres = {
         cell_id: (
             mid_x + (x - (min_x + max_x) / 2) * radius,
@@ -2206,7 +2219,16 @@ class NativeArcadeTabs:
         if len(piles) != 4:
             return
         width, height = canvas.width, canvas.height
-        margin, top, bottom = 44, 155, height - (145 if row.get("_replay") else 58)
+        if height < 330:
+            self.hitboxes.pop(tab, None)
+            if height > HEX_GUIDE_Y + 16:
+                canvas.text_colour(ARCADE["muted"])
+                canvas.font(15)
+                canvas.text(24, HEX_GUIDE_Y,
+                            _arcade_fit("Expand the game area to see the Nim piles.",
+                                        width - 48, 15))
+            return
+        margin, top, bottom = 44, 183, height - (145 if row.get("_replay") else 58)
         col_w = max(1, (width - 2 * margin) / 4)
         max_pile = max(1, max(piles))
         gap = min(25.0, max(12.0, (bottom - top) / (max_pile + 1)))
@@ -2253,7 +2275,7 @@ class NativeArcadeTabs:
             canvas.font(13, bold=True)
             canvas.text(
                 width / 2,
-                116,
+                HEX_GUIDE_Y,
                 "Pile %d selected  ·  Choose how many stones to take below"
                 % (selected + 1),
                 anchor="n",
@@ -2261,7 +2283,7 @@ class NativeArcadeTabs:
         else:
             canvas.text_colour(ARCADE["muted"])
             canvas.font(15)
-            canvas.text(width / 2, 116, "Select a pile to make your move", anchor="n")
+            canvas.text(width / 2, HEX_GUIDE_Y, "Select a pile to make your move", anchor="n")
 
     def _paint_hex(self, canvas, row, tab):
         view = row.get("view") or {}
@@ -2269,9 +2291,15 @@ class NativeArcadeTabs:
         centres, radius = hex_geometry(canvas.width,
                                        canvas.height - (85 if row.get("_replay") else 0), cells)
         if not centres:
-            canvas.text_colour(ARCADE["muted"])
-            canvas.font(14)
-            canvas.text(24, 135, "Expand the tab to see the board.")
+            # A short canvas can show the heading and banner, but not safely
+            # accommodate a clickable hex board. Avoid stale click targets.
+            self.hitboxes.pop(tab, None)
+            if canvas.height > HEX_GUIDE_Y + 16:
+                canvas.text_colour(ARCADE["muted"])
+                canvas.font(15)
+                canvas.text(24, HEX_GUIDE_Y,
+                            _arcade_fit("Expand the game area to see the Hexxagon board.",
+                                        canvas.width - 48, 15))
             return
         selected = self.hex_source.get(tab)
         legal = [tuple(move) for move in view.get("legal_moves", [])]
@@ -2290,7 +2318,8 @@ class NativeArcadeTabs:
             scores.get(self.plugin.call, 0),
             sum(scores.values()) - scores.get(self.plugin.call, 0),
         )
-        canvas.text(24, 116, _arcade_fit(guide, canvas.width - 48, 15))
+        canvas.text(24, HEX_GUIDE_Y,
+                    _arcade_fit(guide, canvas.width - 48, 15))
         for cell in cells:
             cell_id = cell["id"]
             cx, cy = centres[cell_id]
