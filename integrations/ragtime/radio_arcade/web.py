@@ -266,6 +266,12 @@ class WebController:
             game = engine.registry.by_id(engine.session(sid)["game_id"])
             if not self.settings.can_offer_game(game.key):
                 raise ValueError(f"Enable Experimental games in settings to invite players to {game.name}.")
+        if name == "preview_wayfarer":
+            if not isinstance(data.get("text", ""), str) or len(data.get("text", "")) > 256:
+                raise ValueError("invalid Wayfarer preview command")
+            return {"ok": True, "preview": engine.preview_wayfarer(sid, data.get("text", ""))}
+        if name == "wayfarer_journal":
+            return {"ok": True, "journal": engine.wayfarer_journal(sid)}
         if name == "preview_shot":
             row = engine.session(sid)
             game = engine.registry.by_id(row["game_id"])

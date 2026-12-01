@@ -2614,60 +2614,79 @@ class NativeArcadeTabs:
         self.plugin.refresh(tab)
 
     def _paint_wayfarer(self, canvas, row, tab):
-        """Native Ragtime adventure: append commands locally, send once."""
-        from .games.wayfarer import room, step, DIRECTIONS
+        """Native Ragtime explorer: deterministic local simulation + one RF commit."""
+        from .games.wayfarer import ACTION_NAMES
+        from textwrap import wrap
         view = row["view"]
         draft = self.wayfarer_drafts.get(tab)
         if draft is None or draft["revision"] != row.get("revision"):
-            draft = {"revision": row.get("revision"), "actions": []}
+            draft = {"revision": row.get("revision"), "actions": [], "error": ""}
             self.wayfarer_drafts[tab] = draft
         actions = draft["actions"]
         active = (row["status"] == "active" and row.get("current_player") == self.plugin.call
                   and not row.get("pending_action") and not row.get("resync_pending"))
-        pos = view["location"]
-        for action in actions:
-            if action < 4:
-                pos = step(pos, action)
-        seed = int(view["seed"], 16)
-        room_name, relic = room(seed, pos)
-        for i, line in enumerate(view["lines"]):
-            canvas.text_colour(ARCADE["text"])
-            canvas.font(12, bold=(i == 0))
-            canvas.text(20, 137+i*20, line[:int(max(26, (canvas.width-35)//7))])
-        formatted = " ".join((*DIRECTIONS, "search")[action].upper() for action in actions)
-        canvas.text_colour(ARCADE["mint"])
+        preview = None
+        if row["status"] == "active":
+            try:
+                game = self._engine().registry.by_id(row["game_id"])
+                state = game.decode_state(row["state"])
+                preview = game.preview_expedition(state, tuple(row["players"]),
+                                                   row["current_player"], bytes(actions))
+            except ValueError as exc:
+                draft["error"] = str(exc)
+        canvas.text_colour(ARCADE["text"])
         canvas.font(13, bold=True)
-        draft_title = "DRAFT (%d/8): %s" % (len(actions), formatted or "empty")
-        canvas.text(20, 207, draft_title[:int(max(28,(canvas.width-30)//7))])
-        canvas.text_colour(ARCADE["muted"])
+        canvas.text(20, 134, view["lines"][0][:int(max(25, canvas.width / 7))])
         canvas.font(12)
-        relic_hint = "relic" if relic and pos not in view["claimed_rooms"] else "explored"
-        canvas.text(20, 227, "Preview: %s · (%d,%d) · %s" %
-                    (room_name.title(), pos%16+1, pos//16+1, relic_hint))
+        description = preview["description"] if preview else view.get("description", "")
+        max_chars = max(24, int((canvas.width - 45) / 7))
+        for i, line in enumerate(wrap(description, max_chars)[:4]):
+            canvas.text(20, 155 + i * 17, line)
+        canvas.text_colour(ARCADE["muted"])
+        canvas.font(11)
+        canvas.text(20, 224, view["lines"][2][:max_chars])
+        inventory = ", ".join(preview["inventory"] if preview else view.get("inventory", [])) or "empty"
+        canvas.text(20, 240, "Inventory: " + inventory[:max_chars-12])
+        journal = view.get("journal", {})
+        canvas.text(20, 256, "Local journal: %d inspected · %d confirmed · 0 RF for drafts" %
+                    (journal.get("explored", 0), journal.get("confirmed", 0)))
+        formatted = " ".join(ACTION_NAMES[action].upper() for action in actions)
+        canvas.text_colour(ARCADE["mint"])
+        canvas.font(12, bold=True)
+        canvas.text(20, 276, ("DRAFT %d/8: %s" % (len(actions), formatted or "empty"))[:max_chars])
+        if draft.get("error"):
+            canvas.text_colour(ARCADE["amber"])
+            canvas.font(11)
+            canvas.text(20, 293, draft["error"][:max_chars])
         options = [("north", "NORTH"), ("east", "EAST"), ("south", "SOUTH"),
-                   ("west", "WEST"), ("search", "SEARCH"), ("undo", "UNDO"),
-                   ("clear", "CLEAR"), ("send", "TRANSMIT")]
+                   ("west", "WEST"), ("search", "SEARCH"), ("take", "TAKE SIGIL"),
+                   ("answer north", "ANSWER N"), ("answer east", "ANSWER E"),
+                   ("answer south", "ANSWER S"), ("answer west", "ANSWER W"),
+                   ("undo", "UNDO"), ("clear", "CLEAR"), ("send", "TRANSMIT")]
         rects = []
         columns = 4 if canvas.width >= 420 else 3
-        width = max(68, (canvas.width-40)/columns)
+        width = max(68, (canvas.width - 40) / columns)
+        obj = preview.get("object") if preview else view.get("object")
         for i, (command, label) in enumerate(options):
-            x = 20 + (i%columns)*width
-            y = 251 + (i//columns)*34
-            enabled = active and (len(actions) < 8 if command in (*DIRECTIONS, "search")
-                                  else bool(actions))
+            x = 20 + (i % columns) * width
+            y = 315 + (i // columns) * 34
+            interactive = command in (*("north", "east", "south", "west", "search"), "take") or command.startswith("answer ")
+            enabled = active and (len(actions) < 8 if interactive else bool(actions))
+            if command == "take": enabled = enabled and obj == "sigil"
+            if command.startswith("answer "): enabled = enabled and obj == "vault" and bool(preview and preview["inventory"])
+            if command == "send": enabled = enabled and not draft.get("error")
             canvas.brush(ARCADE["raised"])
             canvas.pen(ARCADE["muted"], 1)
             canvas.rect(x+2, y+2, width-4, 29, radius=5)
             canvas.text_colour(ARCADE["text"] if enabled else ARCADE["muted"])
             canvas.font(11, bold=(command == "send"))
             canvas.text(x+9, y+10, label)
-            if enabled:
-                rects.append((x,y,width,33,command))
+            if enabled: rects.append((x, y, width, 33, command))
         self.hitboxes[tab] = dict(kind="wayfarer", sid=row["id"],
                                  revision=row.get("revision"), rects=rects)
 
     def _wayfarer_action(self, tab, row, command):
-        from .games.wayfarer import DIRECTIONS, step
+        from .games.wayfarer import DIRECTIONS, ACTION_NAMES
         draft = self.wayfarer_drafts.get(tab)
         if draft is None or draft["revision"] != row.get("revision"):
             return
@@ -2676,24 +2695,30 @@ class NativeArcadeTabs:
             return
         actions = draft["actions"]
         if command == "send":
-            if actions and self._perform(self._engine().legal_action, row["id"], bytes(actions)):
+            if actions and not draft.get("error") and self._perform(self._engine().legal_action, row["id"], bytes(actions)):
                 actions.clear()
         elif command == "clear":
-            actions.clear()
+            actions.clear(); draft["error"] = ""
         elif command == "undo":
             if actions: actions.pop()
-        elif command in (*DIRECTIONS, "search") and len(actions) < 8:
-            if command in DIRECTIONS:
-                pos = row["view"]["location"]
-                try:
-                    for action in actions:
-                        if action < 4: pos = step(pos, action)
-                    step(pos, DIRECTIONS.index(command))
-                except ValueError:
-                    return
-                actions.append(DIRECTIONS.index(command))
+            draft["error"] = ""
+        else:
+            if len(actions) >= 8: return
+            if command in DIRECTIONS: code = DIRECTIONS.index(command)
+            elif command == "search": code = 4
+            elif command == "take": code = 5
+            elif command.startswith("answer ") and command[7:] in DIRECTIONS:
+                code = 6 + DIRECTIONS.index(command[7:])
+            else: return
+            proposed = actions + [code]
+            try:
+                # Only records visited rooms in local SQLite. No KISS/Ragtime TX.
+                self._engine().preview_wayfarer(row["id"], ", ".join(ACTION_NAMES[i] for i in proposed))
+            except ValueError as exc:
+                draft["error"] = str(exc)
             else:
-                actions.append(4)
+                actions.append(code)
+                draft["error"] = ""
         self.plugin.refresh(tab)
 
     def _paint_table_game(self, canvas, row, tab):

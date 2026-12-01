@@ -180,6 +180,36 @@ class ArcadeService:
                 result.append(view)
             return sorted(result, key=lambda item: item.get("updated", 0), reverse=True)
 
+    def preview_wayfarer(self, session_id: str | int, commands: str) -> dict[str, Any]:
+        """Preview and journal a route locally; no radio packets are emitted."""
+        from .games.wayfarer import parse_expedition
+        sid = self._sid(session_id)
+        with self._lock:
+            row = self._sessions[sid]
+            if row["game_id"] != 18 or row["state"] is None or row["status"] != "active":
+                raise ValueError("expected an active Wayfarer table")
+            if self.observer_mode or self.callsign not in row["players"]:
+                raise ValueError("only a participating player can write a local journal")
+            game = self.registry.by_id(18)
+            players = tuple(row["players"])
+            state = game.decode_state(row["state"])
+            action = parse_expedition(commands)
+            actor = self.callsign
+            if action and game.current_player(state, players) != actor:
+                raise ValueError("wait for your turn before drafting an expedition")
+            result = game.preview_expedition(state, players, actor, action)
+            self.store.record_wayfarer_visits(sid, self.callsign, result["visited"])
+            result["journal"] = self.store.wayfarer_journal(sid, self.callsign)
+            return result
+
+    def wayfarer_journal(self, session_id: str | int) -> dict[str, Any]:
+        sid = self._sid(session_id)
+        with self._lock:
+            row = self._sessions[sid]
+            if row["game_id"] != 18 or self.callsign not in row["players"]:
+                raise ValueError("no personal Wayfarer journal for this session")
+        return self.store.wayfarer_journal(sid, self.callsign)
+
     def _private_game_view_data(self, sid):
         return self.store.load_private_game_data(sid)
 
@@ -206,6 +236,11 @@ class ArcadeService:
                     if own_word else None)
             state = game.decode_state(row["state"]) if row["state"] is not None else None
             result["view"] = game.view_model(state, tuple(row["players"])) if state is not None else None
+            if (game.key == "wayfarer" and state is not None and self.callsign in row["players"]
+                    and not self.observer_mode):
+                own_position = state["positions"][row["players"].index(self.callsign)]
+                self.store.record_wayfarer_visits(sid, self.callsign, [own_position], confirmed=True)
+                result["view"]["journal"] = self.store.wayfarer_journal(sid, self.callsign)
             result["current_player"] = game.current_player(state, tuple(row["players"])) if state is not None else None
             if row["game_id"] in (12, 13):
                 private = self._private_game_view_data(sid)

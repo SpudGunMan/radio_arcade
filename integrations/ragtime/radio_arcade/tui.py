@@ -860,8 +860,8 @@ class ArcadeTUI(App):
                                 (self.settings.tx_enabled and turn == self.settings.callsign)))
                 for line in state["lines"]:
                     await board.mount(Static(line, markup=False))
-                await board.mount(Static("Draft locally: north 3, east, search · max 8 actions; look costs no airtime", classes="muted"))
-                await board.mount(Input(placeholder="e.g. east 2, south, search", id="wayfarer-command", disabled=not enabled))
+                await board.mount(Static("Draft locally: east 2, search, take sigil, answer west · look/inventory/journal cost no RF", classes="muted"))
+                await board.mount(Input(placeholder="e.g. east 2, south, take sigil", id="wayfarer-command", disabled=not enabled))
                 await board.mount(Static("Enter commands for a local preview; nothing has transmitted.", id="wayfarer-preview", classes="muted"))
                 await board.mount(Button("Transmit expedition", id="wayfarer-send", disabled=not enabled, variant="primary"))
                 for i, choice in enumerate(state["choices"]):
@@ -1401,15 +1401,11 @@ class ArcadeTUI(App):
         from .games.wayfarer import parse_expedition
         if not self.engine or not self.selected_id: return
         try:
-            session = self.engine.session(self.selected_id)
-            game = self.engine.registry.by_id(18)
-            state = game.decode_state(session["state"])
-            action = parse_expedition(event.value)
-            result = game.preview_expedition(state, tuple(session["players"]),
-                                             session["current_player"], action)
-            message = (f"Local preview: {result['room'].title()} ({result['location']%16+1},"
-                       f" {result['location']//16+1}) · +{result['collected']} relics"
-                       f" · {len(action)} payload bytes")
+            action = parse_expedition(event.value or "look")
+            result = self.engine.preview_wayfarer(self.selected_id, event.value or "look")
+            message = (f"Local: {result['description']}"
+                       f" · Journal {result['journal']['explored']} rooms"
+                       f" · {len(action)} RF bytes when sent")
         except (ValueError, KeyError, TypeError) as exc:
             message = str(exc)
         try: self.query_one("#wayfarer-preview", Static).update(message)

@@ -2964,9 +2964,9 @@ class ArcadeWindow(QMainWindow):
                 button.clicked.connect(lambda checked=False, a=bytes(choice["action"]): self._submit_action(a))
                 grid.addWidget(button, i // 3, i % 3)
             if session["game_id"] == 18:
-                from .games.wayfarer import parse_expedition, room, step
+                from .games.wayfarer import parse_expedition
                 command = QLineEdit()
-                command.setPlaceholderText("north 3, east, search — up to 8 commands")
+                command.setPlaceholderText("east 2, search, take sigil, answer west — max 8 commands")
                 hint = QLabel("Compose an expedition locally; only Send transmits it.")
                 hint.setWordWrap(True)
                 send = QPushButton("Send expedition")
@@ -2974,23 +2974,15 @@ class ArcadeWindow(QMainWindow):
                 command.setEnabled(enabled)
                 def preview_wayfarer(text):
                     try:
-                        action = parse_expedition(text)
-                        if not action:
-                            hint.setText("Look stays local. Your current room is displayed above.")
-                        else:
-                            position = view["location"]
-                            claimed = set(view["claimed_rooms"])
-                            collected = 0
-                            for op in action:
-                                if op < 4: position = step(position, op)
-                                elif room(int(view["seed"], 16), position)[1] and position not in claimed:
-                                    claimed.add(position)
-                                    collected += 1
-                            title, _ = room(int(view["seed"], 16), position)
-                            hint.setText(f"Preview: {title.title()} ({position%16+1}, {position//16+1})"
-                                         f" · +{collected} relics · {len(action)} RF payload bytes")
+                        action = parse_expedition(text or "look")
+                        result = self.engine.preview_wayfarer(session["id"], text or "look")
+                        details = result["description"]
+                        if result["events"]: details += " " + " ".join(result["events"])
+                        journal = result["journal"]
+                        hint.setText(details + f"  · {journal['explored']} rooms in local journal"
+                                     + f" · {len(action)} RF action bytes (only on Send)")
                         send.setEnabled(enabled and bool(action))
-                    except ValueError as exc:
+                    except (ValueError, KeyError) as exc:
                         hint.setText(str(exc))
                         send.setEnabled(False)
                 def send_wayfarer():

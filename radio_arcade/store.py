@@ -90,6 +90,12 @@ class SessionStore:
                 CREATE TABLE IF NOT EXISTS private_game_data(
                     session TEXT PRIMARY KEY, data TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS wayfarer_visits(
+                    session TEXT NOT NULL, actor TEXT NOT NULL, room INTEGER NOT NULL,
+                    confirmed INTEGER NOT NULL DEFAULT 0, seen_at REAL NOT NULL,
+                    note TEXT NOT NULL DEFAULT '',
+                    PRIMARY KEY(session, actor, room)
+                );
             """)
             columns = {row["name"] for row in self.db.execute("PRAGMA table_info(sessions)")}
             if "opaque_sequence" not in columns:
@@ -104,6 +110,39 @@ class SessionStore:
                 self.db.execute("ALTER TABLE sessions ADD COLUMN sync_at REAL NOT NULL DEFAULT 0")
             if "sync_requested_at" not in columns:
                 self.db.execute("ALTER TABLE sessions ADD COLUMN sync_requested_at REAL NOT NULL DEFAULT 0")
+
+    def record_wayfarer_visits(self, session: str, actor: str, rooms, confirmed: bool = False) -> None:
+        """Record local observations only; these rows are NEVER sent over RF."""
+        unique = sorted(set(rooms))
+        if any(type(room) is not int or not 0 <= room < 256 for room in unique):
+            raise ValueError("invalid visited room")
+        # Idempotent writes: session() and paint() may be called frequently.
+        # Avoid writing to SQLite on every read/idle redraw.
+        with self._lock, self.db:
+            self.db.executemany("""INSERT OR IGNORE INTO wayfarer_visits
+                (session,actor,room,confirmed,seen_at) VALUES(?,?,?,?,?)""",
+                ((session, actor, room, int(confirmed), time.time()) for room in unique))
+            if confirmed:
+                self.db.executemany("""UPDATE wayfarer_visits SET confirmed=1
+                    WHERE session=? AND actor=? AND room=? AND confirmed=0""",
+                    ((session, actor, room) for room in unique))
+
+    def wayfarer_journal(self, session: str, actor: str) -> dict[str, Any]:
+        with self._lock:
+            rows = self.db.execute("""SELECT room,confirmed,seen_at,note FROM wayfarer_visits
+                WHERE session=? AND actor=? ORDER BY seen_at DESC,room LIMIT 256""", (session, actor)).fetchall()
+        return {"explored": len(rows), "confirmed": sum(bool(r["confirmed"]) for r in rows),
+                "rooms": [int(r["room"]) for r in rows],
+                "recent": [{"room": int(r["room"]), "confirmed": bool(r["confirmed"]),
+                            "note": r["note"]} for r in rows[:8]]}
+
+    def note_wayfarer_room(self, session: str, actor: str, room: int, note: str) -> None:
+        if type(room) is not int or not 0 <= room < 256 or not isinstance(note, str) or len(note) > 200:
+            raise ValueError("room note must have at most 200 characters")
+        self.record_wayfarer_visits(session, actor, [room])
+        with self._lock, self.db:
+            self.db.execute("""UPDATE wayfarer_visits SET note=?
+                WHERE session=? AND actor=? AND room=?""", (note, session, actor, room))
 
     def save_session(self, session: dict[str, Any]) -> None:
         with self._lock, self.db:
@@ -295,7 +334,7 @@ class SessionStore:
         """Remove one local game's saved state and related queued data."""
         with self._lock, self.db:
             self.db.execute("DELETE FROM sessions WHERE id=?", (session,))
-            for table in ("outbox", "chat", "opaque_states", "cancelled_invites", "pico8_actions", "private_game_data", "move_history", "archived_sessions", "hidden_sessions", "state_history"):
+            for table in ("outbox", "chat", "opaque_states", "cancelled_invites", "pico8_actions", "private_game_data", "move_history", "archived_sessions", "hidden_sessions", "state_history", "wayfarer_visits"):
                 self.db.execute(f"DELETE FROM {table} WHERE session=?", (session,))
 
     def record_pico8_action(self, session: str, revision: int, actor: str, body: bytes) -> None:
