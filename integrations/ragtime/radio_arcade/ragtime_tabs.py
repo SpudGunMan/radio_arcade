@@ -22,7 +22,7 @@ from .games.signal_siege import pack_play, pack_draft
 LOBBY = "arcade"
 MAX_GAME_TABS = 7  # Ragtime allows eight plugin tabs, including the lobby.
 NATIVE_GAMES = frozenset(
-    {"tic-tac-toe", "connect-four", "nim", "hexxagon", "signal-siege"}
+    {"tic-tac-toe", "connect-four", "nim", "hexxagon", "signal-siege", "dots-and-boxes", "uno", "poker", "world-conquest"}
 )
 NATIVE_GRIDS = frozenset({"tic-tac-toe", "connect-four"})
 LOBBY_FILTERS = (
@@ -304,6 +304,19 @@ def hex_cell_at(centres, radius, x, y):
     return cell_id if distance <= (radius * 0.92) ** 2 else None
 
 
+def _world_inside(poly, x, y):
+    """Point-in-polygon for the local GeoJSON region canvas."""
+    hit=False
+    j=len(poly)-1
+    for i,(ax,ay) in enumerate(poly):
+        bx,by=poly[j]
+        if (ay>y)!=(by>y):
+            crossing=ax+(y-ay)*(bx-ax)/(by-ay)
+            if x<crossing: hit=not hit
+        j=i
+    return hit
+
+
 def _clamp(value, low, high):
     return max(low, min(high, value))
 
@@ -357,6 +370,7 @@ class NativeArcadeTabs:
         self.siege_card = {}
         self.siege_target = {}
         self.siege_reward = {}
+        self.world_plan = {}
         self.replays = {}  # tab -> confirmed snapshots, cursor, playback timer
         self.sync_feedback = {}  # tab -> manual request/reply status
         self._last_error = ""
@@ -2334,7 +2348,11 @@ class NativeArcadeTabs:
             self._paint_waiting(canvas, shown, tab)
             return
         game = info.key
-        if game in NATIVE_GRIDS:
+        if (shown.get("view") or {}).get("kind") == "world-conquest":
+            self._paint_world_conquest(canvas, shown, tab)
+        elif (shown.get("view") or {}).get("kind") == "table-game":
+            self._paint_table_game(canvas, shown, tab)
+        elif game in NATIVE_GRIDS:
             self._paint_grid(canvas, shown, tab, game)
         elif game == "nim":
             self._paint_nim(canvas, shown, tab)
@@ -2448,6 +2466,189 @@ class NativeArcadeTabs:
                 canvas, tab, action_id, label, x + 19 + offset, y + 136,
                 action_w, 38, variant=variant, sid=row["id"],
             )
+
+    def _paint_world_conquest(self, canvas, row, tab):
+        """Native canvas map. Polygons supplied by bundled local geography."""
+        view = row["view"]
+        key = (row["id"], row.get("revision"))
+        plan = self.world_plan.get(tab)
+        if not plan or plan["key"] != key:
+            plan = {"key":key, "selected":None, "source":None, "target":None, "alloc":{}}
+            self.world_plan[tab] = plan
+        colors = ("#168d79","#b68039","#8867c0","#bf6673","#3f90bb","#baa151","#45596b")
+        top = 143
+        scale = min((canvas.width-24)/900,max(0,canvas.height-245)/355)
+        x0 = (canvas.width-900*scale)/2
+        y0 = top
+        def project(point):
+            lon,lat = point
+            return (x0+(lon+180)*2.5*scale, y0+(86-lat)*2.4*scale)
+        polygons=[]
+        if scale < .18:
+            self.hitboxes.pop(tab,None)
+            canvas.text_colour(ARCADE["muted"])
+            canvas.text(25,165,"Expand the table to view the strategy map.")
+            return
+        canvas.brush("#0b2234");canvas.pen(None)
+        canvas.rect(12,134,canvas.width-24,355*scale+15,radius=8)
+        for r in view["regions"]:
+            pts=[project(p) for p in r["polygon"]]
+            polygons.append((r["id"],pts))
+            selected = r["id"] in (plan["selected"],plan["source"],plan["target"])
+            canvas.pen("#f3f7fa" if selected else "#0e2c3e",2 if selected else 1)
+            canvas.brush(colors[r["owner"]]);canvas.polygon(pts)
+        for r in view["regions"]:
+            x,y=project((r["lon"],r["lat"]))
+            selected=r["id"] in (plan["selected"],plan["source"],plan["target"])
+            radius=max(5,min(10,12*scale))
+            canvas.pen("#f5ffff" if selected else colors[r["owner"]],1.4)
+            canvas.brush("#152436")
+            canvas.circle(x,y,radius)
+            canvas.font(max(8,int(radius)),bold=True)
+            canvas.text_colour("#ffffff")
+            canvas.text(x,y,str(r["armies"]),anchor="c")
+        bottom=y0+355*scale+12
+        canvas.font(12)
+        canvas.text_colour(ARCADE["text"])
+        selected=plan["selected"]
+        if selected is not None:
+            r=view["regions"][selected]
+            who="Neutral" if r["owner"]==6 else view["scores"][r["owner"]]["name"]
+            canvas.text(20,bottom,("%s · %s · %d armies" % (r["name"],who,r["armies"]))[:100])
+        else:
+            canvas.text(20,bottom,"Select a region on the map.")
+        canvas.text_colour(ARCADE["muted"])
+        canvas.text(20,bottom+21,
+                    "Round %d · %s · %s" % (view["round"],view["turn"],view["phase"].title()))
+        controls=[]
+        y=bottom+50
+        def control(name,label):
+            # Wrap controls as needed; labels fit native tabs.
+            count=len(controls)
+            cols=3 if canvas.width>=510 else 2
+            w=(canvas.width-40)/cols
+            x=20+(count%cols)*w
+            cy=y+(count//cols)*37
+            canvas.brush("#24394e");canvas.pen("#54687e",1)
+            canvas.rect(x+2,cy,w-4,31,radius=5)
+            canvas.font(11,bold=True);canvas.text_colour("#f4f8fb")
+            canvas.text(x+w/2,cy+16,label[:25],anchor="c")
+            controls.append((x,cy,w,34,name))
+        phase=view["phase"]
+        if phase=="reinforce":
+            spent=sum(plan["alloc"].values())
+            canvas.text_colour(ARCADE["mint"])
+            canvas.text(20,bottom+39,"Allocated %d / %d" % (spent,view["remaining"]))
+            if selected is not None and view["regions"][selected]["owner"]==view["turn_seat"]:
+                control("add-one","+1 ARMIES")
+                control("add-rest","+ALL LEFT")
+                if plan["alloc"].get(selected):
+                    control("remove-one","−1 ARMIES")
+            if spent:
+                control("clear","CLEAR DRAFT")
+            if spent == view["remaining"]:
+                control("commit","COMMIT REINFORCE")
+        elif phase=="attack":
+            control("attack","ATTACK · 3 DICE")
+            control("attack-end","END ATTACKS")
+            if plan["source"] is not None:
+                canvas.text_colour(ARCADE["mint"])
+                canvas.text(canvas.width-20,bottom+20,
+                            "From "+view["regions"][plan["source"]]["name"][:22],anchor="ne")
+            if plan["target"] is not None:
+                canvas.text(canvas.width-20,bottom+38,
+                            "To "+view["regions"][plan["target"]]["name"][:22],anchor="ne")
+        elif phase=="fortify":
+            control("move-one","MOVE 1")
+            control("move-max","MOVE MAX")
+            control("turn-end","END TURN")
+        if view["finished"]:
+            canvas.text_colour(ARCADE["mint"])
+            canvas.text(20,bottom+44,"Winner: "+str(view["winner"]))
+        self.hitboxes[tab] = {
+            "kind":"world-conquest","sid":row["id"],"revision":row.get("revision"),
+            "polygons":polygons,"controls":controls,
+        }
+
+    def _world_action(self, tab, hit, row, action):
+        view=row["view"]
+        plan=self.world_plan.get(tab)
+        if not plan:
+            return
+        seat=view["turn_seat"]
+        selected=plan["selected"]
+        alloc=plan["alloc"]
+        spent=sum(alloc.values())
+        source,target=plan["source"],plan["target"]
+        r=view["regions"]
+        if action=="add-one" and selected is not None and r[selected]["owner"]==seat and spent<view["remaining"]:
+            alloc[selected]=alloc.get(selected,0)+1
+        elif action=="add-rest" and selected is not None and r[selected]["owner"]==seat and spent<view["remaining"]:
+            alloc[selected]=alloc.get(selected,0)+view["remaining"]-spent
+        elif action=="remove-one" and selected is not None and alloc.get(selected,0)>0:
+            alloc[selected]-=1
+            if not alloc[selected]: del alloc[selected]
+        elif action=="clear": alloc.clear()
+        elif action=="commit" and spent==view["remaining"]:
+            pairs=sorted(alloc.items())
+            data=(bytes((0x10,pairs[0][0])) if len(pairs)==1
+                  else bytes((0x11,)+tuple(v for pair in pairs for v in pair)))
+            self._perform(self._engine().legal_action,hit["sid"],data)
+        elif action=="attack" and source is not None and target is not None:
+            if (target in r[source]["neighbors"] and r[source]["owner"]==seat
+                and r[target]["owner"]!=seat and r[source]["armies"]>1):
+                self._perform(self._engine().legal_action,hit["sid"],
+                              bytes((0x20,source,target,3,0)))
+        elif action=="attack-end":
+            self._perform(self._engine().legal_action,hit["sid"],b"\x30")
+        elif action in ("move-one","move-max") and source is not None and target is not None:
+            if source!=target and r[source]["owner"]==r[target]["owner"]==seat and r[source]["armies"]>1:
+                amount=1 if action=="move-one" else min(255,r[source]["armies"]-1)
+                self._perform(self._engine().legal_action,hit["sid"],
+                              bytes((0x40,source,target,amount)))
+        elif action=="turn-end":
+            self._perform(self._engine().legal_action,hit["sid"],b"\x41")
+        self.plugin.refresh(tab)
+
+    def _paint_table_game(self, canvas, row, tab):
+        view = row["view"]
+        colors = (ARCADE["muted"], ARCADE["mint"], ARCADE["amber"], ARCADE["violet"], "#55adff")
+        y = 132
+        canvas.font(13)
+        for line in view["lines"]:
+            canvas.text_colour(ARCADE["text"])
+            limit = max(15, int((canvas.width - 40) / 7))
+            import textwrap
+            for part in textwrap.wrap(line, limit):
+                canvas.text(20, y, part); y += 17
+        rects = []
+        cells = view.get("cells", [])
+        if cells:
+            cols = 1 + max(c["col"] for c in cells)
+            rows = 1 + max(c["row"] for c in cells)
+            step = min(44, (canvas.width-40)/cols, (canvas.height-y-15)/rows)
+            if step >= 12:
+                for c in cells:
+                    x = (canvas.width-cols*step)/2+c["col"]*step
+                    cy = y+c["row"]*step
+                    canvas.brush(ARCADE["raised"]); canvas.pen(None)
+                    canvas.rect(x+1,cy+1,step-2,step-2,radius=4)
+                    canvas.text_colour(colors[c.get("owner",0)])
+                    canvas.font(max(10,int(step*.55)),bold=True)
+                    canvas.text(x+step/2,cy+step/2,c["label"],anchor="c")
+                    if c.get("action") is not None:
+                        rects.append((x,cy,step,step,c["action"]))
+        else:
+            cols = max(1,min(3,int(canvas.width/155)))
+            w = (canvas.width-40)/cols
+            for i,c in enumerate(view["choices"]):
+                x = 20+(i%cols)*w; cy = y+(i//cols)*29
+                canvas.brush(ARCADE["raised"]); canvas.pen(ARCADE["muted"],1)
+                canvas.rect(x+2,cy+2,w-4,25,radius=4)
+                canvas.text_colour(ARCADE["text"]); canvas.font(11)
+                canvas.text(x+8,cy+6,c["label"][:max(12,int(w/6)-2)])
+                rects.append((x,cy,w,29,c["action"]))
+        self.hitboxes[tab] = dict(kind="table-game",sid=row["id"],revision=row.get("revision"),rects=rects)
 
     def _paint_grid(self, canvas, row, tab, game):
         view = row.get("view") or {}
@@ -2877,7 +3078,39 @@ class NativeArcadeTabs:
         if row is None:
             return
         game = self._engine().registry.by_id(row["game_id"]).key
-        if hit["kind"] == "grid":
+        if hit["kind"] == "world-conquest":
+            for x,y,w,h,action in hit["controls"]:
+                if x <= e.x < x+w and y <= e.y < y+h:
+                    self._world_action(e.tab,hit,row,action)
+                    return
+            # Click the drawn territory polygon, not only the tiny army marker.
+            for region,pts in reversed(hit["polygons"]):
+                if _world_inside(pts,e.x,e.y):
+                    plan=self.world_plan[e.tab]
+                    view=row["view"]
+                    r=view["regions"][region]
+                    plan["selected"]=region
+                    seat=view["turn_seat"]
+                    if view["phase"]=="attack":
+                        if r["owner"]==seat and r["armies"]>1:
+                            plan["source"]=region;plan["target"]=None
+                        elif (plan["source"] is not None and
+                              region in view["regions"][plan["source"]]["neighbors"] and
+                              r["owner"]!=seat):
+                            plan["target"]=region
+                    elif view["phase"]=="fortify" and r["owner"]==seat:
+                        if plan["source"] is None or view["regions"][plan["source"]]["armies"]<2:
+                            plan["source"]=region;plan["target"]=None
+                        elif plan["source"]!=region:
+                            plan["target"]=region
+                    self.plugin.refresh(e.tab)
+                    return
+        elif hit["kind"] == "table-game":
+            for x,y,w,h,action in hit["rects"]:
+                if x <= e.x < x+w and y <= e.y < y+h:
+                    self._perform(self._engine().legal_action, hit["sid"], bytes(action))
+                    return
+        elif hit["kind"] == "grid":
             action = grid_action(game, row.get("view"), hit["geometry"], e.x, e.y)
             if action is not None:
                 self._perform(self._engine().legal_action, hit["sid"], action)

@@ -74,6 +74,28 @@ def choose(game, state, players, actor, rng=random, difficulty="standard"):
         for source, target in possible:
             moves.append(bytes((target,)) if distance(source, target) == 1 else
                          (0x8000 | (source << 6) | target).to_bytes(2, "big"))
+    elif key == "world-conquest":
+        seat=players.index(actor)
+        phase=state["phase"]
+        regions=state["owner"]
+        armies=state["armies"]
+        from .games.world_geo import TERRITORIES
+        if phase=="reinforce":
+            borders=[i for i in range(42) if regions[i]==seat and
+                     any(regions[j]!=seat for j in TERRITORIES[i].adjacent)]
+            choices=borders or [i for i in range(42) if regions[i]==seat]
+            return bytes((0x10,rng.choice(choices))) if choices else None
+        if phase=="attack":
+            borders=[(i,j) for i in range(42) if regions[i]==seat and armies[i]>=2
+                     for j in TERRITORIES[i].adjacent if regions[j]!=seat
+                     and armies[i]>armies[j]+1]
+            if borders and rng.random()<.75:
+                i,j=max(borders,key=lambda x:armies[x[0]]-armies[x[1]])
+                return bytes((0x20,i,j,3,0))
+            return b"\x30"
+        if phase=="fortify":
+            return b"\x41"
+        return None
     elif key == "scorched-earth":
         moves = (bytes((code, param)) for code in range(256) for param in range(256))
     elif key == "open-word-tiles":

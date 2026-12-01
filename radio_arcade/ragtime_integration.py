@@ -563,11 +563,18 @@ class RagtimeArcade:
 
     def _ready(self):
         self._create_engine()
+        # Ragtime permits at most 12 submenu entries. The full catalog lives
+        # in the native Arcade lobby; the station menu is a quick-access list.
+        from .ragtime_tabs import NATIVE_GAMES
+        quick_games = set(NATIVE_GAMES) | {
+            "scorched-earth", "battleship-classic", "sea-warfare",
+        }
         games = []
         if self.engine:
             games = [{"id": "game:" + info.key, "label": info.name}
                      for info in self.engine.catalog()
-                     if info.max_players >= 2 and info.clients]
+                     if info.max_players >= 2 and info.clients
+                     and info.key in quick_games][:12]
         self.plugin.set_menu([
             {"id": "open", "label": "Open Radio Arcade"},
             {"id": "invite", "label": "Invite to a game", "needs": "any", "items": games},

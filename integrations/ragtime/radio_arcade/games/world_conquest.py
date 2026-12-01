@@ -1,0 +1,313 @@
+"""World Conquest: compact, open-information, deterministic territory strategy.
+
+No geographic assets, territory names, or adjacency lists travel on air.
+All dice are generated from the synchronized state: opponents never supply a
+result. This initial ruleset omits cards/trade-ins and hidden information.
+"""
+from __future__ import annotations
+from copy import deepcopy
+from random import Random
+from secrets import randbits
+
+from .world_geo import TERRITORIES, CONTINENTS, region_polygons
+
+VERSION = 1
+NEUTRAL = 6
+PHASES = ("reinforce", "attack", "fortify", "finished")
+MAX_ARMIES = 65535
+
+def _step(state):
+    """xorshift32; all peers advance exactly the same state."""
+    x = state["rng"] or 0x6D2B79F5
+    x ^= (x << 13) & 0xffffffff
+    x ^= x >> 17
+    x ^= (x << 5) & 0xffffffff
+    state["rng"] = x & 0xffffffff
+    return state["rng"]
+
+def _die(state):
+    return 1 + _step(state) % 6
+
+def _bonus(owner, seat):
+    owned = sum(o == seat for o in owner)
+    if not owned:
+        return 0
+    value = max(3, owned // 3)
+    for continent, (_, bonus) in enumerate(CONTINENTS):
+        group = (i for i,t in enumerate(TERRITORIES) if t.continent == continent)
+        if all(owner[i] == seat for i in group):
+            value += bonus
+    return value
+
+def _owned_path(owner, seat, start, end):
+    seen = {start}
+    pending = [start]
+    while pending:
+        i = pending.pop()
+        if i == end:
+            return True
+        for j in TERRITORIES[i].adjacent:
+            if j not in seen and owner[j] == seat:
+                seen.add(j); pending.append(j)
+    return False
+
+def _varint(value):
+    if not 0 <= value <= MAX_ARMIES:
+        raise ValueError("army count out of bounds")
+    encoded = bytearray()
+    while value >= 128:
+        encoded.append((value & 127) | 128); value >>= 7
+    encoded.append(value)
+    return encoded
+
+def _read_varint(data, offset):
+    result = 0
+    for shift in (0,7,14):
+        if offset >= len(data):
+            raise ValueError("truncated army extension")
+        b = data[offset]; offset += 1
+        result |= (b & 127) << shift
+        if not b & 128:
+            if result > MAX_ARMIES - 31:
+                raise ValueError("army extension too large")
+            return result,offset
+    raise ValueError("overlong army extension")
+
+class WorldConquestGame:
+    api_version = 1
+    game_id = 17
+    key = "world-conquest"
+    name = "World Conquest"
+    min_players = 2
+    max_players = 6
+    ui_clients = ("desktop", "web")
+
+    @staticmethod
+    def _check_roster(players):
+        if not 2 <= len(players) <= 6 or len(set(players)) != len(players):
+            raise ValueError("World Conquest requires 2-6 different stations")
+
+    def new_state(self, players):
+        self._check_roster(players)
+        seed = randbits(32) or 1
+        rng = Random(seed)
+        order = list(range(42)); rng.shuffle(order)
+        n = len(players)
+        # Two players get 14 regions each and 14 defensive neutrals.
+        # Other counts distribute the remainder as neutral.
+        owner = [NEUTRAL] * 42
+        allotment = 14 if n == 2 else 42 // n
+        for idx, territory in enumerate(order[:allotment*n]):
+            owner[territory] = idx % n
+        armies = [2 if o == NEUTRAL else 3 for o in owner]
+        return {"n": n, "owner": owner, "armies": armies, "turn": 0,
+                "phase": "reinforce", "remaining": _bonus(owner,0),
+                "rng": seed, "round": 1, "finished": False, "winner": -1}
+
+    def validate_roster(self, state, players):
+        self._check_roster(players)
+        if state["n"] != len(players):
+            raise ValueError("incompatible World Conquest roster")
+
+    def current_player(self, state, players):
+        self.validate_roster(state, players)
+        return None if state["finished"] else players[state["turn"]]
+
+    def _next(self, s):
+        n = s["n"]
+        for delta in range(1,n+1):
+            seat = (s["turn"]+delta)%n
+            if seat == 0:
+                s["round"] = (s["round"] + 1) & 0xffff
+            if seat in s["owner"]:
+                s["turn"] = seat
+                s["phase"] = "reinforce"
+                s["remaining"] = _bonus(s["owner"], seat)
+                return
+        raise ValueError("no active players")
+
+    @staticmethod
+    def _capture(s, source, target, occupy):
+        available = s["armies"][source] - 1
+        if not 1 <= occupy <= available:
+            raise ValueError("illegal occupation")
+        s["owner"][target] = s["turn"]
+        s["armies"][target] = occupy
+        s["armies"][source] -= occupy
+        if all(owner == s["turn"] for owner in s["owner"]):
+            s["phase"] = "finished"; s["finished"] = True
+            s["winner"] = s["turn"]; s["remaining"] = 0
+
+    def apply_action(self, state, players, actor, action):
+        if actor != self.current_player(state, players):
+            raise ValueError("not your turn")
+        if not isinstance(action, bytes) or not action:
+            raise ValueError("missing action")
+        s = deepcopy(state)
+        seat = s["turn"]
+        op = action[0]
+        if s["phase"] == "reinforce":
+            if op == 0x10 and len(action) == 2:
+                territory = action[1]
+                if territory >= 42 or s["owner"][territory] != seat:
+                    raise ValueError("not an owned territory")
+                if s["armies"][territory] + s["remaining"] > MAX_ARMIES:
+                    raise ValueError("army limit")
+                s["armies"][territory] += s["remaining"]
+            elif op == 0x11 and len(action) >= 3 and (len(action)-1)%2 == 0:
+                amount = 0
+                seen = set()
+                for i in range(1,len(action),2):
+                    t,qty=action[i:i+2]
+                    if t >= 42 or t in seen or s["owner"][t] != seat or qty == 0:
+                        raise ValueError("invalid reinforcement allocation")
+                    if s["armies"][t]+qty > MAX_ARMIES:
+                        raise ValueError("army limit")
+                    seen.add(t); amount += qty
+                if amount != s["remaining"]:
+                    raise ValueError("must allocate all reinforcements")
+                for i in range(1,len(action),2):
+                    t,qty=action[i:i+2]; s["armies"][t] += qty
+            else:
+                raise ValueError("reinforce requires a complete allocation")
+            s["remaining"] = 0; s["phase"] = "attack"
+        elif s["phase"] == "attack":
+            if op == 0x30 and len(action) == 1:
+                s["phase"] = "fortify"
+            elif op == 0x20 and len(action) == 5:
+                _,source,target,dice,occupy = action
+                if source >= 42 or target not in TERRITORIES[source].adjacent:
+                    raise ValueError("territories are not adjacent")
+                if s["owner"][source] != seat or s["owner"][target] == seat:
+                    raise ValueError("not an enemy border")
+                if not 1 <= dice <= 3 or s["armies"][source] < 2:
+                    raise ValueError("invalid attack dice")
+                if occupy and occupy > s["armies"][source]-1:
+                    raise ValueError("occupation exceeds army supply")
+                # One RF action resolves all dice rolls for one border battle.
+                # A zero occupation requests "all remaining" on victory.
+                while s["armies"][source] > 1 and s["armies"][target] > 0:
+                    attacker = sorted((_die(s) for _ in range(min(dice,s["armies"][source]-1))),reverse=True)
+                    defender = sorted((_die(s) for _ in range(min(2,s["armies"][target]))),reverse=True)
+                    for a,d in zip(attacker,defender):
+                        if a > d: s["armies"][target] -= 1
+                        else: s["armies"][source] -= 1
+                    if s["armies"][target] == 0:
+                        available = s["armies"][source]-1
+                        # Cannot exceed available. At most 255 selected, zero means all.
+                        number = min(occupy,available) if occupy else available
+                        self._capture(s,source,target,number)
+                        break
+            else:
+                raise ValueError("invalid attack phase action")
+        elif s["phase"] == "fortify":
+            if op == 0x41 and len(action) == 1:
+                self._next(s)
+            elif op == 0x40 and len(action) == 4:
+                _,source,target,count=action
+                if (source >= 42 or target >= 42 or source == target
+                    or not 1 <= count < s["armies"][source]
+                    or s["owner"][source] != seat or s["owner"][target] != seat
+                    or s["armies"][target]+count > MAX_ARMIES
+                    or not _owned_path(s["owner"],seat,source,target)):
+                    raise ValueError("invalid connected fortification")
+                s["armies"][source] -= count; s["armies"][target] += count
+                self._next(s)
+            else:
+                raise ValueError("invalid fortification")
+        else:
+            raise ValueError("game already completed")
+        return s
+
+    def encode_state(self, state):
+        n = state["n"]
+        if not 2 <= n <= 6 or not 0 <= state["turn"] < n or state["phase"] not in PHASES:
+            raise ValueError("invalid game metadata")
+        head = bytearray((VERSION,n,state["turn"],PHASES.index(state["phase"]),
+                          state["remaining"],state["round"]>>8,state["round"]&255))
+        head.extend(state["rng"].to_bytes(4,"big"))
+        extensions = bytearray()
+        if len(state["owner"]) != 42 or len(state["armies"]) != 42:
+            raise ValueError("invalid board size")
+        for o,a in zip(state["owner"],state["armies"]):
+            if o != NEUTRAL and not 0 <= o < n:
+                raise ValueError("invalid owner")
+            if not 1 <= a <= MAX_ARMIES:
+                raise ValueError("invalid army count")
+            head.append((o<<5)| (a if a<=30 else 31))
+            if a > 30:
+                extensions.extend(_varint(a-31))
+        payload = bytes(head+extensions)
+        if len(payload) > 200:
+            raise ValueError("World Conquest state too large")
+        return payload
+
+    def decode_state(self, payload):
+        if len(payload) < 53 or payload[0] != VERSION:
+            raise ValueError("invalid World Conquest state version/length")
+        _,n,turn,phase,remaining,hi,lo = payload[:7]
+        if not 2 <= n <= 6 or turn >= n or phase > 3:
+            raise ValueError("invalid World Conquest metadata")
+        rng = int.from_bytes(payload[7:11],"big")
+        owner=[]; armies=[]
+        extended=[]
+        for i,v in enumerate(payload[11:53]):
+            o,a = v>>5, v&31
+            if o != NEUTRAL and o >= n:
+                raise ValueError("invalid territory owner")
+            owner.append(o)
+            armies.append(a if a !=31 else 0)
+            if a == 31: extended.append(i)
+        at = 53
+        for idx in extended:
+            value,at = _read_varint(payload, at)
+            armies[idx] = 31+value
+        if at != len(payload) or any(a<1 for a in armies):
+            raise ValueError("invalid army inventory")
+        finished = phase==3
+        winner = turn if finished else -1
+        if finished and any(o != turn for o in owner):
+            raise ValueError("invalid winner")
+        if not finished and turn not in owner:
+            raise ValueError("inactive turn holder")
+        if phase != 0 and remaining:
+            raise ValueError("unexpected reinforcement reserve")
+        if phase == 0 and remaining != _bonus(owner,turn):
+            raise ValueError("incorrect reinforcement bonus")
+        return {"n":n,"owner":owner,"armies":armies,"turn":turn,
+                "phase":PHASES[phase],"remaining":remaining,"round":(hi<<8)|lo,
+                "rng":rng,"finished":finished,"winner":winner}
+
+    def describe_action(self, action):
+        if not action: raise ValueError("empty action")
+        op = action[0]
+        if op == 0x10 and len(action)==2 and action[1]<42: return f"reinforce {TERRITORIES[action[1]].name}"
+        if op == 0x11 and len(action)>=3 and (len(action)-1)%2==0: return f"allocate reinforcements to {(len(action)-1)//2} regions"
+        if op == 0x20 and len(action)==5 and action[1]<42 and action[2]<42:
+            return f"attack {TERRITORIES[action[1]].name} → {TERRITORIES[action[2]].name}"
+        if action == b"\x30": return "finish attacks"
+        if action == b"\x41": return "finish turn"
+        if op == 0x40 and len(action)==4 and action[1]<42 and action[2]<42:
+            return f"fortify {TERRITORIES[action[1]].name} → {TERRITORIES[action[2]].name}"
+        raise ValueError("invalid action")
+
+    def view_model(self, state, players):
+        n = state["n"]; seat = state["turn"]
+        owner,armies = state["owner"], state["armies"]
+        continent_bonus = [CONTINENTS[i][1] for i in range(6)]
+        regions = [{"id": i, "name": t.name, "continent": t.continent, "lon": t.lon,
+                    "lat": t.lat, "owner": owner[i], "armies": armies[i],
+                    "neighbors": list(t.adjacent),
+                    "polygon": region_polygons()[i]} for i,t in enumerate(TERRITORIES)]
+        scores=[{"name":p,"regions":owner.count(i),"armies":sum(a for o,a in zip(owner,armies) if o==i)}
+                for i,p in enumerate(players)]
+        return {"kind":"world-conquest","title":self.name, "phase":state["phase"],
+                "round":state["round"],"turn":players[seat], "turn_seat":seat,
+                "remaining":state["remaining"],"regions":regions,"scores":scores,
+                "continents":[{"name":name,"bonus":bonus} for name,bonus in CONTINENTS],
+                "finished":state["finished"],"winner":players[state["winner"]] if state["finished"] else None,
+                "lines":[f"Round {state['round']} · {players[seat]} · {state['phase'].title()}",
+                         f"Reinforcements to place: {state['remaining']}" if state["phase"]=="reinforce"
+                         else "Select a territory to inspect, attack, or fortify."],
+                "choices":[{"label":"End attacks","action":[0x30]}] if state["phase"]=="attack" else
+                          [{"label":"End turn","action":[0x41]}] if state["phase"]=="fortify" else []}

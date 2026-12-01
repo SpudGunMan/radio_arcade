@@ -14,7 +14,7 @@ from typing import Callable
 from PySide6.QtCore import QObject, QPoint, QPointF, QEasingCurve, QMimeData, QRectF, QRunnable, QSettings, QSize, Qt, QThread, QThreadPool, QTimer, QVariantAnimation, Signal, Slot
 from PySide6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QRadialGradient, QPen, QPixmap, QPolygonF, QKeySequence, QShortcut, QDrag
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFormLayout, QFrame,
-    QGridLayout, QBoxLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QGridLayout, QGraphicsScene, QGraphicsView, QBoxLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
     QSlider, QSplitter, QStackedWidget, QStyle, QSystemTrayIcon, QTabWidget, QVBoxLayout, QWidget)
 
@@ -2934,9 +2934,35 @@ class ArcadeWindow(QMainWindow):
 
     def _render_state(self, session: dict):
         view = session["view"]
-        self.board_layout.setAlignment(Qt.AlignmentFlag(0) if view["kind"] == "scorched-earth" else Qt.AlignmentFlag.AlignCenter)
+        self.board_layout.setAlignment(Qt.AlignmentFlag(0) if view["kind"] in ("scorched-earth", "world-conquest") else Qt.AlignmentFlag.AlignCenter)
         if view["kind"] == "scorched-earth":
             self._render_scorched(session, view)
+        elif view["kind"] == "world-conquest":
+            self._render_world_conquest(session, view)
+        elif view["kind"] == "table-game":
+            host = QWidget(); box = QVBoxLayout(host)
+            enabled = (not self.settings.observer_mode and session["status"] == "active"
+                       and not session["pending_action"] and not session.get("resync_pending")
+                       and (self.settings.transport == "practice" or
+                            (self.settings.tx_enabled and session["current_player"] == self.settings.callsign)))
+            for line in view["lines"]:
+                label = QLabel(line); label.setTextFormat(Qt.TextFormat.PlainText)
+                label.setWordWrap(True); box.addWidget(label)
+            panel = QWidget(); grid = QGridLayout(panel); grid.setSpacing(3)
+            palette = ("#73869c", "#00cfa4", "#ffad56", "#a891ff", "#55adff")
+            for cell in view.get("cells", []):
+                action = cell.get("action")
+                button = QPushButton(cell["label"]); button.setFixedSize(42, 42)
+                button.setEnabled(enabled and action is not None)
+                button.setStyleSheet("font-size:20px;color:%s;" % palette[cell.get("owner", 0)])
+                if action is not None:
+                    button.clicked.connect(lambda checked=False, a=bytes(action): self._submit_action(a))
+                grid.addWidget(button, cell["row"], cell["col"])
+            for i, choice in enumerate(view["choices"]):
+                button = QPushButton(choice["label"]); button.setEnabled(enabled)
+                button.clicked.connect(lambda checked=False, a=bytes(choice["action"]): self._submit_action(a))
+                grid.addWidget(button, i // 3, i % 3)
+            box.addWidget(panel); self.board_layout.addWidget(host)
         elif view["kind"] == "grid":
             board = QWidget(); grid = QGridLayout(board); grid.setSpacing(12)
             grid.setContentsMargins(18, 18, 18, 18)
@@ -4306,6 +4332,173 @@ class ArcadeWindow(QMainWindow):
     def _accept_invite(self):
         if self.engine and self.selected_id:
             sid = self.selected_id; self._run(partial(self.engine.accept_invite, sid))
+
+    def _render_world_conquest(self, session, view):
+        """Native Qt strategy map with exact synchronized rules and local drafts."""
+        sid = session["id"]
+        revision = session["revision"]
+        previous = getattr(self, "_world_plan", None)
+        if previous is None or previous["key"] != (sid, revision):
+            self._world_plan = {"key": (sid, revision), "selected": None, "source": None,
+                                "target": None, "alloc": {}}
+        plan = self._world_plan
+        palette = ("#138d79", "#e4a347", "#a58af5", "#e06a72", "#55a8e1", "#d5bd70", "#526478")
+        permitted = (session["status"] == "active" and
+                     not self.settings.observer_mode and not session.get("pending_action")
+                     and not session.get("resync_pending") and
+                     (self.settings.transport == "practice" or
+                      (self.settings.tx_enabled and session["current_player"] == self.settings.callsign)))
+        regions = view["regions"]
+        host = QWidget(); vertical = QVBoxLayout(host)
+        title = QLabel("WORLD CONQUEST   •   ROUND %d   •   %s" %
+                       (view["round"],view["phase"].upper()))
+        title.setStyleSheet("font-size:18px;font-weight:bold;color:#d5e9f4;")
+        vertical.addWidget(title)
+        legend = QLabel("   |   ".join("%s: %d territories, %d armies" %
+                          (score["name"],score["regions"],score["armies"])
+                          for score in view["scores"]))
+        legend.setWordWrap(True); vertical.addWidget(legend)
+        scene = QGraphicsScene(host)
+        scene.setSceneRect(0,0,900,355)
+        def project(point):
+            lon,lat=point
+            return QPointF((lon+180)*2.5,(86-lat)*2.4)
+
+        def choose(region_id):
+            plan["selected"] = region_id
+            r = regions[region_id]; seat = view["turn_seat"]
+            if permitted:
+                if view["phase"]=="attack":
+                    if r["owner"] == seat and r["armies"]>1:
+                        plan["source"]=region_id; plan["target"]=None
+                    elif (plan["source"] is not None and
+                          region_id in regions[plan["source"]]["neighbors"] and r["owner"]!=seat):
+                        plan["target"]=region_id
+                elif view["phase"]=="fortify" and r["owner"]==seat:
+                    if plan["source"] is None or regions[plan["source"]]["armies"]<2:
+                        plan["source"]=region_id;plan["target"]=None
+                    elif plan["source"] != region_id:
+                        plan["target"]=region_id
+            redraw()
+
+        class WorldMapView(QGraphicsView):
+            def mousePressEvent(self, event):
+                item=self.itemAt(event.pos())
+                if item is not None and item.data(0) is not None:
+                    choose(int(item.data(0)))
+                    return
+                super().mousePressEvent(event)
+
+        map_view=WorldMapView(scene)
+        map_view.setRenderHint(QPainter.RenderHint.Antialiasing)
+        map_view.setMinimumHeight(350)
+        map_view.setStyleSheet("background:#0d2435;border:1px solid #355064;border-radius:8px;")
+        vertical.addWidget(map_view)
+        info = QLabel(); info.setWordWrap(True); vertical.addWidget(info)
+        actions=QWidget(); action_box=QHBoxLayout(actions)
+        action_box.setContentsMargins(0,0,0,0)
+        action_box.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        vertical.addWidget(actions)
+
+        def make_button(text, callback, allowed=True):
+            b=QPushButton(text); b.setEnabled(permitted and allowed)
+            b.clicked.connect(lambda checked=False: callback())
+            action_box.addWidget(b)
+            return b
+
+        def spend():
+            return sum(plan["alloc"].values())
+
+        def add_reinforcement(index,amount):
+            if index is None or not 0<=index<42 or regions[index]["owner"]!=view["turn_seat"]:
+                return
+            if amount>0 and spend()+amount>view["remaining"]:
+                return
+            plan["alloc"][index]=max(0,plan["alloc"].get(index,0)+amount)
+            if not plan["alloc"][index]: del plan["alloc"][index]
+            redraw()
+
+        def valid_border():
+            a,b=plan["source"],plan["target"]
+            return (a is not None and b is not None and b in regions[a]["neighbors"]
+                    and regions[a]["owner"]==view["turn_seat"]
+                    and regions[b]["owner"]!=view["turn_seat"] and regions[a]["armies"]>1)
+
+        def redraw():
+            scene.clear()
+            for lat in (-30,0,30,60):
+                yy=project((0,lat)).y()
+                scene.addLine(0,yy,900,yy,QPen(QColor("#254658"),1,Qt.PenStyle.DotLine))
+            for r in regions:
+                points=QPolygonF([project(point) for point in r["polygon"]])
+                selected=r["id"] in (plan["selected"],plan["source"],plan["target"])
+                stroke=QPen(QColor("#ecf9ff" if selected else "#102b40"),2.3 if selected else 1.3)
+                item=scene.addPolygon(points,stroke,QBrush(QColor(palette[r["owner"]])))
+                item.setData(0,r["id"])
+                item.setToolTip("%s · %d armies" %(r["name"],r["armies"]))
+            for r in regions:
+                pt=project((r["lon"],r["lat"]))
+                selected=r["id"] in (plan["selected"],plan["source"],plan["target"])
+                dot=scene.addEllipse(pt.x()-11,pt.y()-11,22,22,
+                                     QPen(QColor("#fff" if selected else palette[r["owner"]]),2),
+                                     QBrush(QColor("#121d2b")))
+                dot.setData(0,r["id"]);dot.setToolTip("%s · %d armies"%(r["name"],r["armies"]))
+                label=scene.addText(str(r["armies"]))
+                label.setDefaultTextColor(QColor("#f4f6fa"))
+                label.setPos(pt.x()-label.boundingRect().width()/2,pt.y()-label.boundingRect().height()/2)
+                label.setData(0,r["id"])
+            region = regions[plan["selected"]] if plan["selected"] is not None else None
+            if region:
+                who="Neutral" if region["owner"]==6 else view["scores"][region["owner"]]["name"]
+                info.setText("%s  •  %s  •  %d armies  •  Neighbors: %s" %
+                             (region["name"],who,region["armies"],
+                              ", ".join(regions[i]["name"] for i in region["neighbors"])))
+            else:
+                info.setText("Select a territory. %s is playing."%view["turn"])
+            while action_box.count():
+                child=action_box.takeAt(0)
+                if child.widget(): child.widget().deleteLater()
+            phase=view["phase"]
+            if phase=="reinforce":
+                label=QLabel("Allocation %d / %d" %(spend(),view["remaining"]))
+                action_box.addWidget(label)
+                rid=plan["selected"]
+                friendly=rid is not None and regions[rid]["owner"]==view["turn_seat"]
+                make_button("+1",lambda:add_reinforcement(rid,1),friendly and spend()<view["remaining"])
+                make_button("+rest",lambda:add_reinforcement(rid,view["remaining"]-spend()),
+                            friendly and spend()<view["remaining"])
+                make_button("−1",lambda:add_reinforcement(rid,-1),friendly and plan["alloc"].get(rid,0)>0)
+                def commit():
+                    pairs=sorted(plan["alloc"].items())
+                    data=bytes((0x10,pairs[0][0])) if len(pairs)==1 else bytes(
+                        (0x11,)+tuple(v for pair in pairs for v in pair))
+                    self._submit_action(data)
+                make_button("COMMIT ALLOCATION",commit,spend()==view["remaining"])
+                make_button("Clear",lambda:(plan["alloc"].clear(),redraw()),spend()>0)
+            elif phase=="attack":
+                src=plan["source"]
+                dst=plan["target"]
+                status=("%s → %s" %(regions[src]["name"],regions[dst]["name"])
+                        if src is not None and dst is not None
+                        else "Select friendly source, then enemy neighbor")
+                status_label=QLabel(status);status_label.setWordWrap(True);action_box.addWidget(status_label)
+                dice=QSpinBox();dice.setRange(1,3);dice.setValue(3);action_box.addWidget(dice)
+                make_button("ATTACK BORDER",lambda:self._submit_action(bytes((0x20,src,dst,dice.value(),0))),
+                            valid_border())
+                make_button("End attacks",lambda:self._submit_action(b"\x30"))
+            elif phase=="fortify":
+                src,dst=plan["source"],plan["target"]
+                label=QLabel("Select friendly source then destination");action_box.addWidget(label)
+                qty=QSpinBox();qty.setRange(1,min(255,regions[src]["armies"]-1) if src is not None and regions[src]["armies"]>1 else 1)
+                action_box.addWidget(qty)
+                valid=src is not None and dst is not None and src!=dst and (
+                    regions[src]["owner"]==view["turn_seat"]==regions[dst]["owner"])
+                make_button("FORTIFY",lambda:self._submit_action(bytes((0x40,src,dst,qty.value()))),valid)
+                make_button("End turn",lambda:self._submit_action(b"\x41"))
+            else:
+                action_box.addWidget(QLabel("Winner: "+str(view["winner"])))
+        redraw()
+        self.board_layout.addWidget(host)
 
     def _submit_action(self, action: bytes):
         if self.engine and self.selected_id:

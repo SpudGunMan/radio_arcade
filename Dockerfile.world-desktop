@@ -1,0 +1,16 @@
+FROM desktop-dev:base
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3-venv libegl1 libgl1 libdbus-1-3 libfontconfig1 libfreetype6 \
+    libglib2.0-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+    libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
+    libxcb-xkb1 libxkbcommon-x11-0 \
+    && rm -rf /var/lib/apt/lists/*
+RUN python3 -m venv /opt/arcade-venv && \
+    /opt/arcade-venv/bin/pip install --no-cache-dir "PySide6>=6.6,<7"
+RUN mkdir -p /home/dev/.local/share/radio-world-demo && chown -R dev:dev /home/dev/.local
+USER dev
+WORKDIR /workspace
+ENV PYTHONPATH=/workspace PYTHONDONTWRITEBYTECODE=1 \
+    RADIO_ARCADE_HOME=/home/dev/.local/share/radio-world-demo \
+    APP_COMMAND="/opt/arcade-venv/bin/python -u -m radio_arcade.desktop --callsign PLAYER --transport practice"

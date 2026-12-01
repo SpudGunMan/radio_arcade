@@ -1,5 +1,14 @@
 """Short, shared guides for the built-in games. No game logic lives here."""
 GUIDES = {
+    "world-conquest": [
+        "Reinforce: place your entire supply or allocate it among your territories.",
+        "Attack: select a border you own, then attack a neighboring region with synchronized dice until one side loses.",
+        "Fortify: transfer armies along connected friendly territories, or end your turn.",
+        "Capture all 42 regions to win. This open-information edition does not use Risk cards or trade-ins.",
+    ],
+    "dots-and-boxes": ["Select a dashed edge. Complete a box to score and take another turn.", "Claim the most boxes to win."],
+    "uno": ["Match the discard color or rank, or play a wild and choose a color.", "This simplified open-hand edition uses 56 cards; drawing ends your turn."],
+    "poker": ["Choose up to three cards to replace, or stand pat.", "Open five-card draw: no betting; highest ranked hand wins."],
     "tic-tac-toe": ["Choose an empty square to place your mark.", "Make three in a row horizontally, vertically or diagonally to win. A full board without a winner is a draw."],
     "nim": ["Choose one pile and remove one or more stones from it.", "Take the last remaining stone to win. Plan ahead so your opponent must leave you a winning move."],
     "connect-four": ["Choose a column to drop a disc into the lowest empty space.", "Connect four discs horizontally, vertically or diagonally. A full board without a winning line is a draw."],

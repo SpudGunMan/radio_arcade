@@ -460,6 +460,10 @@ class ArcadeService:
                 or not self._short_session_unique(packet.session)):
             return None
         players = row["players"]
+        # The compact control header contains only two seat bits; games with
+        # five or six stations must use full, attributable v6 frames.
+        if len(players) > 4:
+            return None
         if packet.kind in (Kind.ACTION, Kind.COMMIT):
             actor, action = decode_action(packet.payload)
             if actor not in players:

@@ -45,7 +45,7 @@ class PracticeService(ArcadeService):
                     "mines": [], "decoys": [], "fighter_used": False,
                     "destroyer_sweep_used": False}}
                 self.store.save_private_game_data(row["id"], private)
-            elif definition.key == "open-word-tiles":
+            elif definition.key in ("open-word-tiles", "world-conquest"):
                 # A random starting seat may be the computer. Complete its
                 # opening turn rather than leaving the local player blocked.
                 self._run_ai_turns(row)

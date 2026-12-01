@@ -1,0 +1,22 @@
+name: arcade-world
+services:
+  desktop:
+    build:
+      context: .
+      dockerfile: Dockerfile.world-desktop
+    image: arcade-world:desktop-dev
+    init: true
+    shm_size: 256m
+    ports:
+      - "${DESKTOP_BIND:-10.168.1.109}:${DESKTOP_PORT:-6091}:6080"
+    volumes:
+      - .:/workspace:ro
+      - world-practice-data:/home/dev/.local/share/radio-world-demo
+    environment:
+      PYTHONPATH: /workspace
+      RADIO_ARCADE_HOME: /home/dev/.local/share/radio-world-demo
+      APP_COMMAND: /opt/arcade-venv/bin/python -u -m radio_arcade.desktop --callsign PLAYER --transport practice
+      SCREEN_WIDTH: "1440"
+      SCREEN_HEIGHT: "900"
+volumes:
+  world-practice-data:

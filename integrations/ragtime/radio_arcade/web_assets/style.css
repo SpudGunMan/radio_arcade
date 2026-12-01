@@ -942,3 +942,26 @@ body { min-width: 320px; min-height: 100svh; overflow-x: hidden; font-size: 14px
 .match-actions select { min-width:0; max-width:150px; }
 .match-actions { flex-shrink:0; }
 @media(max-width:520px){.match-player{align-items:stretch;flex-direction:column}.match-actions{justify-content:flex-end}.match-actions select{flex:1;max-width:none}}
+
+.table-game-board {display:grid;gap:3px;justify-content:center;margin:12px auto}
+.table-cell {aspect-ratio:1;background:#142335;border:1px solid #344a63;border-radius:5px;color:#92a8bf;font-size:20px;cursor:pointer}
+.table-cell:disabled {cursor:default;opacity:.85}
+.table-cell.owner-1 {color:#00e6ba}.table-cell.owner-2 {color:#ffad56}.table-cell.owner-3 {color:#b6a2ff}.table-cell.owner-4 {color:#55adff}
+.table-game-choices {display:flex;flex-wrap:wrap;gap:7px;justify-content:center}
+
+/* World Conquest: local schematic GeoJSON map, interactive but no RF geometry. */
+.world-layout {display:grid;grid-template-columns:minmax(380px,2fr) minmax(230px,1fr);gap:16px;align-items:start}
+.world-map-wrap {background:#0b1b2a;border:1px solid #345064;border-radius:14px;overflow:hidden}
+.world-map {width:100%;height:auto;display:block}
+.world-map polygon[role="button"],.world-army-badge {cursor:pointer;outline:none}
+.world-map polygon[role="button"]:focus,.world-map polygon[role="button"]:hover {stroke:#fff;stroke-width:2.5}
+.world-army-badge:focus circle,.world-army-badge:hover circle {stroke:#fff;stroke-width:2.5}
+.world-controls {background:#121e2e;border:1px solid #2b4659;border-radius:12px;padding:14px;min-height:300px}
+.world-controls h3 {font-size:12px;letter-spacing:.09em;text-transform:uppercase;margin:12px 0 6px;color:#a5e3d8}
+.world-controls p {font-size:12px;line-height:1.4;margin:6px 0 10px}
+.world-controls button {margin:3px 4px 3px 0}
+.world-legend {display:flex;flex-wrap:wrap;gap:6px 16px;padding:12px}
+.world-score {font-size:12px;white-space:nowrap}.world-swatch {display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
+.world-select,.world-count {color:var(--text);background:#1b2c40;border:1px solid #44647e;border-radius:6px;padding:7px}
+.world-count {width:90px}
+@media(max-width:850px){.world-layout{grid-template-columns:1fr}.world-controls{min-height:0}}

@@ -1899,6 +1899,168 @@ function animateTankShot(svg, view, actor, callout, onImpact = () => {}, onPosit
   requestAnimationFrame(fly);
 }
 
+
+// World Conquest uses local GeoJSON polygons in its view model. Map art never
+// travels on radio; only 42 packed territory records and move bytes do.
+function renderWorldConquest(session, view, host) {
+  const key = String(session.id) + ":" + String(session.revision);
+  if (!state.worldPlan || state.worldPlan.key !== key) {
+    state.worldPlan = { key, selected: null, source: null, target: null, allocations: {} };
+  }
+  const plan = state.worldPlan;
+  const colors = ["#118c78", "#e2a449", "#a889f5", "#e46a73", "#56a6db", "#dbb768", "#465569"];
+  const project = ([lon,lat]) => [(lon+180)*2.5, (86-lat)*2.4];
+  const owned = r => r.owner === view.turn_seat;
+  const can = canAct(session) && !view.finished;
+  const wrap = node("div","world-layout");
+  const mapWrap = node("div","world-map-wrap");
+  const tools = node("aside","world-controls");
+  host.append(wrap); wrap.append(mapWrap, tools);
+  function pill(label, action, allowed=true) {
+    const b = node("button","button secondary",label);
+    b.disabled = !can || !allowed;
+    b.onclick=action;
+    return b;
+  }
+  function heading(text) { tools.append(node("h3","",text)); }
+  function description(text) { tools.append(node("p","turn-meta",text)); }
+  function addCount(t,n) {
+    const spent = Object.values(plan.allocations).reduce((a,b)=>a+b,0);
+    if (n>0 && spent+n>view.remaining) return;
+    plan.allocations[t] = Math.max(0,(plan.allocations[t]||0)+n);
+    if (!plan.allocations[t]) delete plan.allocations[t];
+    draw();
+  }
+  function draw() {
+    mapWrap.replaceChildren(); tools.replaceChildren();
+    const svg = svgElement("svg",{viewBox:"0 0 900 355",class:"world-map",role:"group","aria-label":"World Conquest region map"});
+    const bg=svgElement("rect",{x:0,y:0,width:900,height:355,fill:"#0d2435"});
+    svg.append(bg);
+    for (const lat of [-30,0,30,60]) {
+      const y=project([0,lat])[1];
+      svg.append(svgElement("line",{x1:0,x2:900,y1:y,y2:y,stroke:"#234258","stroke-dasharray":"3 8"}));
+    }
+    for (const region of view.regions) {
+      const polygon=svgElement("polygon",{
+        points:region.polygon.map(point=>project(point).map(v=>v.toFixed(2)).join(",")).join(" "),
+        fill: colors[region.owner], "fill-opacity":.68,
+        stroke: plan.selected===region.id?"#ffffff":"#0a1d2d",
+        "stroke-width":plan.selected===region.id?2.6:1.35,
+        role:"button",tabindex:"0",
+        "aria-label":region.name+", "+region.armies+" armies"
+      });
+      const inspect=()=>{
+        plan.selected=region.id;
+        if (can) {
+          if (view.phase==="reinforce" && owned(region)) {
+            if (Object.values(plan.allocations).reduce((a,b)=>a+b,0)<view.remaining) addCount(region.id,1);
+          } else if (view.phase==="attack") {
+            if (owned(region) && region.armies>1) {plan.source=region.id;plan.target=null;}
+            else if (plan.source!==null && view.regions[plan.source].neighbors.includes(region.id) && !owned(region)) plan.target=region.id;
+          } else if (view.phase==="fortify" && owned(region)) {
+            if (plan.source===null || view.regions[plan.source].armies<2) plan.source=region.id;
+            else if (plan.source===region.id) plan.source=null;
+            else plan.target=region.id;
+          }
+        }
+        draw();
+      };
+      polygon.addEventListener("click",inspect);
+      polygon.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();inspect();}});
+      const title=svgElement("title");title.textContent=region.name+" · "+region.armies+" armies";polygon.append(title);
+      svg.append(polygon);
+    }
+    for (const region of view.regions) {
+      const [x,y]=project([region.lon,region.lat]);
+      const highlight=region.id===plan.source||region.id===plan.target||region.id===plan.selected;
+      const group=svgElement("g",{class:"world-army-badge",role:"button",tabindex:"0"});
+      const select=()=>{plan.selected=region.id;
+        if(can){
+          if(view.phase==="reinforce"&&owned(region)) {
+            if (Object.values(plan.allocations).reduce((a,b)=>a+b,0)<view.remaining){addCount(region.id,1);return;}
+          } else if(view.phase==="attack") {
+            if(owned(region)&&region.armies>1){plan.source=region.id;plan.target=null;}
+            else if(plan.source!==null&&view.regions[plan.source].neighbors.includes(region.id)&&!owned(region))plan.target=region.id;
+          } else if(view.phase==="fortify"&&owned(region)){
+            if(plan.source===null||view.regions[plan.source].armies<2){plan.source=region.id;plan.target=null;}
+            else plan.target=region.id;
+          }
+        }
+        draw();
+      };
+      group.addEventListener("click",select);
+      group.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();select();}});
+      group.setAttribute("aria-label",region.name+", "+region.armies+" armies");
+      group.append(svgElement("circle",{cx:x,cy:y,r:highlight?13:10,fill:"#101b29",stroke:highlight?"#fff":colors[region.owner],"stroke-width":highlight?2.3:1.3}));
+      const badge=svgElement("text",{x:x,y:y+3,"text-anchor":"middle",fill:"#f5f8fc","font-size":region.armies>99?8:10,"font-weight":"700"});
+      badge.textContent=String(region.armies);group.append(badge);
+      svg.append(group);
+    }
+    mapWrap.append(svg);
+    const legend=node("div","world-legend");
+    view.scores.forEach((score,i)=>{
+      const line=node("div","world-score");
+      const swatch=node("span","world-swatch");swatch.style.background=colors[i];
+      line.append(swatch,node("span","",score.name+" · "+score.regions+" regions · "+score.armies+" armies"));legend.append(line);
+    });mapWrap.append(legend);
+    heading("ROUND "+view.round+" · "+view.phase.toUpperCase());
+    description((view.finished?"Winner: "+view.winner:view.turn+" has the turn")+".");
+    const selected=view.regions[plan.selected]||null;
+    if(selected) {
+      heading(selected.name);
+      description(selected.armies+" armies · "+(selected.owner===6?"Neutral":view.scores[selected.owner].name));
+      description("Borders: "+selected.neighbors.map(i=>view.regions[i].name).join(", "));
+    }else description("Select a territory on the map.");
+    if(view.phase==="reinforce") {
+      const spent=Object.values(plan.allocations).reduce((a,b)=>a+b,0);
+      heading("Reinforcements "+spent+" / "+view.remaining);
+      description("Click owned regions to assign armies locally; transmit the allocation as one action.");
+      if(selected&&owned(selected)) {
+        tools.append(pill("Add 1",()=>addCount(selected.id,1),spent<view.remaining));
+        tools.append(pill("Add remaining",()=>addCount(selected.id,view.remaining-spent),spent<view.remaining));
+        tools.append(pill("Remove 1",()=>addCount(selected.id,-1),(plan.allocations[selected.id]||0)>0));
+      }
+      for(const [id,count] of Object.entries(plan.allocations))
+        description(view.regions[Number(id)].name+": +"+count);
+      tools.append(pill("Clear draft",()=>{plan.allocations={};draw();},spent>0));
+      tools.append(pill("Commit reinforcements",()=>{
+        const entries=Object.entries(plan.allocations).map(([t,count])=>[Number(t),count]).sort((a,b)=>a[0]-b[0]);
+        submitAction(entries.length===1?[0x10,entries[0][0]]:
+          [0x11,...entries.flatMap(([t,count])=>[t,count])]);
+      },spent===view.remaining));
+    } else if(view.phase==="attack") {
+      heading("Border battle");
+      description("Choose a friendly source with 2+ armies, then a neighboring enemy. One packet resolves all dice rounds.");
+      if(plan.source!==null) description("From: "+view.regions[plan.source].name);
+      if(plan.target!==null) description("To: "+view.regions[plan.target].name);
+      const dice=node("select","world-select");
+      for(let i=1;i<=3;i++){const o=node("option","",i+" dice");o.value=String(i);dice.append(o);}
+      dice.value="3";dice.disabled=!can;tools.append(dice);
+      const valid=plan.source!==null&&plan.target!==null&&view.regions[plan.source].neighbors.includes(plan.target)
+        &&owned(view.regions[plan.source])&&!owned(view.regions[plan.target])&&view.regions[plan.source].armies>1;
+      tools.append(pill("Attack this border",()=>{
+        submitAction([0x20,plan.source,plan.target,Number(dice.value),0]);
+      },valid));
+      tools.append(pill("End attacks",()=>submitAction([0x30])));
+    } else if(view.phase==="fortify") {
+      heading("Fortify (optional)");
+      description("Move armies along a connected path of your own regions. One transfer ends your turn.");
+      if(plan.source!==null) description("From: "+view.regions[plan.source].name);
+      if(plan.target!==null) description("To: "+view.regions[plan.target].name);
+      const amount=node("input","world-count");amount.type="number";amount.min="1";
+      amount.max=plan.source!==null?String(Math.min(255,view.regions[plan.source].armies-1)):"1";
+      amount.value="1";tools.append(amount);
+      tools.append(pill("Fortify and end turn",()=>{
+        submitAction([0x40,plan.source,plan.target,Number(amount.value)]);
+      },plan.source!==null&&plan.target!==null&&plan.source!==plan.target&&
+        owned(view.regions[plan.source])&&owned(view.regions[plan.target])&&
+        view.regions[plan.source].armies>1));
+      tools.append(pill("End turn",()=>submitAction([0x41])));
+    }
+  }
+  draw();
+}
+
 function renderGame(session) {
   const view = session.view;
   const host = $("#arena-body"); document.querySelectorAll(".word-drag-ghost").forEach(g=>g.remove()); host.replaceChildren();
@@ -1921,6 +2083,29 @@ function renderGame(session) {
   switch (view.kind) {
     case "signal-siege": renderSignalSiege(session, view, block); break;
     case "hexxagon": renderHexxagon(session, view, block); break;
+    case "world-conquest": renderWorldConquest(session, view, block); break;
+    case "table-game": {
+      for (const line of view.lines) block.append(node("p", "turn-meta", line));
+      const board = node("div", "table-game-board");
+      const cells = view.cells || [];
+      if(cells.length) {
+        board.style.gridTemplateColumns = "repeat(" + (1+Math.max(...cells.map(c=>c.col))) + ", minmax(22px, 42px))";
+        for(const c of cells){
+          const b=node("button", "table-cell owner-"+(c.owner||0), c.label);
+          b.style.gridColumn=c.col+1; b.style.gridRow=c.row+1;
+          b.disabled=!canAct(session)||!c.action;
+          b.setAttribute("aria-label", "Row "+(c.row+1)+", column "+(c.col+1)+": "+c.label);
+          if(c.action)b.onclick=()=>submitAction(c.action); board.append(b);
+        }
+      }
+      block.append(board);
+      const actions=node("div","table-game-choices");
+      for(const c of view.choices){
+        const b=node("button","button secondary",c.label); b.disabled=!canAct(session);
+        b.onclick=()=>submitAction(c.action); actions.append(b);
+      }
+      block.append(actions); break;
+    }
     case "grid": renderGrid(session, view, block); break;
     case "connect-four": renderConnectFour(session, view, block); break;
     case "battleship": case "sea-warfare": renderBattleship(session, view, block); break;
