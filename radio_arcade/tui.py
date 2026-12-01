@@ -853,6 +853,19 @@ class ArcadeTUI(App):
                         await board.mount(Static("Waiting for the other station. Their hand remains facedown.", classes="muted"))
                 else:
                     await board.mount(Static(f"MISSION {state['result'].upper()}", classes="word-meta"))
+            elif state["kind"] == "table-game" and session.get("game_id") == 18:
+                enabled = (not self.settings.observer_mode and session["status"] == "active"
+                           and not session["pending_action"] and not session.get("resync_pending")
+                           and (self.settings.transport == "practice" or
+                                (self.settings.tx_enabled and turn == self.settings.callsign)))
+                for line in state["lines"]:
+                    await board.mount(Static(line, markup=False))
+                await board.mount(Static("Draft locally: north 3, east, search · max 8 actions; look costs no airtime", classes="muted"))
+                await board.mount(Input(placeholder="e.g. east 2, south, search", id="wayfarer-command", disabled=not enabled))
+                await board.mount(Static("Enter commands for a local preview; nothing has transmitted.", id="wayfarer-preview", classes="muted"))
+                await board.mount(Button("Transmit expedition", id="wayfarer-send", disabled=not enabled, variant="primary"))
+                for i, choice in enumerate(state["choices"]):
+                    await board.mount(Button(choice["label"], id=f"wayfarer-choice-{i}", classes="wayfarer-choice", disabled=not enabled))
             elif state["kind"] == "piles":
                 for i, count in enumerate(state["piles"]):
                     await board.mount(Static(f"PILE {i+1}   {'◆ ' * count} ({count})", classes="nim-pile"))
@@ -1374,6 +1387,47 @@ class ArcadeTUI(App):
     def _word_pass(self):
         if self.engine and self.selected_id:
             self._run_action(partial(self.engine.legal_action, self.selected_id, b"\x01"))
+
+    @on(Button.Pressed, ".wayfarer-choice")
+    def _wayfarer_choice(self, event):
+        if not self.engine or not self.selected_id: return
+        view = self.engine.session(self.selected_id)["view"]
+        i = int(event.button.id.rsplit("-", 1)[1])
+        if i < len(view["choices"]):
+            self._run_action(partial(self.engine.legal_action, self.selected_id, bytes(view["choices"][i]["action"])))
+
+    @on(Input.Changed, "#wayfarer-command")
+    def _wayfarer_preview(self, event):
+        from .games.wayfarer import parse_expedition
+        if not self.engine or not self.selected_id: return
+        try:
+            session = self.engine.session(self.selected_id)
+            game = self.engine.registry.by_id(18)
+            state = game.decode_state(session["state"])
+            action = parse_expedition(event.value)
+            result = game.preview_expedition(state, tuple(session["players"]),
+                                             session["current_player"], action)
+            message = (f"Local preview: {result['room'].title()} ({result['location']%16+1},"
+                       f" {result['location']//16+1}) · +{result['collected']} relics"
+                       f" · {len(action)} payload bytes")
+        except (ValueError, KeyError, TypeError) as exc:
+            message = str(exc)
+        try: self.query_one("#wayfarer-preview", Static).update(message)
+        except Exception: pass
+
+    @on(Button.Pressed, "#wayfarer-send")
+    def _wayfarer_send(self):
+        if not self.engine or not self.selected_id: return
+        from .games.wayfarer import parse_expedition
+        try:
+            command = self.query_one("#wayfarer-command", Input).value
+            action = parse_expedition(command)
+            if not action:
+                self.notify("Look is local; your current room is shown above. No transmission.")
+                return
+            self._run_action(partial(self.engine.legal_action, self.selected_id, action))
+        except ValueError as exc:
+            self.notify(str(exc), severity="error")
 
     @on(Button.Pressed, "#plugin-submit")
     def _plugin_submit(self):

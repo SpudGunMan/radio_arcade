@@ -22,7 +22,7 @@ from .games.signal_siege import pack_play, pack_draft
 LOBBY = "arcade"
 MAX_GAME_TABS = 7  # Ragtime allows eight plugin tabs, including the lobby.
 NATIVE_GAMES = frozenset(
-    {"tic-tac-toe", "connect-four", "nim", "hexxagon", "signal-siege", "dots-and-boxes", "uno", "poker", "world-conquest"}
+    {"tic-tac-toe", "connect-four", "nim", "hexxagon", "signal-siege", "dots-and-boxes", "uno", "poker", "world-conquest", "wayfarer"}
 )
 NATIVE_GRIDS = frozenset({"tic-tac-toe", "connect-four"})
 LOBBY_FILTERS = (
@@ -371,6 +371,7 @@ class NativeArcadeTabs:
         self.siege_target = {}
         self.siege_reward = {}
         self.world_plan = {}
+        self.wayfarer_drafts = {}
         self.replays = {}  # tab -> confirmed snapshots, cursor, playback timer
         self.sync_feedback = {}  # tab -> manual request/reply status
         self._last_error = ""
@@ -2350,6 +2351,8 @@ class NativeArcadeTabs:
         game = info.key
         if (shown.get("view") or {}).get("kind") == "world-conquest":
             self._paint_world_conquest(canvas, shown, tab)
+        elif (shown.get("view") or {}).get("kind") == "table-game" and shown.get("game_id") == 18:
+            self._paint_wayfarer(canvas, shown, tab)
         elif (shown.get("view") or {}).get("kind") == "table-game":
             self._paint_table_game(canvas, shown, tab)
         elif game in NATIVE_GRIDS:
@@ -2608,6 +2611,89 @@ class NativeArcadeTabs:
                               bytes((0x40,source,target,amount)))
         elif action=="turn-end":
             self._perform(self._engine().legal_action,hit["sid"],b"\x41")
+        self.plugin.refresh(tab)
+
+    def _paint_wayfarer(self, canvas, row, tab):
+        """Native Ragtime adventure: append commands locally, send once."""
+        from .games.wayfarer import room, step, DIRECTIONS
+        view = row["view"]
+        draft = self.wayfarer_drafts.get(tab)
+        if draft is None or draft["revision"] != row.get("revision"):
+            draft = {"revision": row.get("revision"), "actions": []}
+            self.wayfarer_drafts[tab] = draft
+        actions = draft["actions"]
+        active = (row["status"] == "active" and row.get("current_player") == self.plugin.call
+                  and not row.get("pending_action") and not row.get("resync_pending"))
+        pos = view["location"]
+        for action in actions:
+            if action < 4:
+                pos = step(pos, action)
+        seed = int(view["seed"], 16)
+        room_name, relic = room(seed, pos)
+        for i, line in enumerate(view["lines"]):
+            canvas.text_colour(ARCADE["text"])
+            canvas.font(12, bold=(i == 0))
+            canvas.text(20, 137+i*20, line[:int(max(26, (canvas.width-35)//7))])
+        formatted = " ".join((*DIRECTIONS, "search")[action].upper() for action in actions)
+        canvas.text_colour(ARCADE["mint"])
+        canvas.font(13, bold=True)
+        draft_title = "DRAFT (%d/8): %s" % (len(actions), formatted or "empty")
+        canvas.text(20, 207, draft_title[:int(max(28,(canvas.width-30)//7))])
+        canvas.text_colour(ARCADE["muted"])
+        canvas.font(12)
+        relic_hint = "relic" if relic and pos not in view["claimed_rooms"] else "explored"
+        canvas.text(20, 227, "Preview: %s · (%d,%d) · %s" %
+                    (room_name.title(), pos%16+1, pos//16+1, relic_hint))
+        options = [("north", "NORTH"), ("east", "EAST"), ("south", "SOUTH"),
+                   ("west", "WEST"), ("search", "SEARCH"), ("undo", "UNDO"),
+                   ("clear", "CLEAR"), ("send", "TRANSMIT")]
+        rects = []
+        columns = 4 if canvas.width >= 420 else 3
+        width = max(68, (canvas.width-40)/columns)
+        for i, (command, label) in enumerate(options):
+            x = 20 + (i%columns)*width
+            y = 251 + (i//columns)*34
+            enabled = active and (len(actions) < 8 if command in (*DIRECTIONS, "search")
+                                  else bool(actions))
+            canvas.brush(ARCADE["raised"])
+            canvas.pen(ARCADE["muted"], 1)
+            canvas.rect(x+2, y+2, width-4, 29, radius=5)
+            canvas.text_colour(ARCADE["text"] if enabled else ARCADE["muted"])
+            canvas.font(11, bold=(command == "send"))
+            canvas.text(x+9, y+10, label)
+            if enabled:
+                rects.append((x,y,width,33,command))
+        self.hitboxes[tab] = dict(kind="wayfarer", sid=row["id"],
+                                 revision=row.get("revision"), rects=rects)
+
+    def _wayfarer_action(self, tab, row, command):
+        from .games.wayfarer import DIRECTIONS, step
+        draft = self.wayfarer_drafts.get(tab)
+        if draft is None or draft["revision"] != row.get("revision"):
+            return
+        if (row["status"] != "active" or row.get("current_player") != self.plugin.call
+                or row.get("pending_action") or row.get("resync_pending")):
+            return
+        actions = draft["actions"]
+        if command == "send":
+            if actions and self._perform(self._engine().legal_action, row["id"], bytes(actions)):
+                actions.clear()
+        elif command == "clear":
+            actions.clear()
+        elif command == "undo":
+            if actions: actions.pop()
+        elif command in (*DIRECTIONS, "search") and len(actions) < 8:
+            if command in DIRECTIONS:
+                pos = row["view"]["location"]
+                try:
+                    for action in actions:
+                        if action < 4: pos = step(pos, action)
+                    step(pos, DIRECTIONS.index(command))
+                except ValueError:
+                    return
+                actions.append(DIRECTIONS.index(command))
+            else:
+                actions.append(4)
         self.plugin.refresh(tab)
 
     def _paint_table_game(self, canvas, row, tab):
@@ -3104,6 +3190,11 @@ class NativeArcadeTabs:
                         elif plan["source"]!=region:
                             plan["target"]=region
                     self.plugin.refresh(e.tab)
+                    return
+        elif hit["kind"] == "wayfarer":
+            for x,y,w,h,command in hit["rects"]:
+                if x <= e.x < x+w and y <= e.y < y+h:
+                    self._wayfarer_action(e.tab, row, command)
                     return
         elif hit["kind"] == "table-game":
             for x,y,w,h,action in hit["rects"]:

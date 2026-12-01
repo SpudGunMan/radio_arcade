@@ -2061,6 +2061,72 @@ function renderWorldConquest(session, view, host) {
   draw();
 }
 
+function compileWayfarer(text) {
+  const aliases={n:0,north:0,e:1,east:1,s:2,south:2,w:3,west:3,search:4,take:4,get:4};
+  const tokens=text.trim().toLowerCase().split(/[\s,;]+/).filter(Boolean);
+  if(tokens.length===1 && ["look","l"].includes(tokens[0]))return [];
+  const data=[]; let previousWasDirection=false;
+  for(const token of tokens){
+    if(/^\d+$/.test(token)){
+      const count=Number(token);
+      if(!previousWasDirection||count<1||count>8)throw Error("Repeat count must follow a direction (1–8)");
+      for(let i=1;i<count;i++)data.push(data[data.length-1]);
+      previousWasDirection=false;
+    }else{
+      if(!(token in aliases))throw Error("Unknown command: "+token);
+      data.push(aliases[token]);
+      previousWasDirection=aliases[token]!==4;
+    }
+    if(data.length>8)throw Error("Maximum eight steps per expedition");
+  }
+  if(!data.length)throw Error("Enter a direction, search, or look");
+  return data;
+}
+
+function renderWayfarer(session, view, block) {
+  for(const line of view.lines)block.append(node("p","turn-meta",line));
+  const panel=node("div","table-game-choices");
+  const input=node("input", "wayfarer-command");
+  input.type="text";
+  input.placeholder="north 3, east, search (8 commands max)";
+  input.setAttribute("aria-label","Draft a Wayfarer expedition locally");
+  input.disabled=!canAct(session);
+  const hint=node("p","turn-meta", "Your draft stays local until you send it.");
+  const send=node("button","button primary","Transmit expedition");
+  send.disabled=true;
+  const preview=()=>{
+    try {
+      const action=compileWayfarer(input.value);
+      if(!action.length){hint.textContent="Look is local. No radio transmission needed.";send.disabled=true;return;}
+      let x=view.location%16, y=Math.floor(view.location/16);
+      const claimed=new Set(view.claimed_rooms); let collected=0;
+      const places=["echoing cavern","forgotten library","mossy shrine","ruined hall",
+                    "crystal grotto","abandoned guardroom","sunken vault","stone gallery"];
+      for(const code of action){
+        if(code===0)y--;if(code===1)x++;if(code===2)y++;if(code===3)x--;
+        if(x<0||y<0||x>=16||y>=16)throw Error("The passage ends: route leaves the map");
+        const pos=y*16+x;
+        if(code===4 && (view.tile_codes[pos]&8) && !claimed.has(pos)){
+          claimed.add(pos);collected++;
+        }
+      }
+      const title=places[view.tile_codes[y*16+x]&7];
+      hint.textContent=title+" · ("+(x+1)+", "+(y+1)+") · +"+collected+" relics · "+
+                       action.length+" RF payload bytes, one expedition submission";
+      send.disabled=!canAct(session);
+    }catch(err){hint.textContent=err.message;send.disabled=true;}
+  };
+  input.addEventListener("input",preview);
+  input.addEventListener("keydown",event=>{if(event.key==="Enter"&&!send.disabled){event.preventDefault();send.click();}});
+  send.onclick=()=>{try{const action=compileWayfarer(input.value);if(action.length)submitAction(action);}catch(err){hint.textContent=err.message;}};
+  panel.append(input,send,hint);
+  for(const choice of view.choices){
+    const b=node("button","button secondary",choice.label);
+    b.disabled=!canAct(session);b.onclick=()=>submitAction(choice.action);panel.append(b);
+  }
+  block.append(panel);
+}
+
 function renderGame(session) {
   const view = session.view;
   const host = $("#arena-body"); document.querySelectorAll(".word-drag-ghost").forEach(g=>g.remove()); host.replaceChildren();
@@ -2085,6 +2151,7 @@ function renderGame(session) {
     case "hexxagon": renderHexxagon(session, view, block); break;
     case "world-conquest": renderWorldConquest(session, view, block); break;
     case "table-game": {
+      if(session.game_id===18){renderWayfarer(session,view,block);break;}
       for (const line of view.lines) block.append(node("p", "turn-meta", line));
       const board = node("div", "table-game-board");
       const cells = view.cells || [];

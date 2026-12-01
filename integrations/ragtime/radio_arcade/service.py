@@ -983,7 +983,8 @@ class ArcadeService:
             if hasattr(self.transport, "connect_peer") and len(row["players"]) > 2:
                 raise ValueError("connected mode supports two players until a relay is available")
             players = tuple(row["players"])
-            state = game.new_state(players)
+            state = (game.new_seeded_state(players, int(sid, 16))
+                     if callable(getattr(game, "new_seeded_state", None)) else game.new_state(players))
             encoded_state = game.encode_state(state)
             snapshot = encode_roster_state(players, encoded_state)
             if row.get("hosted"):
@@ -1802,6 +1803,10 @@ class ArcadeService:
         if hasattr(self.transport, "connect_peer") and len(players) > 2:
             raise ValueError("connected mode cannot join a game with more than two players")
         decoded = game.decode_state(state)
+        # Seeded worlds must agree on the same existing 64-bit session ID;
+        # otherwise peers could silently build incompatible procedural rooms.
+        if callable(getattr(game, "new_seeded_state", None)) and decoded.get("seed") != packet.session:
+            return False
         if hasattr(game, "validate_roster"):
             game.validate_roster(decoded, players)
         if decoded.get("finished") or game.current_player(decoded, players) not in players:
@@ -1936,6 +1941,10 @@ class ArcadeService:
         if row["status"] not in (("invited", "joining", "observing", "lobby") if row.get("hosted") else ("invited", "joining", "observing")) and tuple(row["players"]) != players:
             return False
         decoded = game.decode_state(state)
+        # Seeded worlds must agree on the same existing 64-bit session ID;
+        # otherwise peers could silently build incompatible procedural rooms.
+        if callable(getattr(game, "new_seeded_state", None)) and decoded.get("seed") != packet.session:
+            return False
         if hasattr(game, "validate_roster"):
             game.validate_roster(decoded, players)
         turn = game.current_player(decoded, players)

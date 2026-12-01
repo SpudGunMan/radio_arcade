@@ -21,6 +21,11 @@ Game IDs identify rules and payload codecs for stations that want to interoperat
 | 15 | `uno` | UNO (open hands) | 2–4 | Simplified open-hand edition |
 | 16 | `poker` | Poker (open five-card draw) | 2–4 | No betting |
 | 17 | `world-conquest` | World Conquest | 2–6 | Built-in, 42 schematic geo regions |
+| 18 | `wayfarer` | Wayfarer | 1–4 | Experimental seeded adventure; desktop/web/TUI/Ragtime |
+
+Wayfarer uses its 64-bit session ID as the shared procedural world seed and
+transmits only batched direction/search commands and a compact changed-state
+snapshot. See [Wayfarer development notes](docs/WAYFARER.md).
 
 World Conquest uses a 53-byte baseline state and 1–5-byte ordinary phase actions. See [rules, geography and state codec](docs/WORLD-CONQUEST.md).
 

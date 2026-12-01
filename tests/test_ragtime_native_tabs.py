@@ -104,6 +104,34 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(self.aa.engine.session(sid)["status"], "active")
         self.assertEqual(self.ab.engine.session(sid)["status"], "active")
 
+    def test_wayfarer_native_draft_does_not_transmit_until_commit(self):
+        sid = self._invite("wayfarer")
+        self._accept(sid)
+        tab = "game:" + sid
+        self.a.paint(tab, width=700, height=560)
+        self.assertEqual(self.aa.tabs.hitboxes[tab]["kind"], "wayfarer")
+        original = self.aa.engine.session(sid)["state"]
+        for command in ("east", "east", "search"):
+            self.a.paint(tab, width=700, height=560)
+            rect = next(rect for rect in self.aa.tabs.hitboxes[tab]["rects"] if rect[4] == command)
+            x, y, w, h, _ = rect
+            self.a.pointer(tab, "down", x+w/2, y+h/2)
+            self.a.pointer(tab, "up", x+w/2, y+h/2)
+            pump(self.a, self.b)
+        self.assertEqual(self.aa.engine.session(sid)["state"], original)
+        self.assertEqual(self.ab.engine.session(sid)["state"], original)
+        self.assertEqual(self.aa.tabs.wayfarer_drafts[tab]["actions"], [1,1,4])
+        self.a.paint(tab, width=700, height=560)
+        rect = next(rect for rect in self.aa.tabs.hitboxes[tab]["rects"] if rect[4] == "send")
+        x, y, w, h, _ = rect
+        self.a.pointer(tab, "down", x+w/2, y+h/2)
+        self.a.pointer(tab, "up", x+w/2, y+h/2)
+        pump(self.a, self.b)
+        self.assertEqual(self.aa.engine.session(sid)["revision"], 1)
+        self.assertEqual(self.aa.engine.session(sid)["state"], self.ab.engine.session(sid)["state"])
+        self.assertEqual(self.aa.engine.registry.by_key("wayfarer").decode_state(
+            self.aa.engine.session(sid)["state"])["positions"][0], 2)
+
     def test_hide_active_table_is_local_reversible_and_persists(self):
         from radio_arcade.store import SessionStore
         sid = self._invite()

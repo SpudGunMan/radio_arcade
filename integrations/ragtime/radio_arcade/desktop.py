@@ -60,6 +60,7 @@ GAME_GLYPHS = {
     "nim": "◆",
     "pico8-cartridge": "👾",
     "external-game": "🕹",
+    "wayfarer": "⌁",
 }
 
 
@@ -2962,6 +2963,49 @@ class ArcadeWindow(QMainWindow):
                 button = QPushButton(choice["label"]); button.setEnabled(enabled)
                 button.clicked.connect(lambda checked=False, a=bytes(choice["action"]): self._submit_action(a))
                 grid.addWidget(button, i // 3, i % 3)
+            if session["game_id"] == 18:
+                from .games.wayfarer import parse_expedition, room, step
+                command = QLineEdit()
+                command.setPlaceholderText("north 3, east, search — up to 8 commands")
+                hint = QLabel("Compose an expedition locally; only Send transmits it.")
+                hint.setWordWrap(True)
+                send = QPushButton("Send expedition")
+                send.setEnabled(enabled)
+                command.setEnabled(enabled)
+                def preview_wayfarer(text):
+                    try:
+                        action = parse_expedition(text)
+                        if not action:
+                            hint.setText("Look stays local. Your current room is displayed above.")
+                        else:
+                            position = view["location"]
+                            claimed = set(view["claimed_rooms"])
+                            collected = 0
+                            for op in action:
+                                if op < 4: position = step(position, op)
+                                elif room(int(view["seed"], 16), position)[1] and position not in claimed:
+                                    claimed.add(position)
+                                    collected += 1
+                            title, _ = room(int(view["seed"], 16), position)
+                            hint.setText(f"Preview: {title.title()} ({position%16+1}, {position//16+1})"
+                                         f" · +{collected} relics · {len(action)} RF payload bytes")
+                        send.setEnabled(enabled and bool(action))
+                    except ValueError as exc:
+                        hint.setText(str(exc))
+                        send.setEnabled(False)
+                def send_wayfarer():
+                    try:
+                        action = parse_expedition(command.text())
+                        if action and enabled: self._submit_action(action)
+                    except ValueError as exc:
+                        hint.setText(str(exc))
+                command.textChanged.connect(preview_wayfarer)
+                command.returnPressed.connect(send_wayfarer)
+                send.clicked.connect(send_wayfarer)
+                box.addWidget(command)
+                box.addWidget(hint)
+                box.addWidget(send)
+                preview_wayfarer("")
             box.addWidget(panel); self.board_layout.addWidget(host)
         elif view["kind"] == "grid":
             board = QWidget(); grid = QGridLayout(board); grid.setSpacing(12)
