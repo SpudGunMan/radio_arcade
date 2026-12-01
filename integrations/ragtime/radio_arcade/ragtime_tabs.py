@@ -674,6 +674,77 @@ class NativeArcadeTabs:
         self.plugin.refresh(tab)
         return True
 
+    def show_watch(self, sid, focus=True):
+        """Open a local receive-only spectator tab, never a player table."""
+        monitor = getattr(self.bridge, "spectators", None)
+        if not self.available() or not monitor:
+            return False
+        row = monitor.session(sid)
+        if not row:
+            return False
+        tab = "watch:" + row["id"]
+        if tab not in self.opened and len(self.opened) >= MAX_GAME_TABS + 1:
+            self._error("Ragtime allows eight Arcade tabs. Close another first.")
+            return False
+        self._layout(tab, self._watch_layout(row), focus=focus)
+        self.plugin.refresh(tab)
+        return True
+
+    def _watch_layout(self, row):
+        view = row.get("view") or {}
+        phase = view.get("phase") or row.get("status")
+        invitee = row.get("invitee") or "another station"
+        side = [
+            ui.label("SPECTATOR · READ ONLY"),
+            ui.label("You were not invited to play. Watching does not join the game or transmit."),
+            ui.label("%s invited %s" % (row["coordinator"], invitee)),
+            ui.label("Match #" + row["id"][-4:].upper()),
+            ui.label("State: %s · revision %s" % (phase, row.get("revision", 0))),
+        ]
+        if not view:
+            side.append(ui.label(
+                "The invitation was cancelled." if row["status"] == "cancelled"
+                else "Waiting for an overheard START or SNAPSHOT. No automatic sync request will be sent."))
+        else:
+            players = row.get("players") or []
+            side.append(ui.label("PLAYERS"))
+            side.append(ui.table(
+                "watch-players", ["Station", "Turn"],
+                [ui.cells(call, call, "▶" if call == row.get("current_player") else "")
+                 for call in players]))
+            last = row.get("last_move")
+            if last:
+                side.append(ui.label("LAST CONFIRMED MOVE"))
+                side.append(ui.label("%s · %s" % (
+                    last.get("actor", ""), last.get("description", ""))))
+        if row.get("error"):
+            side.append(ui.label("Recovery needed: " + str(row["error"])[:120]))
+        return {
+            "title": ("Watch · %s #%s" % (row["game"], row["id"][-4:]))[:68],
+            "toolbar": [ui.button("lobby", "← Arcade"),
+                        ui.stretch(), ui.label("READ ONLY")],
+            "side": side, "bottom": [],
+            "status": "SPECTATOR · READ ONLY · NO RADIO TRANSMISSIONS",
+            "canvas": ui.canvas(background=ARCADE["bg"], hover=False, keys=False),
+        }
+
+    def watch_changed(self, sid=None):
+        if not self.available():
+            return
+        monitor = getattr(self.bridge, "spectators", None)
+        if not monitor:
+            return
+        for tab in tuple(self.opened):
+            if not tab.startswith("watch:") or (sid and tab[6:] != str(sid).upper()):
+                continue
+            row = monitor.session(tab[6:])
+            if row is None:
+                self.plugin.close_tab(tab)
+                self._forget(tab)
+            else:
+                self._layout(tab, self._watch_layout(row))
+                self.plugin.refresh(tab)
+
     def changed(self, sid=None, name=None, data=None):
         """Called on the plugin thread, never on ArcadeService's worker thread."""
         if not self.available():
@@ -1578,6 +1649,11 @@ class NativeArcadeTabs:
     def control(self, tab, control, value, what):
         if tab not in self.opened:
             return
+        if tab.startswith("watch:"):
+            # Deliberately no path to the player engine's RF actions.
+            if control == "lobby":
+                self.show_lobby()
+            return
         if control == "full":
             self.bridge.raise_full_window(
                 tab[5:] if tab.startswith("game:") else None
@@ -1763,7 +1839,7 @@ class NativeArcadeTabs:
     def _canvas_button(self, canvas, tab, action, label, x, y, width, height,
                        *, variant="primary", sid=None):
         """Branded click target; native action menus supply keyboard fallback."""
-        if width < 82 or height < 27 or y + height > canvas.height:
+        if tab.startswith("watch:") or width < 82 or height < 27 or y + height > canvas.height:
             return
         focused = self.action_focus.get(tab) == action
         hovered = self.action_hover.get(tab) == action
@@ -1852,7 +1928,7 @@ class NativeArcadeTabs:
 
     def key(self, e):
         """Arrow/Tab navigation inside a focused canvas; menus remain accessible."""
-        if e.tab not in self.opened or getattr(e, "repeat", False):
+        if e.tab not in self.opened or e.tab.startswith("watch:") or getattr(e, "repeat", False):
             return
         actions = self.action_hitboxes.get(e.tab, ())
         if not actions:
@@ -1880,6 +1956,16 @@ class NativeArcadeTabs:
         _arcade_backdrop(canvas)
         if tab == LOBBY:
             self._paint_lobby(canvas)
+            return
+        if tab.startswith("watch:"):
+            monitor = getattr(self.bridge, "spectators", None)
+            row = monitor.session(tab[6:]) if monitor else None
+            if row:
+                self._paint_game(canvas, row, tab)
+                # The generic board painters may prepare hitboxes. No spectator
+                # surface can make a move, even if a game thinks it's our turn.
+                self.action_hitboxes.pop(tab, None)
+                self.hitboxes.pop(tab, None)
             return
         if not tab.startswith("game:"):
             return
@@ -2306,6 +2392,8 @@ class NativeArcadeTabs:
             radius=7,
         )
         banner = (
+            "SPECTATOR · READ ONLY · NO RADIO TRANSMISSIONS"
+            if tab.startswith("watch:") else
             "REPLAY · REV %s · FRAME %s/%s · LOCAL ONLY" %
             (frame["revision"], replay["index"] + 1, len(replay["frames"]))
             if replay else
@@ -2324,7 +2412,7 @@ class NativeArcadeTabs:
             canvas.text(width - 34, 98,
                         "REV %s" % row.get("revision", 0), anchor="ne")
         self.hitboxes.pop(tab, None)
-        if not replay and row["status"] in ("active", "finished", "joining") and width >= 535:
+        if not tab.startswith("watch:") and not replay and row["status"] in ("active", "finished", "joining") and width >= 535:
             self._canvas_button(canvas, tab, "sync", "↻ RESYNC",
                                 width - 264, 37, 112, 34, variant="secondary", sid=row["id"])
             if row.get("revision", 0) > 0:
@@ -2388,6 +2476,18 @@ class NativeArcadeTabs:
             canvas.text(canvas.width / 2, canvas.height - 30, line, anchor="s")
 
     def _paint_waiting(self, canvas, row, tab):
+        if tab.startswith("watch:"):
+            width = canvas.width
+            _arcade_panel(canvas, 24, 155, max(120, width - 48), 200, accent=ARCADE["blue"])
+            canvas.font(19, bold=True)
+            canvas.text_colour(ARCADE["text"])
+            canvas.text(40, 184, "WAITING FOR OVERHEARD GAME STATE")
+            canvas.font(13)
+            canvas.text_colour(ARCADE["muted"])
+            canvas.text(40, 224, "Watch only · no invitation accepted · no TX")
+            canvas.text(40, 254, "The board appears after a START or SNAPSHOT is heard.")
+            canvas.text(40, 281, "If earlier transmissions were missed, it may remain unavailable.")
+            return
         width = canvas.width
         x, y, w = 24, 158, max(120, width - 48)
         _arcade_panel(canvas, x, y, w, 190, accent=ARCADE["violet"])
@@ -2830,7 +2930,7 @@ class NativeArcadeTabs:
         return row
 
     def pointer(self, e):
-        if e.tab not in self.opened:
+        if e.tab not in self.opened or e.tab.startswith("watch:"):
             return
         if e.what in ("move", "leave"):
             hovered = (self._canvas_target(e.tab, e.x, e.y)

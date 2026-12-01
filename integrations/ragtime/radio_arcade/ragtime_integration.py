@@ -402,6 +402,12 @@ class RagtimeTransport:
                 self._cq_retry_timer.cancel()
                 self._cq_retry_timer = None
                 self._retry_cq()
+            # Discovery and spectators see only attributed, reassembled
+            # broadcast App frames. Never let a sealed/session-only record
+            # masquerade as an overheard invitation.
+            observer = getattr(self, "on_overheard", None)
+            if observer and message.path == "broadcast":
+                observer(frame, packet, message.path)
             if ref is not None:
                 self.on_frame_with_ref(frame, ref)
             else:
@@ -522,6 +528,8 @@ class RagtimeArcade:
         self.enable_web = enable_web
         self.transport = RagtimeTransport(plugin)
         self.engine = None
+        self.spectators = None
+        self._watch_card_state = {}
         self.controller = None
         self.server = None
         self.server_thread = None
@@ -616,6 +624,15 @@ class RagtimeArcade:
         self.engine = ArcadeService(self.plugin.call, self.transport,
                     store=SessionStore(self.data_dir / ("arcade-" + self.plugin.call + ".db")),
                     discovery_legacy_cq=False, discovery_games=reply_games)
+        from .spectator import SpectatorMonitor
+        self.spectators = SpectatorMonitor(
+            self.plugin.call,
+            self.data_dir / ("spectators-" + self.plugin.call + ".db"),
+            self.engine.registry, on_change=self._spectator_changed)
+        self.spectators.engine.subscribe(
+            lambda event: self.plugin.call_soon(self.tabs.watch_changed, event.session))
+        self.transport.on_overheard = self.spectators.receive
+        self._watch_card_state.clear()
         with self._turn_notice_lock:
             self._turn_notice_state = {
                 row["id"]: (row.get("status"), row.get("current_player"), row.get("revision"))
@@ -682,6 +699,45 @@ class RagtimeArcade:
             self.plugin.log("Radio Arcade: http://127.0.0.1:%s/" % self.server.server_port)
         if self.plugin.transport is not None:
             self.transport.transport_changed(self.plugin.transport)
+
+    def _spectator_changed(self, sid):
+        # Invites/accepts are discovery events, not received invitations.
+        self.plugin.call_soon(self._publish_watch_card, sid)
+        self.plugin.call_soon(self.tabs.watch_changed, sid)
+
+    def _publish_watch_card(self, sid):
+        monitor = self.spectators
+        candidate = monitor.candidate(sid) if monitor else None
+        if not candidate or not self._card_capable():
+            return
+        key = (candidate["inviter"], candidate["invitee"], candidate["accepted"],
+               candidate["watching"], candidate["cancelled"])
+        if self._watch_card_state.get(sid) == key:
+            return
+        self._watch_card_state[sid] = key
+        from .ragtime_tabs import ARCADE
+        headline = ("OVERHEARD · CANCELLED" if candidate["cancelled"] else
+                    "WATCHING · READ ONLY" if candidate["watching"] else
+                    "OVERHEARD · NOT YOUR INVITE")
+        if candidate["cancelled"]:
+            status = "Cancelled"
+        elif candidate["accepted"]:
+            status = "Accepted" if not candidate["watching"] else "Watching"
+        else:
+            status = "Invite overheard" if not candidate["watching"] else "Waiting for game"
+        card = self._card_picture(
+            candidate["game"], headline,
+            candidate["inviter"] + " → " + candidate["invitee"],
+            "INVITER → INVITEE", sid[-4:], ARCADE["blue"])
+        self.plugin.card(
+            ("%s invited %s to %s · %s · SPECTATOR ONLY; not an invitation to you"
+             % (candidate["inviter"], candidate["invitee"], candidate["game"], status))[:200],
+            tab="broadcast", id="ra-watch-" + sid.lower(),
+            picture=card, background="#0b111b",
+            buttons=[] if candidate["cancelled"] else
+                    [("view", "View · read-only")] if candidate["watching"]
+                    else [("watch", "Watch game · read-only")],
+        )
 
     def _engine_event(self, event):
         if event.name not in (
@@ -1033,6 +1089,13 @@ class RagtimeArcade:
 
     def _card_clicked(self, tab, card_id, button):
         """Handle local chat-card actions; only Accept sends a game frame."""
+        if tab == "broadcast" and isinstance(card_id, str) and card_id.startswith("ra-watch-"):
+            sid = card_id[len("ra-watch-"):]
+            if (len(sid) == 16 and all(c in "0123456789abcdef" for c in sid)
+                    and button in ("watch", "view") and self.spectators
+                    and self.spectators.watch(sid)):
+                self.tabs.show_watch(sid.upper())
+            return
         if self.engine is None or tab not in ("broadcast", "session"):
             return
         if (
@@ -1320,6 +1383,11 @@ class RagtimeArcade:
         elif self.engine:
             self.engine.close()
         self.engine = None
+        self.transport.on_overheard = None
+        if self.spectators:
+            self.spectators.close()
+            self.spectators = None
+        self._watch_card_state.clear()
         with self._turn_notice_lock:
             self._turn_notice_state.clear()
         self.transport.close()
