@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import deque
 from hashlib import blake2s
 import math
+import json
 import os
 from pathlib import Path
 import struct
@@ -19,7 +20,8 @@ import webbrowser
 from .service import ArcadeService, station_name
 from .settings import Settings
 from .store import SessionStore
-from .wire import Packet, decode
+from .wire import Kind, Packet, decode
+from .discovery import decode_request, ragtime_hand_value
 
 APP_ID = 1
 # Invalid as a v6 compact frame: its second byte is always <= 15.
@@ -117,13 +119,20 @@ class RagtimeTransport:
     """
 
     supports_compact = False  # use complete, independently attributable frames
-    supports_hands = False     # Ragtime owns D2G Hand windows
+    host_managed_hands = True  # Ragtime owns timing, identity and channel assignment
+    hand_channels = 40
+
+    @property
+    def supports_hands(self):
+        return bool(getattr(self.plugin, "hands", False) and hasattr(self.plugin, "raise_hand"))
     cwid_active = True         # Ragtime/host already identifies each D2G burst
     cwid_warning = None
 
     def __init__(self, plugin):
         self.plugin = plugin
         self.on_frame = lambda frame: None
+        self.on_frame_with_ref = lambda frame, ref: self.on_frame(frame)
+        self._hand_handler = lambda kind, data: None
         self.on_status = lambda state, peer: None
         self.closed = threading.Event()
         self.closed.set()
@@ -139,6 +148,8 @@ class RagtimeTransport:
         self._notice = None
         self._reassembler = Reassembler()
         self._stopped = False
+        self._pending_cq = None
+        self._cq_retry_timer = None
         self._debug_file = None
         if os.environ.get("RAGTIME_ARCADE_DEBUG") == "1":
             self._debug_file = Path(os.environ.get("RAGTIME_DATA_DIR", ".")) / "bridge-transport.log"
@@ -169,6 +180,56 @@ class RagtimeTransport:
             self._waiting.append(frame)
             self._trace("queue", getattr(decode(frame), "kind", "?"), len(frame), "waiting", len(self._waiting), "active", bool(self._active))
         self.plugin.call_soon(self._drain)
+
+    def set_hand_handler(self, callback):
+        self._hand_handler = callback
+
+    def send_roll_call(self, frame, tag, channels, delay_s=3.0):
+        if not self.supports_hands:
+            raise ValueError("Ragtime Hands are not enabled")
+        with self._lock:
+            if self._pending_cq is not None:
+                raise ValueError("A CQ is already waiting for Ragtime")
+            self._pending_cq = bytes(frame)
+        try:
+            self.send(frame)
+        except Exception:
+            with self._lock:
+                self._pending_cq = None
+            raise
+
+    def _retry_cq(self):
+        self._cq_retry_timer = None
+        frame = self._pending_cq
+        if not frame or self._stopped:
+            return
+        if not self.supports_hands:
+            self._pending_cq = None
+            self._hand_handler("end", {"round": decode(frame).sequence, "outcome": "no_hands"})
+            return
+        self.send(frame)
+
+    def _wait_cq(self, packet, outgoing):
+        # The host has explicitly rejected this send BEFORE transmission.
+        # Retrying the RPC does not send a second over-the-air CQ.
+        self._hand_handler("waiting", {"round": packet.sequence, "reason": outgoing.reason})
+        delay = max(5.0, float(outgoing.after_s or 0))
+        self._finish()
+        if self._cq_retry_timer is None and not self._stopped:
+            self._cq_retry_timer = self.plugin.after(delay, self._retry_cq)
+
+    def send_hand(self, message, tag, delay_s, channel, payload):
+        if not self.supports_hands or not getattr(message.hands, "can_raise", False):
+            return False
+        def state(raised):
+            if raised.state in ("sent", "dropped", "refused"):
+                self._hand_handler("reply", {"outcome": raised.state, "reason": raised.reason})
+        try:
+            self.plugin.raise_hand(message, value=ragtime_hand_value(payload), on_state=state)
+        except (ValueError, RuntimeError, OSError) as exc:
+            self.plugin.log("Radio Arcade Hand refused:", exc)
+            return False
+        return True
 
     def _select_path(self, frame: bytes):
         packet = decode(frame)
@@ -218,12 +279,19 @@ class RagtimeTransport:
                 None if getattr(self.plugin, "has_cards", False)
                 else self._invitation_notice(self._active)
             )
-            self._parts = fragment(self._active, self.plugin.room(self._path, self._notice))
+            packet = decode(self._active)
+            if isinstance(packet, Packet) and packet.kind == Kind.ROLL_CALL:
+                if not self.supports_hands or len(self._active) > self.plugin.room("broadcast", hands=True):
+                    raise ValueError("Hand CQ unavailable in Ragtime")
+                self._parts = [self._active]
+            else:
+                self._parts = fragment(self._active, self.plugin.room(self._path, self._notice))
             self._part_index = 0
             self._trace("drain", getattr(decode(self._active), "kind", "?"), "parts", len(self._parts), "path", self._path, "room", self.plugin.room(self._path))
             self._send_part()
         except Exception as exc:
             self.plugin.log("Radio Arcade send preparation failed:", exc)
+            self._fail_roll("unavailable")
             self._finish()
 
     def _send_part(self):
@@ -237,22 +305,56 @@ class RagtimeTransport:
         token = self._part_token
         self._trace("send part", self._part_index, "kind", getattr(pkt, "kind", "?"), "bytes", len(part))
         try:
+            if isinstance(pkt, Packet) and pkt.kind == Kind.ROLL_CALL:
+                delay, channels = decode_request(pkt.payload)
+                def heard(hand):
+                    if token is self._part_token and hand.sender:
+                        self._hand_handler("heard", {"round": pkt.sequence, "sender": hand.sender,
+                                                     "value": hand.value, "snr": hand.snr})
+                def ended(out):
+                    if token is self._part_token:
+                        self._pending_cq = None
+                        self._hand_handler("end", {"round": pkt.sequence, "outcome": out.hands_outcome})
+                        self._finish()
+                self.plugin.send(part, path="broadcast", hands={"delay_s": delay / 10, "channels": channels},
+                                 on_state=lambda out: self._sent_part(token, out),
+                                 on_hand=heard, on_hands_end=ended)
+                return
             self.plugin.send(part, path=self._path, to=self._to, start=start,
                              notice=self._notice if self._part_index == 0 else None,
                              on_state=lambda out: self._sent_part(token, out))
         except Exception as exc:
             self.plugin.log("Radio Arcade Ragtime send refused:", exc)
+            self._fail_roll("refused")
             self._finish()
+
+    def _fail_roll(self, outcome):
+        if self._active:
+            packet = decode(self._active)
+            if isinstance(packet, Packet) and packet.kind == Kind.ROLL_CALL:
+                self._pending_cq = None
+                self._hand_handler("end", {"round": packet.sequence, "outcome": outcome})
 
     def _sent_part(self, token, outgoing):
         self._trace("send-state", outgoing.id, outgoing.state, "reason", outgoing.reason, "why", outgoing.why, "held", outgoing.held, "active", bool(self._active))
         if token is not self._part_token or self._active is None:
             return  # stale delivered/sealed notification for an earlier send
         if outgoing.state == "rejected" or outgoing.lost:
+            packet = decode(self._active)
+            if (isinstance(packet, Packet) and packet.kind == Kind.ROLL_CALL
+                    and outgoing.state == "rejected" and not outgoing.gone
+                    and outgoing.retry in ("when_ready", "after")):
+                self._wait_cq(packet, outgoing)
+                return
             self.plugin.log("Radio Arcade send rejected:", outgoing.reason,
                             "retry:", outgoing.retry)
+            self._fail_roll(outgoing.reason or "lost")
             self._finish()
         elif outgoing.gone:
+            pkt = decode(self._active)
+            if isinstance(pkt, Packet) and pkt.kind == Kind.ROLL_CALL:
+                self._hand_handler("started", {"round": pkt.sequence, "game_id": pkt.game})
+                return  # wait for the host's hands.end before draining the queue
             self._part_index += 1
             if self._part_index < len(self._parts):
                 self._send_part()
@@ -292,7 +394,18 @@ class RagtimeTransport:
                 # Compact frames need a known roster; this bridge never sends
                 # them, but permit peers that do when attribution is possible.
                 return
-            self.on_frame(frame)
+            window = getattr(message, "hands", None)
+            ref = ({"id": message, "snr": message.snr}
+                   if window and window.can_raise and packet.kind == Kind.ROLL_CALL
+                   and frame == message.data and message.path == "broadcast" else None)
+            if self._cq_retry_timer is not None and self._pending_cq is not None:
+                self._cq_retry_timer.cancel()
+                self._cq_retry_timer = None
+                self._retry_cq()
+            if ref is not None:
+                self.on_frame_with_ref(frame, ref)
+            else:
+                self.on_frame(frame)
         except (ValueError, KeyError, IndexError) as exc:
             self.plugin.log("Ignored invalid Arcade App record:", exc)
 
@@ -311,6 +424,10 @@ class RagtimeTransport:
             self._stopped = True
             self._waiting.clear()
             self._known.clear()
+        self._pending_cq = None
+        if self._cq_retry_timer is not None:
+            self._cq_retry_timer.cancel()
+            self._cq_retry_timer = None
         self.closed.set()
 
     def set_status_handler(self, callback):
@@ -330,6 +447,14 @@ class RagtimeWebController:
                 # No independent host, callsign, group, or PTT configuration.
                 raise ValueError("Ragtime owns the radio and station settings; configure them in Ragtime.")
 
+            def _command(self, data):
+                if data.get("command") == "configure_discovery":
+                    # Embedded browser shares the plugin's live settings, never
+                    # the standalone application's settings file.
+                    self.engine.configure_discovery(auto_reply=data.get("auto_reply"),
+                        status=data.get("status"), games=data.get("games"), legacy_cq=False)
+                    return {"ok": True}
+                return super()._command(data)
             def dispatch(self, method, path, body=b""):
                 # Polling is not operator activity. Deliberate actions are.
                 if method == "POST" and not path.startswith("/api/settings"):
@@ -463,7 +588,7 @@ class RagtimeArcade:
             return
         actionable = [
             row for row in self.engine.sessions()
-            if not row.get("archived")
+            if not row.get("archived") and not row.get("hidden")
             and (
                 (row.get("status") == "invited"
                  and row.get("coordinator") != self.plugin.call)
@@ -481,8 +606,16 @@ class RagtimeArcade:
             return
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.transport = RagtimeTransport(self.plugin)
+        self._match_prefs_path = self.data_dir / ("match-games-" + self.plugin.call + ".json")
+        try:
+            reply_games = json.loads(self._match_prefs_path.read_text())
+            if not isinstance(reply_games, list) or not all(isinstance(g, str) for g in reply_games):
+                reply_games = None
+        except (OSError, ValueError):
+            reply_games = None
         self.engine = ArcadeService(self.plugin.call, self.transport,
-                    store=SessionStore(self.data_dir / ("arcade-" + self.plugin.call + ".db")))
+                    store=SessionStore(self.data_dir / ("arcade-" + self.plugin.call + ".db")),
+                    discovery_legacy_cq=False, discovery_games=reply_games)
         with self._turn_notice_lock:
             self._turn_notice_state = {
                 row["id"]: (row.get("status"), row.get("current_player"), row.get("revision"))
@@ -555,12 +688,22 @@ class RagtimeArcade:
             "invitation",
             "session_updated",
             "cq_request",
+            "rollcall_started", "rollcall_waiting", "rollcall_on_air", "rollcall_response", "rollcall_finished", "match_availability",
             "chat_message",
         ):
             return
         if event.name in ("invitation", "session_updated"):
             self.plugin.call_soon(self._refresh_station_menus)
         self.plugin.call_soon(self.tabs.changed, event.session, event.name, event.data)
+        if event.name == "match_availability":
+            try:
+                target = self._match_prefs_path
+                temp = target.with_suffix(".tmp")
+                temp.write_text(json.dumps(self.engine.discovery_games))
+                temp.replace(target)
+            except OSError as exc:
+                self.plugin.log("Could not save reply game preferences:", exc)
+            return
         if event.name == "session_updated":
             self.plugin.call_soon(
                 self._turn_changed, event.session, event.data.get("session")
@@ -676,7 +819,7 @@ class RagtimeArcade:
             row = self.engine.session(sid)
         except (KeyError, ValueError):
             row = None
-        if row and not row.get("archived"):
+        if row and not row.get("archived") and not row.get("hidden"):
             self._publish_session_card(row)
         self._schedule_new_card()
 
@@ -733,6 +876,10 @@ class RagtimeArcade:
         """
         if not self._card_capable() or not isinstance(row, dict) or not row.get("id"):
             return False
+        if row.get("hidden"):
+            # Hidden games continue processing radio, but don't republish chat
+            # cards or create new attention cues for this station.
+            return True
         sid = str(row["id"])
         tab = self._card_route(sid, row)
         card_id = self._card_id(sid, tab)
@@ -945,6 +1092,11 @@ class RagtimeArcade:
         if not sid or not isinstance(row, dict):
             return
         sid = str(sid)
+        if row.get("hidden"):
+            with self._turn_notice_lock:
+                self._turn_notice_state[sid] = (
+                    row.get("status"), row.get("current_player"), row.get("revision"))
+            return
         card_available = self._publish_session_card(row)
         state = (row.get("status"), row.get("current_player"), row.get("revision"))
         with self._turn_notice_lock:
@@ -985,6 +1137,8 @@ class RagtimeArcade:
             return
         menus = {}
         for session in self.engine.sessions():
+            if session.get("hidden"):
+                continue
             sid = session["id"]
             status = session["status"]
             for call in session.get("players", []) + session.get("invited", []):

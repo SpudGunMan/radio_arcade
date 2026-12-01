@@ -4,9 +4,18 @@
   "version": "0.3.0",
   "api": 1,
   "app": 1,
-  "run": ["python3", "main.py"],
+  "run": [
+    "python3",
+    "main.py"
+  ],
   "start": "with_ragtime",
-  "uses": ["broadcast", "session", "menu", "tabs"],
+  "uses": [
+    "broadcast",
+    "session",
+    "menu",
+    "tabs"
+  ],
   "seals": false,
-  "url": "https://github.com/tcarwash/radio_arcade"
+  "url": "https://github.com/tcarwash/radio_arcade",
+  "hands": true
 }

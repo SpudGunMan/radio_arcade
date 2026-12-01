@@ -100,10 +100,10 @@ class DiscoveryTests(unittest.TestCase):
                 a.call_cq("battleship-classic")
                 for e in (b,c,d):e.transport.pump()
                 self.assertEqual(len(b.transport.hands),1)
-                self.assertEqual(len(c.transport.hands),1)
+                self.assertEqual(len(c.transport.hands),0)
                 self.assertEqual(len(d.transport.hands),0)
                 round_id=a.transport.round
-                for source in (b,c):
+                for source in (b,):
                     ref,tag,delay,channel,payload=source.transport.hands[0]
                     self.assertEqual(ref,11)
                     self.assertEqual(tag,a.transport.tag)
@@ -111,22 +111,21 @@ class DiscoveryTests(unittest.TestCase):
                     a._hand_event("heard",dict(round=round_id,channel=channel,payload=payload,
                                                snr=-8.2,channels=40))
                 stations={s["callsign"]:s for s in a.nearby_players("battleship-classic")}
-                self.assertEqual(len(stations),2)
+                self.assertEqual(len(stations),1)
                 self.assertTrue(stations["N0AAA"]["available"])
                 self.assertTrue(stations["N0AAA"]["interested"])
-                self.assertFalse(stations["N0BBB"]["available"])
-                self.assertFalse(stations["N0BBB"]["interested"])
+                self.assertNotIn("N0BBB",stations)
                 # A forged channel, stale round or unsupported payload is ignored.
                 a._hand_event("heard",dict(round=round_id,channel=(channel+1)%40,
                                            payload=payload,snr=5,channels=40))
-                self.assertEqual(len(a.nearby_players()),2)
+                self.assertEqual(len(a.nearby_players()),1)
                 # Replay of same broadcast cannot solicit a second RF response.
                 b.receive_with_ref(a.transport.sent[0],{"id":11,"snr":-10})
                 self.assertEqual(len(b.transport.hands),1)
                 c.set_tx_enabled(False)
                 a.call_cq("nim")
                 for e in (b,c,d):e.transport.pump()
-                self.assertEqual(len(c.transport.hands),1)
+                self.assertEqual(len(c.transport.hands),0)
             finally:
                 for e in (a,b,c,d):e.close()
 

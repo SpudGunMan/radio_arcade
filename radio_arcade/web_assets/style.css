@@ -928,3 +928,17 @@ body { min-width: 320px; min-height: 100svh; overflow-x: hidden; font-size: 14px
     animation:none!important;transform:none!important;
   }
 }
+
+/* Dedicated matchmaking: only the station results scroll. */
+.match-dialog { width:min(620px,calc(100vw - 24px)); max-height:90dvh; }
+.match-content { display:flex; flex-direction:column; gap:12px; padding:20px; max-height:85dvh; box-sizing:border-box; }
+.match-header,.match-search,.match-player,.match-actions { display:flex; align-items:center; gap:10px; }
+.match-header { justify-content:space-between; }
+.match-header h2,.match-header p,.match-content p { margin:0; }
+.match-search select { flex:1; min-width:0; }
+.match-results { min-height:100px; max-height:45dvh; overflow:auto; display:flex; flex-direction:column; gap:8px; }
+.match-player { justify-content:space-between; border:1px solid var(--line); padding:10px; border-radius:8px; }
+.match-player-info { min-width:0; display:flex; flex-direction:column; gap:4px; overflow-wrap:anywhere; }
+.match-actions select { min-width:0; max-width:150px; }
+.match-actions { flex-shrink:0; }
+@media(max-width:520px){.match-player{align-items:stretch;flex-direction:column}.match-actions{justify-content:flex-end}.match-actions select{flex:1;max-width:none}}

@@ -1,4 +1,4 @@
-"""Qt station-arrival animations follow fresh decoded Hands, not periodic refreshes."""
+"""The desktop matching dialog displays unique, available stations and independent reply interests."""
 from pathlib import Path
 import os
 import tempfile
@@ -9,7 +9,10 @@ from radio_arcade.discovery import Availability, Hand, encode_hand, game_bits, r
 from radio_arcade.service import ArcadeService
 from radio_arcade.settings import Settings
 from radio_arcade.store import SessionStore
-from tests.test_discovery import FakeHandLink
+try:
+    from tests.test_discovery import FakeHandLink
+except ImportError:
+    from test_discovery import FakeHandLink
 
 try:
     from PySide6.QtWidgets import QApplication
@@ -20,7 +23,7 @@ except ImportError:
 
 @unittest.skipUnless(HAS_QT,"requires desktop extra")
 class DiscoveryDesktopTests(unittest.TestCase):
-    def test_new_player_bounces_once_and_busy_player_does_not(self):
+    def test_matching_shows_available_players_and_retains_selection(self):
         from radio_arcade.desktop import ArcadeWindow
         os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
         app=QApplication.instance() or QApplication([])
@@ -43,20 +46,20 @@ class DiscoveryDesktopTests(unittest.TestCase):
                     window._refresh_cq()
                     app.processEvents()
                 deliver("N0AAA",Availability.LOOKING)
-                self.assertEqual(window.discovery_list.count(),1)
-                self.assertEqual(len(window._discovery_animations),1)
-                item=window.discovery_list.item(0)
-                self.assertLess(item.sizeHint().height(),34)
-                deadline=time.monotonic()+1.25
-                while window._discovery_animations and time.monotonic()<deadline:
-                    app.processEvents();time.sleep(.025)
-                self.assertFalse(window._discovery_animations)
-                self.assertEqual(item.sizeHint().height(),33)
+                self.assertEqual(window.cq_list.count(),1)
+                item=window.cq_list.item(0)
+                self.assertEqual(item.data(256)["callsign"],"N0AAA")
+                window.cq_list.setCurrentItem(item)
                 window._refresh_cq();app.processEvents()
-                self.assertFalse(window._discovery_animations,"Polling restarted the bounce")
+                self.assertIs(window.cq_list.currentItem(),item)
                 deliver("N0BBB",Availability.BUSY)
-                self.assertEqual(window.discovery_list.count(),2)
-                self.assertFalse(window._discovery_animations,"Busy arrival should remain understated")
-                self.assertEqual(window.discovery_list.item(1).data(256),"N0BBB")
+                self.assertEqual(window.cq_list.count(),1)
+                deliver("N0AAA",Availability.LOOKING)
+                self.assertEqual(window.cq_list.count(),1)
+                service.set_match_preferences(["nim"])
+                service.set_match_availability(True)
+                window.cq_choice.setCurrentIndex(window.cq_choice.findData("tic-tac-toe"))
+                self.assertEqual(service.discovery_games,["nim"])
+                self.assertTrue(service.discovery_auto_reply)
             finally:
                 window.close();service.close();app.processEvents()

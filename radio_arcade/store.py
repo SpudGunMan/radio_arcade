@@ -79,6 +79,9 @@ class SessionStore:
                 CREATE TABLE IF NOT EXISTS archived_sessions(
                     session TEXT PRIMARY KEY, archived_at REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS hidden_sessions(
+                    session TEXT PRIMARY KEY, hidden_at REAL NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS move_history(
                     session TEXT NOT NULL, revision INTEGER NOT NULL,
                     actor TEXT NOT NULL, body BLOB NOT NULL,
@@ -147,6 +150,26 @@ class SessionStore:
     def is_archived(self, session: str) -> bool:
         with self._lock:
             return self.db.execute("SELECT 1 FROM archived_sessions WHERE session=?",
+                                   (session,)).fetchone() is not None
+
+    def set_hidden(self, session: str, hidden: bool) -> None:
+        """Presentation-only, persisted independently from completed archives."""
+        with self._lock, self.db:
+            if hidden:
+                if self.db.execute("SELECT 1 FROM sessions WHERE id=?", (session,)).fetchone() is None:
+                    raise ValueError("game no longer exists")
+                self.db.execute("INSERT OR REPLACE INTO hidden_sessions VALUES(?,?)",
+                                (session, time.time()))
+            else:
+                self.db.execute("DELETE FROM hidden_sessions WHERE session=?", (session,))
+
+    def hidden_ids(self) -> set[str]:
+        with self._lock:
+            return {row[0] for row in self.db.execute("SELECT session FROM hidden_sessions")}
+
+    def is_hidden(self, session: str) -> bool:
+        with self._lock:
+            return self.db.execute("SELECT 1 FROM hidden_sessions WHERE session=?",
                                    (session,)).fetchone() is not None
 
     def state_history(self, session: str, since: int | None = None) -> list[dict]:
@@ -272,7 +295,7 @@ class SessionStore:
         """Remove one local game's saved state and related queued data."""
         with self._lock, self.db:
             self.db.execute("DELETE FROM sessions WHERE id=?", (session,))
-            for table in ("outbox", "chat", "opaque_states", "cancelled_invites", "pico8_actions", "private_game_data", "move_history", "archived_sessions", "state_history"):
+            for table in ("outbox", "chat", "opaque_states", "cancelled_invites", "pico8_actions", "private_game_data", "move_history", "archived_sessions", "hidden_sessions", "state_history"):
                 self.db.execute(f"DELETE FROM {table} WHERE session=?", (session,))
 
     def record_pico8_action(self, session: str, revision: int, actor: str, body: bytes) -> None:

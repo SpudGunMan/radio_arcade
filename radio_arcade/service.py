@@ -10,7 +10,7 @@ from typing import Any, Callable
 
 from .games.base import GameRegistry, builtin_registry
 from .discovery import (Availability, STATUS_CHOICES, STATUS_LABELS, Hand, decode_hand,
-                        decode_request, encode_hand, encode_request, game_bits,
+                        decode_request, decode_ragtime_hand, encode_hand, encode_request, game_bits,
                         interested, response_channel, round_tag)
 from .debuglog import opaque_logger
 from .store import SessionStore
@@ -156,6 +156,7 @@ class ArcadeService:
         with self._lock:
             result = []
             archived = self.store.archived_ids()
+            hidden = self.store.hidden_ids()
             for row in self._sessions.values():
                 view = {k: v for k, v in row.items() if k not in ("state", "pending_action")}
                 # Expose only the pending *state*, never the action payload,
@@ -163,6 +164,7 @@ class ArcadeService:
                 view["has_pending_action"] = row.get("pending_action") is not None
                 view["game"] = self.registry.by_id(row["game_id"]).name
                 view["archived"] = row["id"] in archived
+                view["hidden"] = row["id"] in hidden
                 if row["state"] is not None:
                     game = self.registry.by_id(row["game_id"])
                     state = game.decode_state(row["state"])
@@ -189,6 +191,7 @@ class ArcadeService:
             game = self.registry.by_id(row["game_id"])
             result["game"] = game.name
             result["archived"] = self.store.is_archived(sid)
+            result["hidden"] = self.store.is_hidden(sid)
             from .move_cues import cue_for
             history = self.store.move_history(sid,limit=20)
             min_revision=max(0,history[0]["revision"]-1) if history else row["revision"]
@@ -367,6 +370,21 @@ class ArcadeService:
                 raise ValueError("Only finished or cancelled games can be archived")
             self.store.set_archived(sid, archived)
             self._emit("session_updated", sid, session=self.session(sid), archived=archived)
+
+    def hide_game(self, session_id: str | int, hidden: bool = True) -> None:
+        """Hide/restore any game locally, with no RF or effect on gameplay.
+
+        Unlike archiving, this works on active games and invitations. The
+        engine keeps processing the game and all confirmed move history.
+        """
+        if type(hidden) is not bool:
+            raise ValueError("hidden flag must be true or false")
+        sid = self._sid(session_id)
+        with self._lock:
+            if sid not in self._sessions:
+                raise ValueError("game no longer exists")
+            self.store.set_hidden(sid, hidden)
+            self._emit("session_updated", sid, session=self.session(sid), hidden=hidden)
 
     def delete_game(self, session_id: str | int) -> None:
         """Delete a game from this station without sending radio traffic."""
@@ -661,6 +679,62 @@ class ArcadeService:
                          round=v["round"], seconds_ago=round(now-v["heard_at"]))
                     for c,v in sorted(self._stations.items(),key=lambda item: item[1]["heard_at"],reverse=True)]
 
+    def match_candidates(self, game=None, allowed_keys=None):
+        """One actionable row per station, unioning recent CQs and compatible Hands."""
+        catalog = {g.game_id: g for g in self.catalog()
+                   if g.max_players >= 2 and (allowed_keys is None or g.key in allowed_keys)}
+        if game is not None:
+            wanted = self.registry.by_id(game) if type(game) is int else self.registry.by_key(game)
+            catalog = {k: g for k, g in catalog.items() if k == wanted.game_id}
+        rows = {}
+        def add(call, ids, source, snr=None):
+            ids = set(ids) & catalog.keys()
+            if not ids:
+                return
+            row = rows.setdefault(call, {"callsign": call, "ids": set(), "sources": set(), "rx_snr": None})
+            row["ids"].update(ids)
+            row["sources"].add(source)
+            if snr is not None:
+                row["rx_snr"] = snr
+        for request in self.cq_requests():
+            add(request["callsign"], catalog if request["game_id"] == CQ_ANY_GAME else [request["game_id"]], "CQ")
+        for station in self.nearby_players():
+            if station["available"]:
+                add(station["callsign"], [gid for gid in catalog if interested(station["games"], gid)],
+                    "Hand", station["rx_snr"])
+        result = []
+        for row in rows.values():
+            games = [g for gid, g in catalog.items() if gid in row["ids"]]
+            labels = [g.name for g in games]
+            label = labels[0] if len(labels) == 1 else ("Any game" if len(games) == len(catalog) else
+                     ", ".join(labels[:2]) + (f" +{len(labels)-2}" if len(labels) > 2 else ""))
+            result.append(dict(callsign=row["callsign"], game_id=games[0].game_id if len(games)==1 else CQ_ANY_GAME,
+                               game=label, game_ids=[g.game_id for g in games],
+                               games=[dict(key=g.key, name=g.name, game_id=g.game_id) for g in games],
+                               source=" + ".join(sorted(row["sources"])), hand="Hand" in row["sources"],
+                               rx_snr=row["rx_snr"]))
+        return result
+
+    def set_match_preferences(self, games):
+        """Reply interests are independent of the outgoing CQ selector."""
+        self.configure_discovery(auto_reply=self.discovery_auto_reply and bool(games),
+                                 status=self.discovery_status, games=games, legacy_cq=False)
+        self._emit("match_availability", enabled=self.discovery_auto_reply)
+
+    def set_match_availability(self, enabled: bool, game=None, allowed_keys=None):
+        """Toggle replies without replacing the operator's saved game interests."""
+        if type(enabled) is not bool:
+            raise ValueError("availability must be a boolean")
+        if enabled and not getattr(self.transport, "supports_hands", False):
+            raise ValueError("Hands are not available on this host")
+        if enabled and (self.observer_mode or not self.tx_enabled):
+            raise ValueError("Enable TX before answering CQs")
+        if enabled and not self.discovery_games:
+            raise ValueError("Choose at least one game to answer CQs for")
+        self.configure_discovery(auto_reply=enabled, status="looking" if enabled else "not_looking",
+                                 games=list(self.discovery_games), legacy_cq=False)
+        self._emit("match_availability", enabled=enabled)
+
     def call_cq(self, game: str | int | None = None) -> None:
         """Request players. Open one parallel Hand window on capable Data2G hosts."""
         self._require_player()
@@ -673,11 +747,13 @@ class ArcadeService:
             raise ValueError("CQ requires a multiplayer game")
         game_id = definition.game_id if definition else CQ_ANY_GAME
         hand_capable = bool(getattr(self.transport,"supports_hands",False))
+        if getattr(self.transport, "host_managed_hands", False) and game_id != CQ_ANY_GAME and not 1 <= game_id <= 16:
+            hand_capable = False  # the preference bitmap cannot represent this game
         sent_roll=False
         if hand_capable:
             with self._lock:
                 self._rounds = {r:data for r,data in self._rounds.items()
-                                if time.monotonic()-data[1] < 60}
+                                if getattr(self.transport, "host_managed_hands", False) or time.monotonic()-data[1] < 60}
                 round_id = secrets.randbelow(65535)+1
                 while round_id in self._rounds:
                     round_id = secrets.randbelow(65535)+1
@@ -705,7 +781,7 @@ class ArcadeService:
                 sent_roll=True
                 self._emit("rollcall_started",callsign=self.callsign,game_id=game_id,
                            round=round_id,channels=channels)
-        if not sent_roll or self.discovery_legacy_cq:
+        if not sent_roll or (self.discovery_legacy_cq and not getattr(self.transport, "host_managed_hands", False)):
             self._transmit(encode(Packet(game_id,Kind.CQ_REQUEST,0,0,0,self.callsign,"*")))
 
     def receive_with_ref(self, frame: bytes, ref: dict | None) -> None:
@@ -738,13 +814,17 @@ class ArcadeService:
         with self._lock:
             status=self._availability()
             bitmap=self._game_interest_bits()
+        if (not bitmap or (packet.game != CQ_ANY_GAME and not interested(bitmap, packet.game))
+                or (getattr(self.transport, "host_managed_hands", False) and status != Availability.LOOKING)):
+            return
         payload=encode_hand(Hand(self.callsign,status,bitmap,ref.get("snr"),
                                  1 if self.discovery_auto_reply else 0))
         # Everybody hashes into the caller's advertised channel map. A narrower
         # receiver must sit out an out-of-band assignment, not silently remap
         # it; otherwise the caller will reject an otherwise valid Hand.
-        channel=response_channel(self.callsign,packet.sequence,channels)
-        if channel >= int(getattr(self.transport,"hand_channels",40)):
+        host_managed = getattr(self.transport, "host_managed_hands", False)
+        channel = 0 if host_managed else response_channel(self.callsign,packet.sequence,channels)
+        if not host_managed and channel >= int(getattr(self.transport,"hand_channels",40)):
             return
         if self.transport.send_hand(ref["id"],round_tag(caller,packet.sequence),
                                     delay_tenths/10.0,channel,payload):
@@ -756,15 +836,18 @@ class ArcadeService:
             # The transport labels the active window, not the raw RF payload.
             with self._lock:
                 context=self._rounds.get(round_id)
-                if context is None or time.monotonic()-context[1]>45:return
+                if context is None or (not getattr(self.transport, "host_managed_hands", False) and time.monotonic()-context[1]>45):return
             try:
-                word=decode_hand(data["payload"], tuple(self._stations))
+                if getattr(self.transport, "host_managed_hands", False):
+                    word = decode_ragtime_hand(data["value"], station_name(data["sender"]))
+                else:
+                    word=decode_hand(data["payload"], tuple(self._stations))
+                    width=int(data.get("channels",40))
+                    channel=int(data["channel"])
+                    if channel != response_channel(word.callsign,round_id,width):
+                        return
                 if word.callsign == self.callsign:return
-                width=int(data.get("channels",40))
-                channel=int(data["channel"])
-                if channel != response_channel(word.callsign,round_id,width):
-                    return
-            except (ValueError, KeyError, TypeError):
+            except (ValueError, KeyError, TypeError, AttributeError):
                 return
             with self._lock:
                 self._stations[word.callsign]={
@@ -773,9 +856,20 @@ class ArcadeService:
                     "heard_at":time.monotonic()}
             self._emit("rollcall_response",callsign=word.callsign,
                        status=STATUS_LABELS[word.status],game_id=context[0],
-                       interested=interested(word.games,context[0]),rx_snr=data.get("snr"))
+                       interested=(bool(word.games) if context[0] == CQ_ANY_GAME else interested(word.games,context[0])),rx_snr=data.get("snr"))
+        elif kind == "waiting":
+            self._emit("rollcall_waiting", **data)
+        elif kind == "started":
+            with self._lock:
+                r = data.get("round")
+                if r in self._rounds or data.get("game_id") is not None:
+                    self._rounds[r] = (data.get("game_id", self._rounds.get(r, (None,))[0]), time.monotonic())
+            self._emit("rollcall_on_air", round=r)
         elif kind=="end":
-            self._emit("rollcall_finished",round=data.get("round"))
+            if getattr(self.transport, "host_managed_hands", False):
+                with self._lock:
+                    self._rounds.pop(data.get("round"), None)
+            self._emit("rollcall_finished",round=data.get("round"), outcome=data.get("outcome", "done"))
 
     def cq_requests(self) -> list[dict[str, Any]]:
         """Recently heard CQ calls; these expire and create no game on receipt."""
@@ -794,7 +888,9 @@ class ArcadeService:
         definition = self.registry.by_id(game) if isinstance(game, int) else self.registry.by_key(game)
         if not any(row["callsign"] == peer and row["game_id"] in (CQ_ANY_GAME, definition.game_id)
                    for row in self.cq_requests()):
-            raise ValueError("no matching recent CQ from that station")
+            if not any(row["callsign"] == peer and row["available"] and row["interested"]
+                       for row in self.nearby_players(definition.game_id)):
+                raise ValueError("no matching recent CQ or Hand from that station")
         return self.create_game(definition.game_id, peer)
 
     def set_reply_order(self, session_id: str | int, order: list[str] | tuple[str, ...] | str) -> None:

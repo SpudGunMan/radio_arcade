@@ -73,9 +73,7 @@ let activityOwner = "", activityLastId = null;
 function openActivityTable(id) {
   if (!id) {
     activityInbox.hidden = true;
-    $("#cq-panel").open = true;
-    switchPane("lobby");
-    $("#cq-panel").scrollIntoView({ block: "nearest" });
+    openMatching();
     return;
   }
   selectSession(id);
@@ -254,104 +252,59 @@ function populateGames(catalog) {
   updateGamePreview();
 }
 
-function renderDiscovery(snapshot){
-  $("#cq-send").textContent = snapshot.supports_hands ? "Call CQ · discover players" : "Call CQ to all stations";
-  $("#cq-explainer").textContent = snapshot.supports_hands ?
-    "Data2G Hands available · One CQ opens a short listening window for parallel station replies. Stations respond only if they enabled automatic answers." :
-    "Hands unavailable on this host. CQ still works normally with directed invitations.";
-  const keys=JSON.stringify([snapshot.discovery_auto_reply,snapshot.discovery_status,snapshot.discovery_games,
-                              snapshot.discovery_legacy_cq,snapshot.catalog?.map(g=>[g.game_id,g.key])]);
-  if(state.discoverySettingsKey!==keys){
-    state.discoverySettingsKey=keys;
-    $("#discovery-status").value=snapshot.discovery_status||"looking";
-    $("#discovery-auto-reply").checked=Boolean(snapshot.discovery_auto_reply);
-    $("#discovery-legacy-cq").checked=Boolean(snapshot.discovery_legacy_cq);
-    const selected=new Set(snapshot.discovery_games||[]);
-    const grid=$("#discovery-games");grid.replaceChildren();
-    for(const game of (snapshot.catalog||[]).filter(g=>g.max_players>=2 && g.game_id<=16)){
-      const label=node("label","discovery-choice");
-      const check=node("input","");check.type="checkbox";check.value=game.key;
-      check.checked=selected.has(game.key);
-      label.append(check,document.createTextNode(" "+game.name));
-      grid.append(label);
-    }
-  }
-  const list=$("#discovery-nearby");
-  const gameKey=$("#cq-game").value;
-  const gameId=snapshot.catalog?.find(g=>g.key===gameKey)?.game_id||null;
-  const nearby=snapshot.nearby_players||[];
-  $(".discovery-heading").textContent = "Stations answering my call · " + nearby.length;
-  // A Hand is an arrival, not a repeating status notification. Remember each
-  // station/round even though /api/state is refreshed every 1.25 seconds.
-  const owner=snapshot.callsign||"";
-  if(state.discoveryArrivalOwner!==owner){
-    state.discoveryArrivalOwner=owner;
-    state.discoverySeenHands=new Set();
-    state.discoveryArrivalsInitialized=false;
-    state.discoveryListSignature=null;
-  }
-  const seen=state.discoverySeenHands||(state.discoverySeenHands=new Set());
-  const newcomers=new Set();
-  for(const station of nearby){
-    const key=station.callsign+":"+station.round;
-    if(!seen.has(key)){
-      if(state.discoveryArrivalsInitialized)newcomers.add(key);
-      seen.add(key);
-    }
-  }
-  state.discoveryArrivalsInitialized=true;
-  // Age is excluded: polling must not reanimate a row.
-  const stableSignature=JSON.stringify([snapshot.supports_hands,gameId,snapshot.tx_enabled,
-    snapshot.observer_mode,nearby.map(station=>[station.callsign,station.round,station.status_code,
-      station.games,station.rx_snr])]);
-  if(state.discoveryListSignature===stableSignature)return;
-  state.discoveryListSignature=stableSignature;
-  list.replaceChildren();
-  if(!snapshot.supports_hands){
-    list.append(node("p","micro-copy","Your Data2G host does not support Hands. Classic CQ remains available."));
-    return;
-  }
-  if(!nearby.length){
-    list.append(node("p","micro-copy","No responses yet · Choose a game and call CQ to see who's available."));
-    return;
-  }
-  for(const [index,station] of nearby.entries()){
-    const row=node("div","cq-request discovery-result");
-    const matches=gameId ? Boolean(station.games & (1 << (gameId-1))) : station.games!==0;
-    const compatible=station.available && matches;
-    if(newcomers.has(station.callsign+":"+station.round)){
-      row.classList.add(compatible?"discovery-bounce-in":"discovery-arrive-in");
-      row.style.setProperty("--discovery-stagger",Math.min(index,8)*65+"ms");
-      row.addEventListener("animationend",event=>{
-        if(event.target!==row || !["discovery-player-glow","discovery-player-arrive"].includes(event.animationName))return;
-        row.classList.remove("discovery-bounce-in","discovery-arrive-in");
-        row.style.removeProperty("--discovery-stagger");
-      });
-    }
-    row.append(node("span","",station.callsign+" · "+station.status+
-      (compatible?" · Interested":matches?" · Game interested":" · Other games")+
-      (station.rx_snr==null?"":" · "+station.rx_snr+" dB")));
-    const invite=node("button","button",compatible?"Invite":"Unavailable");
-    invite.type="button";invite.disabled=!compatible || !canTransmit() || !gameKey;
-    invite.dataset.discoveryCall=station.callsign;
-    invite.title=compatible?"Create a direct invitation for "+gameKey:"Choose a mutually supported game and an available station";
-    row.append(invite);list.append(row);
-  }
+function openMatching(){
+  const panel=$("#cq-panel");
+  if(!panel.open)panel.showModal();
+  if(state.snapshot)renderDiscovery(state.snapshot);
 }
-
-function renderCq(requests) {
-  const list = $("#cq-list");
+function renderDiscovery(snapshot){
+  const key=$("#cq-game").value;
+  const game=snapshot.catalog?.find(g=>g.key===key);
+  const hands=snapshot.supports_hands && (!game || (game.game_id>=1 && game.game_id<=16));
+  const available=$("#discovery-auto-reply");
+  available.checked=Boolean(snapshot.discovery_auto_reply);
+  available.disabled=!snapshot.supports_hands || !canTransmit();
+  const prefKey=JSON.stringify([snapshot.discovery_games,snapshot.catalog?.map(g=>g.key)]);
+  if(state.matchPrefKey!==prefKey){
+    state.matchPrefKey=prefKey;
+    const grid=$("#match-reply-options");grid.replaceChildren();
+    for(const g of (snapshot.catalog||[]).filter(g=>g.max_players>=2&&g.game_id>=1&&g.game_id<=16&&g.clients.includes("web"))){
+      const label=node("label","discovery-choice"),check=node("input","");
+      check.type="checkbox";check.value=g.key;check.checked=(snapshot.discovery_games||[]).includes(g.key);
+      label.append(check,document.createTextNode(" "+g.name));grid.append(label);
+    }
+  }
+  $("#cq-send").disabled=!canTransmit();
+  const rows=(snapshot.match_candidates||[]).map(row=>({...row,games:row.games.filter(g=>!key||g.key===key)})).filter(row=>row.games.length);
+  $("#cq-explainer").textContent=(hands?"Hands":"Classic CQ")+" · "+(rows.length?rows.length+" player"+(rows.length===1?"":"s")+" heard":"No players heard yet");
+  const list=$("#cq-list");
+  const signature=JSON.stringify([key,canTransmit(),rows.map(row=>[row.callsign,row.games.map(g=>g.key),row.source,row.rx_snr])]);
+  if(state.matchSignature===signature)return;
+  state.matchSignature=signature;
   list.replaceChildren();
-  if (!requests.length) { list.append(node("p", "micro-copy", "No recent CQ calls heard.")); return; }
-  for (const request of requests) {
-    const row = node("div", "cq-request");
-    row.append(node("span", "", `${request.callsign} · ${request.game}`));
-    const answer = node("button", "button", "Answer");
-    answer.type = "button"; answer.dataset.cqCall = request.callsign;
-    answer.dataset.cqGame = String(request.game_id);
-    const requestedGame = state.snapshot?.catalog.find(game => game.game_id === request.game_id);
-    answer.disabled = !canTransmit() || (requestedGame?.key === "signal-siege" && !state.snapshot?.experimental_games);
-    row.append(answer); list.append(row);
+  if(!rows.length){
+    list.append(node("p","micro-copy","Call CQ to find players. Incoming game requests and matching Hands appear here."));
+    return;
+  }
+  for(const row of rows){
+    const card=node("div","match-player");
+    const info=node("div","match-player-info");
+    info.append(node("strong","",row.callsign));
+    const label=row.games.length===1?row.games[0].name:row.games.length+" compatible games";
+    info.append(node("span","micro-copy",label+" · "+row.source+(row.rx_snr==null?"":" · "+row.rx_snr+" dB")));
+    card.append(info);
+    const actions=node("div","match-actions");
+    if(row.games.length>1){
+      const choice=node("select","field");
+      choice.setAttribute("aria-label","Game to invite "+row.callsign);
+      for(const g of row.games){const opt=node("option","",g.name);opt.value=g.key;choice.append(opt);}
+      actions.append(choice);
+    }
+    const button=node("button","button primary","Invite");
+    button.type="button";button.disabled=!canTransmit();
+    button.dataset.matchCall=row.callsign;
+    button.dataset.matchGame=row.games[0].key;
+    actions.append(button);card.append(actions);list.append(card);
   }
 }
 
@@ -2096,9 +2049,8 @@ async function refresh() {
     renderActivity(snapshot.notifications || []);
     setConnection(snapshot);
     populateGames(snapshot.catalog || []);
-    $("#cq-panel").hidden = snapshot.transport !== "broadcast" || snapshot.observer_mode;
-    $("#cq-send").disabled = !canTransmit();
-    renderCq(snapshot.cq_requests || []);
+    $("#match-open").hidden = snapshot.transport !== "broadcast" || snapshot.observer_mode;
+    if($("#match-open").hidden && $("#cq-panel").open)$("#cq-panel").close();
     renderDiscovery(snapshot);
     const tableMode = $("#table-mode");
     const hostedOption = tableMode.querySelector('option[value="hosted"]');
@@ -2467,35 +2419,32 @@ $("#create-game").addEventListener("click", () => {
   if (!state.snapshot?.ready) { openSettings(); return; }
   createTable($("#game-select").value,isPractice()?"":$("#peer-input").value.trim(),!isPractice()&&$("#table-mode").value==="hosted");
 });
-$("#cq-send").addEventListener("click", () => sendCommand("call_cq", { game: $("#cq-game").value }));
-$("#discovery-save").addEventListener("click",async()=>{
-  const result=await sendCommand("configure_discovery",{
-    auto_reply:$("#discovery-auto-reply").checked,
-    status:$("#discovery-status").value,
-    games:[...document.querySelectorAll("#discovery-games input:checked")].map(input=>input.value),
-    legacy_cq:$("#discovery-legacy-cq").checked,
-  });
-  if(result){
-    $("#discovery-prefs").open=false;
-    notify("Discovery preferences saved");
-  }
+$("#match-open").addEventListener("click",openMatching);
+$("#match-close").addEventListener("click",()=>$("#cq-panel").close());
+$("#cq-send").addEventListener("click",async()=>{
+  const result=await sendCommand("call_cq",{game:$("#cq-game").value,matching:true});
+  if(result)notify("CQ requested. Listening for players.");
 });
-$("#discovery-nearby").addEventListener("click",event=>{
-  const button=event.target.closest("[data-discovery-call]");
-  if(!button||button.disabled)return;
-  const game=$("#cq-game").value;
-  if(!game){notify("Choose a game before inviting a station");return;}
-  createTable(game,button.dataset.discoveryCall,false);
+$("#discovery-auto-reply").addEventListener("change",async event=>{
+  const enabled=event.target.checked;
+  event.target.disabled=true;
+  const result=await sendCommand("set_match_availability",{enabled,game:$("#cq-game").value});
+  if(result)notify(enabled?"Available for matching CQs":"Automatic replies off");
+  if(state.snapshot)renderDiscovery(state.snapshot);
 });
 $("#cq-game").addEventListener("change",()=>{if(state.snapshot)renderDiscovery(state.snapshot);});
-$("#cq-list").addEventListener("click", event => {
-  const button = event.target.closest("[data-cq-call]");
-  if (!button) return;
-  const requested = Number(button.dataset.cqGame);
-  const game = requested === 255 ? $("#cq-game").value :
-    state.snapshot.catalog.find(entry => entry.game_id === requested)?.key;
-  if (!game) { notify("Choose a game above to answer this CQ."); return; }
-  sendCommand("answer_cq", { callsign: button.dataset.cqCall, game });
+$("#match-reply-save").addEventListener("click",async()=>{
+  const games=[...document.querySelectorAll("#match-reply-options input:checked")].map(x=>x.value);
+  if(await sendCommand("set_match_preferences",{games})){$("#match-reply-games").open=false;notify("Reply games saved");}
+});
+$("#cq-list").addEventListener("click",async event=>{
+  const button=event.target.closest("[data-match-call]");
+  if(!button||button.disabled)return;
+  const game=button.closest(".match-actions").querySelector("select")?.value||button.dataset.matchGame;
+  const name=state.snapshot.catalog.find(g=>g.key===game)?.name||game;
+  if(!window.confirm("Invite "+button.dataset.matchCall+" to "+name+"?"))return;
+  const result=await sendCommand("answer_cq",{callsign:button.dataset.matchCall,game});
+  if(result)$("#cq-panel").close();
 });
 $("#table-mode").addEventListener("change", updateTableSetup);
 $("#game-select").addEventListener("change", updateGamePreview);

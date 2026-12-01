@@ -151,13 +151,13 @@ class WebController:
                          if session["game_id"] in web_game_ids and not session.get("archived")] if engine else [],
             "cq_requests": engine.cq_requests() if engine else [],
             "supports_hands": bool(engine and getattr(engine.transport,"supports_hands",False)),
-            "discovery_auto_reply": self.settings.discovery_auto_reply,
-            "discovery_status": self.settings.discovery_status,
-            "discovery_games": (self.settings.discovery_games
-                                if self.settings.discovery_games is not None else
-                                list(getattr(engine,"discovery_games",[]))),
-            "discovery_legacy_cq": self.settings.discovery_legacy_cq,
+            "discovery_auto_reply": bool(engine and engine.discovery_auto_reply),
+            "discovery_status": engine.discovery_status if engine else self.settings.discovery_status,
+            "discovery_games": list(engine.discovery_games) if engine else [],
+            "discovery_legacy_cq": engine.discovery_legacy_cq if engine else self.settings.discovery_legacy_cq,
             "nearby_players": engine.nearby_players() if engine else [],
+            "match_candidates": engine.match_candidates(allowed_keys=[g["key"] for g in catalog
+                if g["game_id"] in web_game_ids and self.settings.can_offer_game(g["key"])]) if engine else [],
         }
 
     def _configure(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -228,6 +228,18 @@ class WebController:
             raise ValueError(self.last_error or "save station settings before using the game room")
         engine = self.engine
         name = data.get("command")
+        if name == "set_match_preferences":
+            games = data.get("games")
+            if not isinstance(games, list):
+                raise ValueError("Choose games to answer")
+            engine.set_match_preferences(games)
+            if not getattr(engine.transport, "host_managed_hands", False):
+                self.settings.discovery_games = list(engine.discovery_games)
+                self.settings.save(self.settings_path)
+            return {"ok": True}
+        if name == "set_match_availability":
+            engine.set_match_availability(data.get("enabled"))
+            return {"ok": True}
         if name == "configure_discovery":
             auto_reply=data.get("auto_reply")
             status=data.get("status")
@@ -240,6 +252,8 @@ class WebController:
             self.settings.discovery_legacy_cq=legacy_cq
             self.settings.save(self.settings_path)
             return {"ok":True}
+        if name == "call_cq" and data.get("matching") is True:
+            engine.discovery_legacy_cq = False
         transmit_commands = {"forfeit_game", "create_game", "call_cq", "answer_cq", "invite_player", "cancel_invitation", "accept_invite", "join_game", "announce_game", "set_reply_order", "start_game", "legal_action", "place_word", "exchange_word", "send_chat", "request_sync", "resend_pending_action", "connect_peer", "place_battleship_fleet"}
         if name in transmit_commands and self.settings.transport != "practice" and not self.settings.tx_enabled:
             raise ValueError("TX is disabled. Enable TX to send radio traffic.")

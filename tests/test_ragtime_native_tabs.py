@@ -104,6 +104,113 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(self.aa.engine.session(sid)["status"], "active")
         self.assertEqual(self.ab.engine.session(sid)["status"], "active")
 
+    def test_hide_active_table_is_local_reversible_and_persists(self):
+        from radio_arcade.store import SessionStore
+        sid = self._invite()
+        self._accept(sid)
+        tab = "game:" + sid
+        before = (len(self.a.sent), len(self.b.sent))
+        self.a.control(tab, "more", "hide")
+        pump(self.a, self.b)
+        self.assertEqual((len(self.a.sent), len(self.b.sent)), before)
+        self.assertTrue(self.aa.engine.session(sid)["hidden"])
+        self.assertNotIn(tab, self.a.tabs)
+        self.assertEqual(self.aa.tabs._category_rows("all"), [])
+        self.assertEqual(self.aa.tabs._category_rows("active"), [])
+        self.assertEqual([r["id"] for r in self.aa.tabs._category_rows("hidden")], [sid])
+        self.assertFalse(self.ab.engine.session(sid)["hidden"])
+        copy = SessionStore(self.temp_a.name + "/arcade-AG7SU.db")
+        try:
+            self.assertTrue(copy.is_hidden(sid))
+        finally:
+            copy.close()
+        # Hidden games still process remote moves; they aren't forfeited.
+        self.aa.engine.legal_action(sid, b"\x00")
+        pump(self.a, self.b)
+        self.ab.engine.legal_action(sid, b"\x04")
+        pump(self.a, self.b)
+        self.assertEqual(self.aa.engine.session(sid)["revision"], 2)
+        self.assertTrue(self.aa.engine.session(sid)["hidden"])
+        self.a.control("arcade", "filter", "hidden")
+        pump(self.a, self.b)
+        self.assertEqual([r["id"] for r in self.a.find_control("arcade", "sessions")["rows"]], [sid])
+        before = (len(self.a.sent), len(self.b.sent))
+        self.a.control("arcade", "table-actions", "unhide")
+        pump(self.a, self.b)
+        self.assertEqual((len(self.a.sent), len(self.b.sent)), before)
+        self.assertFalse(self.aa.engine.session(sid)["hidden"])
+        self.assertEqual(self.aa.tabs.filter, "all")
+        self.assertEqual([r["id"] for r in self.aa.tabs._category_rows("active")], [sid])
+
+    def test_hidden_table_canvas_restore_does_not_key_radio(self):
+        sid = self._invite()
+        self._accept(sid)
+        self.a.control("game:" + sid, "more", "hide")
+        pump(self.a, self.b)
+        self.a.control("arcade", "actions", "hidden")
+        pump(self.a, self.b)
+        self.assertEqual(self.aa.tabs.filter, "hidden")
+        before = (len(self.a.sent), len(self.b.sent))
+        self._canvas_click(self.a, self.aa.tabs, "arcade", "unhide:" + sid,
+                           width=700, height=620)
+        self.assertFalse(self.aa.engine.session(sid)["hidden"])
+        self.assertEqual((len(self.a.sent), len(self.b.sent)), before)
+        self.assertEqual(self.aa.tabs.filter, "all")
+
+    def test_find_players_cq_requires_explicit_transmit_and_confirmed_invite(self):
+        before = (len(self.a.sent), len(self.b.sent))
+        self.a.control("arcade", "actions", "find")
+        pump(self.a, self.b)
+        self.assertEqual(self.aa.tabs.lobby_view, "match")
+        ops = self.a.paint("arcade", width=680, height=700)
+        self.assertIn("FIND SOMEONE TO PLAY", [op[3] for op in ops if op[0] == "text"])
+        self.assertTrue(any(a["id"] == "call-cq" for a in self.aa.tabs.action_hitboxes["arcade"]))
+        self.assertEqual((len(self.a.sent), len(self.b.sent)), before)
+        self.a.control("arcade", "match-scope", "tic-tac-toe")
+        pump(self.a, self.b)
+        self.assertEqual((len(self.a.sent), len(self.b.sent)), before)
+        self._canvas_click(self.a, self.aa.tabs, "arcade", "call-cq", width=680, height=700)
+        self.assertGreater(len(self.a.sent), before[0])
+        cq = self.ab.engine.cq_requests()
+        self.assertEqual(len(cq), 1)
+        self.assertEqual(cq[0]["callsign"], "AG7SU")
+        self.assertEqual(cq[0]["game"], "Tic-tac-toe")
+        self.b.control("arcade", "actions", "find")
+        pump(self.a, self.b)
+        rows = self.b.find_control("arcade", "heard-cqs")["rows"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["cells"][0], "AG7SU")
+        before = (len(self.a.sent), len(self.b.sent))
+        self.b.control("arcade", "heard-cqs", "AG7SU|1", "open")
+        pump(self.a, self.b)
+        self.assertEqual(len(self.b.asks), 1)
+        self.assertEqual((len(self.a.sent), len(self.b.sent)), before)
+        self.b.answer_ask({"game":"tic-tac-toe"})
+        pump(self.a, self.b)
+        self.assertGreater(len(self.b.sent), before[1])
+        self.assertTrue(any(row["status"] == "invited" and row["coordinator"] == "K7ABC"
+                            for row in self.aa.engine.sessions()))
+
+    def test_any_game_cq_answer_and_expired_request_is_not_invited(self):
+        self.a.control("arcade", "actions", "find")
+        pump(self.a, self.b)
+        self.a.control("arcade", "call-cq")
+        pump(self.a, self.b)
+        requests = self.ab.engine.cq_requests()
+        self.assertEqual(requests[0]["game"], "Any game")
+        self.assertEqual(requests[0]["game_id"], 255)
+        self.b.control("arcade", "actions", "find")
+        pump(self.a, self.b)
+        self.b.control("arcade", "heard-cqs", "AG7SU|255", "open")
+        pump(self.a, self.b)
+        self.assertEqual(len(self.b.asks), 1)
+        self.ab.engine._cq_requests.clear()  # simulate expiry before confirmation
+        before = len(self.b.sent)
+        self.b.answer_ask({"game":"nim"})
+        pump(self.a, self.b)
+        self.assertEqual(len(self.b.sent), before)
+        self.assertFalse(any(row["coordinator"] == "K7ABC" for row in self.aa.engine.sessions()))
+
     def test_lobby_appears_unfocused_without_transmission(self):
         self.assertIn("arcade", self.a.tabs)
         self.assertFalse(self.a.tabs["arcade"].get("focus", False))
@@ -558,6 +665,7 @@ class NativeTabTests(unittest.TestCase):
                 self.assertLessEqual(y + h, 600)
         before = len(self.a.sent)
         self.a.key("arcade", "Tab")  # New game
+        self.a.key("arcade", "Tab")  # Find players
         self.a.key("arcade", "Tab")  # In play
         self.a.key("arcade", "Tab")  # My turn
         self.a.key("arcade", "Enter")

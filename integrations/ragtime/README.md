@@ -204,6 +204,37 @@ ACKs, and chat without a rig, audio device, or Data2G host. A smoke test of
 an installed plugin may also exercise its JSON-RPC hello and shutdown over
 pipes. A real-radio field test remains separate and opt-in.
 
+## Find Players and table organization
+
+Choose **Find Players** from the lobby's branded action or **Actions** menu.
+Select **Any game** or a specific game, then press **Call CQ**. With Hands
+enabled for Radio Arcade in Ragtime (Settings → Plugins), the CQ opens one
+host-managed response window. The recent-player table lists heard CQs and
+compatible Hand replies, with the responding callsign, game and received S/N
+when available. Select a station and confirm a normal directed game
+invitation. Expired entries cannot be invited through this view.
+
+**Available to play · answer CQs** is an explicit, session-only opt-in to
+automatically raise one Hand for a compatible game while looking for players.
+Use **Answer CQs for…** to select the games you want to respond to.
+These game preferences are saved locally, independently of the outgoing
+CQ game selection. If the host cannot yet open a Hand window, the CQ
+remains pending until Ragtime can accept it.
+Opening the tab, selecting a game, or enabling availability sends nothing.
+If Hands are unsupported or disabled, classic CQ remains available; a single
+CQ never deliberately sends both formats. Games outside IDs 1–16 use
+classic CQ. See `docs/ragtime-plugin-hand-support.md` for the wire format
+and validation details.
+
+Use **Set aside (keep game and moves)** in an open game's **More** menu, or select the
+same action from the lobby's **Table actions**. This does **not** delete the
+session, erase moves, resign, or notify anyone; it only hides the table on
+this station. The engine continues to receive and save game updates. Set-aside
+items are excluded from the normal counters and lists and can be restored
+from **Actions → Tables set aside** or the **Tables set aside** filter. Completed
+or cancelled games can still be archived separately. Past chat cards remain
+in Ragtime's chat history; hiding suppresses future local game-card updates.
+
 ## Game status shortcuts and recovery
 
 Canvas typography uses a consistent hierarchy for game names, opponent
@@ -278,8 +309,11 @@ For keyboard-only use, the same commands remain in Ragtime's native **Actions**,
 
 - The plugin does not control Ragtime's modem, TX, CW ID, or session lifecycle.
   Radio settings in the embedded Arcade window are unavailable; use Ragtime.
-- Data2G Hand and Arcade's legacy Hand player discovery are disabled on this
-  transport. Basic App-record game invitations and classic CQ work.
+- Ragtime owns Hand timing, channels, callsign encoding and operator
+  permissions. The plugin sends only a 32-bit versioned application value.
+  Hand replies are off by default and require compatible game interests;
+  a hash-only responder cannot be invited until its callsign is resolved
+  by the host. Basic App-record invitations and legacy CQ still work.
 - Ragtime may hold or reject traffic for budget, operator-presence, host, or
   safety conditions. A send marked *transmitted* is not necessarily received.
   Radio Arcade retains its own application-level ACK/commit and sync logic.

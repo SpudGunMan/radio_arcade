@@ -38,6 +38,7 @@
           <span class="live-pulse" title="Live updates"></span>
         </div>
         <button id="new-game" class="button primary full" type="button">＋ New game</button>
+        <button id="match-open" class="button secondary full" type="button" hidden>Find players</button>
         <button id="history-open" class="button secondary full" type="button">Match history</button>
         <div class="table-tools" role="search">
           <label class="sr-only" for="table-search">Find a game or station</label>
@@ -71,32 +72,7 @@
           <button id="create-game" class="button primary full" type="button"><span>＋</span> Create table</button>
           <p id="lobby-note" class="micro-copy" role="status">Choose your game and table type to begin.</p>
         </details>
-        <details id="cq-panel" class="cq-panel" hidden>
-            <summary>Find a game · CQ</summary>
-            <label class="field-label" for="cq-game">Call for a game</label>
-            <select id="cq-game" class="field"><option value="">Any game</option></select>
-            <button id="cq-send" class="button full" type="button">Call CQ to all stations</button>
-            <p id="cq-explainer" class="micro-copy">Find players by CQ. On newer Data2G hosts, listening stations can answer together in a single Hand window. Older hosts use conventional CQ.</p>
-            <details class="discovery-prefs" id="discovery-prefs">
-              <summary>My availability &amp; games</summary>
-              <label class="field-label" for="discovery-status">Status</label>
-              <select id="discovery-status" class="field">
-                <option value="looking">Looking to play</option>
-                <option value="not_looking">Not looking</option>
-                <option value="in_game">In a game</option>
-                <option value="busy">Busy</option>
-              </select>
-              <label class="discovery-choice"><input type="checkbox" id="discovery-auto-reply"> Automatically answer roll calls (transmits)</label>
-              <p class="micro-copy">Only answer when TX is enabled. When Looking, an active table automatically shows In game.</p>
-              <div id="discovery-games" class="discovery-games" role="group" aria-label="Games I want to play"></div>
-              <label class="discovery-choice"><input type="checkbox" id="discovery-legacy-cq" checked> Also send classic CQ for older clients</label>
-              <button id="discovery-save" type="button" class="button secondary full">Save discovery preferences</button>
-            </details>
-            <h3 class="discovery-heading">Stations answering my call</h3>
-            <div id="discovery-nearby" class="cq-list" aria-live="polite"></div>
-            <h3 class="discovery-heading">Recent CQ requests</h3>
-            <div id="cq-list" class="cq-list" aria-live="polite"></div>
-        </details>
+
       </aside>
 
       <section class="panel arena-panel" aria-label="Game board">
@@ -203,5 +179,22 @@
       </form>
     </dialog>
   </div>
+  <dialog id="cq-panel" class="settings-dialog match-dialog" aria-labelledby="match-title">
+    <div class="match-content">
+      <header class="match-header">
+        <div><p class="eyebrow">RADIO ARCADE / MATCHMAKING</p><h2 id="match-title">Find players</h2></div>
+        <button id="match-close" type="button" class="button secondary" aria-label="Close matchmaking">Close</button>
+      </header>
+      <p class="micro-copy">Choose a game and call CQ, or be available to answer matching calls.</p>
+      <div class="match-search">
+        <select id="cq-game" aria-label="Game to match" class="field"><option value="">Any game</option></select>
+        <button id="cq-send" class="button primary" type="button">Call CQ</button>
+      </div>
+      <label class="discovery-choice"><input type="checkbox" id="discovery-auto-reply"> Available to play · answer matching CQs</label>
+      <details id="match-reply-games"><summary>Answer CQs for…</summary><div id="match-reply-options" class="discovery-games"></div><button id="match-reply-save" class="button secondary" type="button">Save reply games</button></details>
+      <p id="cq-explainer" class="micro-copy" role="status"></p>
+      <div id="cq-list" class="match-results" aria-live="polite"></div>
+    </div>
+  </dialog>
 </body>
 </html>

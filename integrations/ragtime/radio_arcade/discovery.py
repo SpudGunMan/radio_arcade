@@ -173,3 +173,21 @@ def decode_hand(value: int, known: tuple[str, ...] = ()) -> Hand:
     if value != HAND_VERSION or flags & ~0x01:
         raise ValueError("unsupported or invalid Arcade Hand")
     return Hand(unpack_call(call, known), status, games, snr, flags)
+
+
+# Ragtime plugin Hands already carry a host-owned sender identity and channel.
+# App value: heard S/N:6 | availability:2 | game mask:16 | format:7 | opt-in:1.
+# Keep the standalone raw 63-bit format unchanged.
+RAGTIME_HAND_FORMAT = 0xA0
+
+def ragtime_hand_value(raw: int) -> int:
+    """Translate the local raw discovery word to a versioned 32-bit App value."""
+    if raw >> 60 != HAND_VERSION or raw & 0xFE:
+        raise ValueError("invalid raw Arcade Hand")
+    return (raw & 0xFFFFFF01) | RAGTIME_HAND_FORMAT
+
+def decode_ragtime_hand(value: int, sender: str) -> Hand:
+    if type(value) is not int or not 0 <= value <= 0xFFFFFFFF or value & 0xFE != RAGTIME_HAND_FORMAT:
+        raise ValueError("unsupported Ragtime Arcade Hand")
+    return Hand(sender, Availability((value >> 24) & 3),
+                (value >> 8) & 0xFFFF, decode_snr(value >> 26), value & 1)

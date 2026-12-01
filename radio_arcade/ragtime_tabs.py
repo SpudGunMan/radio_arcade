@@ -32,6 +32,7 @@ LOBBY_FILTERS = (
     ("waiting", "Waiting"),
     ("invites", "Invitations"),
     ("history", "History"),
+    ("hidden", "Tables set aside"),
 )
 LOBBY_METRICS = (
     ("active", "IN PLAY", "#00f5c4"),
@@ -40,7 +41,8 @@ LOBBY_METRICS = (
     ("invites", "INVITATIONS", "#fbbf24"),
     ("history", "HISTORY", "#7d9dbd"),
 )
-LOBBY_VIEWS = (("tables", "Tables"), ("games", "Game library"))
+LOBBY_VIEWS = (("tables", "Tables"), ("games", "Game library"),
+               ("match", "Find players"))
 GAME_PANELS = (
     ("overview", "Overview"),
     ("moves", "Moves"),
@@ -330,6 +332,9 @@ class NativeArcadeTabs:
         self.sent = {}
         self.selected = None
         self.selected_game = "tic-tac-toe"
+        self.match_game = "any"
+        self.selected_cq = None
+        self.cq_feedback = ""
         self.filter = "all"
         self.lobby_view = "tables"
         self.panels = {}
@@ -382,6 +387,9 @@ class NativeArcadeTabs:
         self.unread_chat.clear()
         self.selected = None
         self.selected_game = "tic-tac-toe"
+        self.match_game = "any"
+        self.selected_cq = None
+        self.cq_feedback = ""
         self.action_hitboxes.clear()
         self.action_hover.clear()
         self.action_focus.clear()
@@ -416,6 +424,122 @@ class NativeArcadeTabs:
         except (KeyError, ValueError):
             return None
 
+    @staticmethod
+    def _cq_id(row):
+        return "%s|%s" % (row["callsign"], row["game_id"])
+
+    def _heard_cqs(self):
+        engine = self._engine()
+        if not engine:
+            return []
+        return engine.match_candidates(None if self.match_game == "any" else self.match_game,
+                                       [g.key for g in self._catalog()])
+
+    def _toggle_match_availability(self, enabled):
+        engine = self._engine()
+        if not engine:
+            return
+        try:
+            engine.set_match_availability(enabled)
+        except (ValueError, RuntimeError) as exc:
+            return self._error(exc)
+        self.changed()
+
+    def _edit_reply_games(self):
+        engine = self._engine()
+        if not engine:
+            return
+        games = [g for g in self._catalog() if g.max_players >= 2 and 1 <= g.game_id <= 16]
+        def apply(values):
+            if values is None:
+                return
+            engine.set_match_preferences([g.key for g in games if values.get(g.key) is True])
+            self.changed()
+        self.plugin.ask("Games to answer CQs for",
+                        fields=[ui.check_field(g.key, g.name, checked=g.key in engine.discovery_games)
+                                for g in games],
+                        text="Only answer calls for these games. Any-game CQs advertise your selected interests.",
+                        ok="Save", cancel="Cancel", tab=LOBBY, on_answer=apply)
+
+    def _match_mode(self):
+        game = self._game_info(self.match_game)
+        return ("Hands" if self._engine() and self._engine().transport.supports_hands
+                and (game is None or 1 <= game.game_id <= 16) else "CQ broadcast")
+
+    @staticmethod
+    def _match_signal(row):
+        snr = row.get("rx_snr")
+        return row.get("source", "CQ") + (" · %+.1f dB" % snr if isinstance(snr, (int, float)) else "")
+
+    def _selected_cq(self):
+        requests = self._heard_cqs()
+        if not requests:
+            self.selected_cq = None
+            return None
+        options = {self._cq_id(row): row for row in requests}
+        if self.selected_cq not in options:
+            self.selected_cq = self._cq_id(requests[0])
+        return options[self.selected_cq]
+
+    def _find_players(self):
+        self.lobby_view = "match"
+        self._layout(LOBBY, self._lobby_layout(), focus=True)
+        self.plugin.refresh(LOBBY)
+
+    def _call_cq(self):
+        """Explicit broadcast request, never automatic on viewing the lobby."""
+        if not self._engine():
+            return
+        key = self.match_game
+        if key != "any" and self._game_info(key) is None:
+            return self._error("The chosen game is no longer available")
+        if self._perform(self._engine().call_cq, None if key == "any" else key):
+            title = "any game" if key == "any" else self._game_info(key).name
+            # A local queue acknowledgment is not proof anyone heard us.
+            self.cq_feedback = "CQ for %s queued in Ragtime; awaiting replies." % title
+            self._layout(LOBBY, self._lobby_layout())
+            self.plugin.refresh(LOBBY)
+
+    def _answer_cq(self, key=None):
+        """One operator-confirmed invitation; picking a row sends no RF."""
+        if key is not None:
+            self.selected_cq = key
+        row = self._selected_cq()
+        if not row or (key is not None and self._cq_id(row) != key):
+            return self._error("That player's CQ is no longer available")
+        catalog = [game for game in self._catalog() if game.game_id in row["game_ids"]]
+        if not catalog:
+            return self._error("No installed games match this CQ")
+        options = [ui.option(game.key, game.name) for game in catalog]
+        key_default = self.selected_game if self.selected_game in {g.key for g in catalog} else catalog[0].key
+        self.plugin.ask(
+            "Invite %s to play" % row["callsign"],
+            fields=[ui.choice_field("game", options, value=key_default,
+                                    label="Game")],
+            text="Send a directed game invitation to this station. "
+                 "Nothing is sent until you confirm.",
+            ok="Send invitation", cancel="Cancel", tab=LOBBY,
+            on_answer=lambda values: self._answer_cq_confirm(row["callsign"], row["game_ids"], values),
+        )
+
+    def _answer_cq_confirm(self, peer, game_ids, values):
+        if values is None:
+            return
+        game_key = values.get("game")
+        info = self._game_info(game_key)
+        if not info or info.game_id not in game_ids:
+            return self._error("The selected game does not match the CQ")
+        try:
+            # The service rechecks the recent CQ, preventing stale invitations.
+            sid = self._engine().answer_cq(peer, game_key)
+        except (ValueError, KeyError, OSError, RuntimeError) as exc:
+            return self._error(exc)
+        self.selected = sid
+        self.lobby_view = "tables"
+        self.filter = "all"
+        self.show_game(sid)
+        self.changed(sid)
+
     def _attention_rank(self, row):
         """Put actionable tables ahead of passive history, without reshuffling peers."""
         status = row.get("status")
@@ -440,6 +564,11 @@ class NativeArcadeTabs:
         """One source of truth for counter totals, list and native dropdown."""
         status = row.get("status")
         archived = bool(row.get("archived"))
+        hidden = bool(row.get("hidden"))
+        if category == "hidden":
+            return hidden
+        if hidden:
+            return False
         if category == "history":
             return archived or status in ("finished", "cancelled")
         if archived:
@@ -549,6 +678,16 @@ class NativeArcadeTabs:
         """Called on the plugin thread, never on ArcadeService's worker thread."""
         if not self.available():
             return
+        if name == "rollcall_waiting":
+            self.cq_feedback = "CQ pending · waiting for an available Hand window."
+        elif name == "rollcall_on_air":
+            self.cq_feedback = "CQ transmitted · listening for Hands."
+        elif name == "rollcall_response":
+            self.cq_feedback = "Hand heard from " + (data or {}).get("callsign", "")
+        elif name == "rollcall_finished":
+            outcome = (data or {}).get("outcome", "done")
+            self.cq_feedback = ("Hand window complete · select a player." if outcome == "done"
+                                else "CQ could not complete: " + str(outcome))
         if LOBBY in self.opened:
             self._layout(LOBBY, self._lobby_layout())
             self.plugin.refresh(LOBBY)
@@ -643,6 +782,7 @@ class NativeArcadeTabs:
         }.get(status, status.upper()[:16])
 
     def _lobby_layout(self):
+        engine = self._engine()
         sessions = self._visible_sessions()
         ids = {row["id"] for row in sessions}
         if self.selected not in ids:
@@ -671,6 +811,8 @@ class NativeArcadeTabs:
                 "actions", "Actions",
                 [
                     ui.item("new", "New game…"),
+                    ui.item("find", "Find players (CQ)…"),
+                    ui.item("hidden", "Tables set aside"),
                     ui.item("refresh", "Refresh tables"),
                     ui.separator(),
                     ui.item("full", "Open full Radio Arcade"),
@@ -685,7 +827,31 @@ class NativeArcadeTabs:
                 value=self.lobby_view,
             )
         ]
-        if self.lobby_view == "games":
+        if self.lobby_view == "match":
+            heard = self._heard_cqs()
+            chosen = self._selected_cq()
+            current = next((g.name for g in catalog if g.key == self.match_game),
+                           "Any game")
+            cq_game_options = [ui.item("any", "Any game")] + [
+                ui.item(g.key, g.name) for g in catalog]
+            side += [
+                ui.label("FIND PLAYERS · " + self._match_mode().upper()),
+                ui.menu("match-scope", "Game: " + current, cq_game_options),
+                ui.button("match-reply-games", "Answer CQs for… (%d games)" % len(engine.discovery_games) if engine else "Answer CQs for…"),
+                ui.button("match-availability", "Stop answering CQs" if engine and engine.discovery_auto_reply
+                          else "Available to play · answer CQs",
+                          enabled=bool(engine and engine.transport.supports_hands)),
+                                ui.button("call-cq", "Call CQ"),
+                ui.label(self.cq_feedback or "No request transmitted by opening this view."),
+                ui.label("PLAYERS · %s" % len(heard)),
+                ui.button("answer-cq", "Invite selected station",
+                          enabled=chosen is not None),
+                                ui.table("heard-cqs", ["Station", "Game", "Heard via"], [
+                    ui.cells(self._cq_id(row), row["callsign"], row["game"], self._match_signal(row))
+                    for row in heard
+                ], value=self.selected_cq),
+            ]
+        elif self.lobby_view == "games":
             game_rows = [
                 ui.cells(
                     g.key,
@@ -751,6 +917,10 @@ class NativeArcadeTabs:
             ]
             if selected:
                 table_items = [ui.item("open", "Open table")]
+                if selected.get("hidden"):
+                    table_items.append(ui.item("unhide", "Return to my tables"))
+                else:
+                    table_items.append(ui.item("hide", "Set aside locally"))
                 if (selected["status"] == "invited"
                         and selected.get("coordinator") != self.plugin.call):
                     table_items.append(ui.item("accept", "Accept invitation"))
@@ -924,6 +1094,25 @@ class NativeArcadeTabs:
         except (ValueError, KeyError, OSError, RuntimeError) as exc:
             self._error(exc)
 
+    def _hide(self, sid, hidden=True):
+        """Local organization only: never forfeit or discard confirmed moves."""
+        if not self._perform(self._engine().hide_game, sid, hidden):
+            return
+        tab = "game:" + sid
+        if hidden:
+            self.unread_chat.pop(sid, None)
+            if tab in self.opened:
+                self.plugin.close_tab(tab)
+                self._forget(tab, clear_unread=True)
+            self.filter = "all"
+            self.selected = None
+            self.show_lobby()
+        else:
+            self.filter = "all"
+            self.selected = sid
+            self.show_lobby()
+        self.changed(sid)
+
     def _send_chat(self, tab, sid):
         body = self.drafts.get(tab, "").strip()
         if not body:
@@ -1082,6 +1271,8 @@ class NativeArcadeTabs:
         can_forfeit = state == "active" and me in row.get("players", [])
         can_archive = state in ("finished", "cancelled") and not row.get("archived")
         can_restore = bool(row.get("archived"))
+        can_hide = not bool(row.get("hidden"))
+        can_unhide = bool(row.get("hidden"))
         panel = self.panels.setdefault(tab, "overview")
         try:
             history = self._engine().chat_history(sid)[-30:]
@@ -1252,8 +1443,10 @@ class NativeArcadeTabs:
                     ),
                     ui.separator(),
                     ui.item("forfeit", "Forfeit game", enabled=can_forfeit),
-                    ui.item("archive", "Archive locally", enabled=can_archive),
-                    ui.item("restore", "Restore to tables", enabled=can_restore),
+                    ui.item("hide", "Set aside (keep game and moves)", enabled=can_hide),
+                    ui.item("unhide", "Return to my tables", enabled=can_unhide),
+                    ui.item("archive", "Archive completed game", enabled=can_archive),
+                    ui.item("restore", "Restore archived game", enabled=can_restore),
                 ],
             ),
         ]
@@ -1391,14 +1584,41 @@ class NativeArcadeTabs:
             )
             return
         if tab == LOBBY and control in ("actions", "table-actions"):
-            if value in ("new", "refresh", "full") and control == "actions":
+            if value in ("new", "find", "hidden", "refresh", "full") and control == "actions":
                 self.control(tab, value, None, "")
-            elif value in ("open", "accept", "archive", "restore") and control == "table-actions":
+            elif value in ("open", "accept", "archive", "restore", "hide", "unhide") and control == "table-actions":
                 self.control(tab, value, None, "")
             return
         if tab == LOBBY:
             if control == "new":
                 self._create()
+            elif control == "find":
+                self._find_players()
+            elif control == "hidden":
+                self._select_lobby_filter("hidden")
+            elif control == "match-scope":
+                if value in {"any"} | {g.key for g in self._catalog()}:
+                    self.match_game = value
+                    self._layout(LOBBY, self._lobby_layout())
+                    self.plugin.refresh(LOBBY)
+            elif control == "match-reply-games":
+                self._edit_reply_games()
+            elif control == "match-availability":
+                self._toggle_match_availability(not self._engine().discovery_auto_reply)
+            elif control == "call-cq":
+                self._call_cq()
+            elif control == "heard-cqs":
+                if str(value) in {self._cq_id(r) for r in self._heard_cqs()}:
+                    self.selected_cq = str(value)
+                    if what == "open":
+                        self._answer_cq(self.selected_cq)
+                    else:
+                        self._layout(LOBBY, self._lobby_layout())
+            elif control == "answer-cq":
+                self._answer_cq()
+            elif control == "match-refresh":
+                self._layout(LOBBY, self._lobby_layout())
+                self.plugin.refresh(LOBBY)
             elif control == "refresh":
                 self.changed()
             elif control == "filter" and value in {v for v, _ in LOBBY_FILTERS}:
@@ -1427,6 +1647,10 @@ class NativeArcadeTabs:
                 self.show_game(self.selected)
             elif control == "invite-game":
                 self._create(self.selected_game)
+            elif control == "hide" and self.selected:
+                self._hide(self.selected, True)
+            elif control == "unhide" and self.selected:
+                self._hide(self.selected, False)
             elif control == "archive" and self.selected:
                 self._archive(self.selected, True)
             elif control == "restore" and self.selected:
@@ -1455,6 +1679,10 @@ class NativeArcadeTabs:
                 self._layout(tab, self._game_layout(row, tab))
             elif value == "forfeit" and row["status"] == "active":
                 self._forfeit(sid)
+            elif value == "hide" and not row.get("hidden"):
+                self._hide(sid, True)
+            elif value == "unhide" and row.get("hidden"):
+                self._hide(sid, False)
             elif value == "archive" and row["status"] in ("finished", "cancelled"):
                 self._archive(sid, True)
             elif value == "restore" and row.get("archived"):
@@ -1474,6 +1702,10 @@ class NativeArcadeTabs:
             self._resync(tab, sid)
         elif control in ("replay", "replay-prev", "replay-next", "replay-play", "replay-exit"):
             self._replay_command(tab, control)
+        elif control == "hide" and not row.get("hidden"):
+            self._hide(sid, True)
+        elif control == "unhide" and row.get("hidden"):
+            self._hide(sid, False)
         elif control == "resend":
             if row.get("pending_action"):
                 self._perform(self._engine().resend_pending_action, sid)
@@ -1573,6 +1805,16 @@ class NativeArcadeTabs:
                 return self._select_lobby_filter(command.split(":", 1)[1])
             if command == "new":
                 self._create()
+            elif command == "find":
+                self._find_players()
+            elif command == "call-cq":
+                self._call_cq()
+            elif command.startswith("answer-cq:"):
+                self._answer_cq(command.split(":", 1)[1])
+            elif command.startswith("unhide:"):
+                hidden_sid = command.split(":", 1)[1]
+                if (row := self._session(hidden_sid)) and row.get("hidden"):
+                    self._hide(hidden_sid, False)
             elif command in ("accept", "open") or command == "open:" + str(sid):
                 row = self._session(sid)
                 if not row:
@@ -1650,7 +1892,7 @@ class NativeArcadeTabs:
     def _paint_lobby(self, canvas):
         """The recognizable Radio Arcade launcher in Ragtime's canvas."""
         w, h = canvas.width, canvas.height
-        sessions = self._sessions()
+        sessions = [row for row in self._sessions() if not row.get("hidden")]
         _arcade_brand_mark(canvas, 24, 20, 28)
         canvas.text_colour(ARCADE["text"])
         canvas.font(24, bold=True)
@@ -1671,6 +1913,11 @@ class NativeArcadeTabs:
             self._canvas_button(
                 canvas, LOBBY, "new", "+  NEW GAME",
                 max(24, w - 174), 59, 150, 31,
+            )
+        if w >= 355:
+            self._canvas_button(
+                canvas, LOBBY, "find", "FIND PLAYERS",
+                24, 59, min(152, w - 203), 31, variant="secondary",
             )
 
         stats = [
@@ -1705,6 +1952,9 @@ class NativeArcadeTabs:
                 "rect": (x, y, stat_w, 66),
             })
         section_y = 94 + ((len(stats) + cols - 1) // cols) * 76 + 10
+        if self.lobby_view == "match":
+            self._paint_match_lobby(canvas, section_y)
+            return
         if self.filter != "all" and self.lobby_view == "tables":
             self._paint_filtered_lobby(canvas, section_y)
             return
@@ -1878,6 +2128,69 @@ class NativeArcadeTabs:
                     sid=next_table["id"],
                 )
 
+    def _paint_match_lobby(self, canvas, y):
+        """Discovery cards use authoritative heard CQ messages, never guesses."""
+        w = canvas.width
+        rows = self._heard_cqs()
+        self.home_hitboxes[LOBBY] = []
+        self.home_session_hitboxes = []
+        canvas.text_colour(ARCADE["text"])
+        canvas.font(20, bold=True)
+        canvas.text(24, y + 1, "FIND SOMEONE TO PLAY")
+        _arcade_eyebrow(canvas, 24, y + 31,
+                        "MATCHMAKING · " + self._match_mode().upper(),
+                        ARCADE["violet"], width=w - 48)
+        top = y + 53
+        _arcade_panel(canvas, 24, top, max(120, w - 48), 105,
+                      accent=ARCADE["violet"])
+        _arcade_eyebrow(canvas, 40, top + 11,
+                        "LOOKING FOR A GAME?", ARCADE["mint"])
+        canvas.font(14)
+        canvas.text_colour(ARCADE["text"])
+        canvas.text(40, top + 35,
+                    _arcade_fit("Broadcast a request. Replies appear here when heard.",
+                                w - 78, 14))
+        self._canvas_button(canvas, LOBBY, "call-cq", "CALL CQ · FIND PLAYERS",
+                            40, top + 64, min(237, w - 80), 33)
+        start = top + 119
+        if self.cq_feedback:
+            _arcade_eyebrow(canvas, 24, start,
+                            self.cq_feedback, ARCADE["mint"], width=w - 48)
+            start += 24
+        _arcade_eyebrow(canvas, 24, start,
+                        "PLAYERS  ·  %s" % len(rows),
+                        ARCADE["muted"], width=w - 48)
+        card_top = start + 27
+        visible = min(len(rows), max(0, (canvas.height - card_top - 8) // 86))
+        for i, row in enumerate(rows[:visible]):
+            card_y = card_top + i * 86
+            card_w = w - 48
+            _arcade_panel(canvas, 24, card_y, card_w, 77, accent=ARCADE["mint"])
+            canvas.text_colour(ARCADE["text"])
+            canvas.font(17, bold=True)
+            available = card_w - (163 if card_w >= 420 else 25)
+            canvas.text(38, card_y + 11, _arcade_fit(row["callsign"], available, 17, bold=True))
+            _arcade_eyebrow(canvas, 38, card_y + 38,
+                            row["game"] + " · " + self._match_signal(row), ARCADE["violet"],
+                            width=available)
+            key = self._cq_id(row)
+            if card_w >= 420:
+                self._canvas_button(canvas, LOBBY, "answer-cq:" + key,
+                                    "INVITE TO PLAY", 24 + card_w - 151,
+                                    card_y + 20, 135, 36, variant="secondary")
+            else:
+                self.action_hitboxes.setdefault(LOBBY, []).append({
+                    "id": "answer-cq:" + key, "sid": None,
+                    "rect": (24, card_y, card_w, 77),
+                })
+        if not rows and canvas.height > card_top + 28:
+            canvas.text_colour(ARCADE["muted"])
+            canvas.font(15)
+            canvas.text(24, card_top + 8, "No players yet. Call CQ or leave availability on.")
+        if len(rows) > visible and visible:
+            _arcade_eyebrow(canvas, 24, min(canvas.height - 11, card_top + visible * 86),
+                            "%d more in the table at right" % (len(rows) - visible))
+
     def _paint_filtered_lobby(self, canvas, y):
         """Full-width actionable list, backed by the same filter as Ragtime's table."""
         rows = self._visible_sessions()
@@ -1919,12 +2232,22 @@ class NativeArcadeTabs:
                         _arcade_fit(self._status(row),
                                     title_room if card_w >= 430 else card_w - 28, 14))
             if card_w >= 430:
-                self._canvas_button(canvas, LOBBY, "open:" + row["id"], "OPEN TABLE ›",
+                hidden = self.filter == "hidden"
+                action = "unhide:" + row["id"] if hidden else "open:" + row["id"]
+                self._canvas_button(canvas, LOBBY, action,
+                                    "RETURN TABLE" if hidden else "OPEN TABLE ›",
                                     x + card_w - 149, card_y + 17, 133, 41,
                                     variant="secondary", sid=row["id"])
-            # The entire row also opens the game; the explicit button and
-            # the keyboard-visible native table remain available.
-            self.home_session_hitboxes.append((x, card_y, card_w, row_h, row["id"]))
+            elif self.filter == "hidden":
+                # On narrow windows a hidden-row click restores that game.
+                self.action_hitboxes.setdefault(LOBBY, []).append({
+                    "id": "unhide:" + row["id"], "sid": row["id"],
+                    "rect": (x, card_y, card_w, row_h),
+                })
+            # The whole row opens a visible game; for hidden games the
+            # explicit restore action above is the only direct row action.
+            if self.filter != "hidden":
+                self.home_session_hitboxes.append((x, card_y, card_w, row_h, row["id"]))
         if not rows:
             _arcade_panel(canvas, 24, top, max(120, canvas.width - 48), 106,
                           accent=ARCADE["violet"])

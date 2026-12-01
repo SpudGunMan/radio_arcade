@@ -1088,19 +1088,20 @@ class ArcadeWindow(QMainWindow):
         table_filter_row.addWidget(self.session_search, 1); table_filter_row.addWidget(self.session_filter)
         left_layout.addLayout(table_filter_row)
         left_layout.addWidget(self.session_list, 2)
-        self.cq_toggle = QPushButton("⌁  Find a game · Call CQ")
-        self.cq_toggle.setCheckable(True)
-        self.cq_toggle.toggled.connect(self._toggle_cq_panel)
-        left_layout.addWidget(self.cq_toggle)
-        self.cq_scroll = QScrollArea(); self.cq_scroll.setWidgetResizable(True)
-        self.cq_scroll.setObjectName("cqScroll"); self.cq_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.cq_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.cq_scroll.setMaximumHeight(190)
-        self.cq_scroll.hide()
-        cq_content = QWidget(); cq_content.setObjectName("toolsContent")
-        cq_layout = QVBoxLayout(cq_content); cq_layout.setContentsMargins(0, 4, 2, 4); cq_layout.setSpacing(7)
-        self.cq_scroll.setWidget(cq_content)
-        left_layout.addWidget(self.cq_scroll)
+        self.cq_toggle = QPushButton("⌁  Find players")
+        self.cq_toggle.clicked.connect(self._open_matching)
+        left_layout.insertWidget(1, self.cq_toggle)
+        self.cq_dialog = QDialog(self)
+        self.cq_dialog.setWindowTitle("Find players · Radio Arcade")
+        self.cq_dialog.resize(570, 450)
+        cq_layout = QVBoxLayout(self.cq_dialog)
+        cq_layout.setContentsMargins(20, 20, 20, 20)
+        cq_layout.setSpacing(10)
+        title = QLabel("FIND PLAYERS"); title.setObjectName("dialogTitle")
+        cq_layout.addWidget(title)
+        intro = QLabel("Call CQ to find an opponent, or make yourself available for matching calls.")
+        intro.setWordWrap(True); intro.setObjectName("muted")
+        cq_layout.addWidget(intro)
         self.new_game_toggle = QPushButton("Game setup ▸")
         self.new_game_toggle.setCheckable(True)
         self.new_game_toggle.toggled.connect(self._toggle_new_game_setup)
@@ -1139,45 +1140,36 @@ class ArcadeWindow(QMainWindow):
         self.new_button.clicked.connect(self._new_game)
         self.new_button.setMinimumHeight(42)
         tools_layout.addWidget(self.new_button)
-        self.cq_heading = QLabel("CALLS HEARD RECENTLY")
-        self.cq_heading.setObjectName("eyebrow")
-        cq_layout.addWidget(self.cq_heading)
         self.cq_choice = QComboBox(); self.cq_choice.setObjectName("field")
         self.cq_choice.addItem("Any game", None)
-        self.cq_choice.currentIndexChanged.connect(self._refresh_cq)
-        cq_layout.addWidget(self.cq_choice)
-        self.cq_send = QPushButton("Call CQ · find players")
-        self.cq_send.setToolTip("Data2G Hands discover available stations in parallel when supported; classic CQ remains available")
+        self.cq_choice.currentIndexChanged.connect(self._matching_scope_changed)
+        self.cq_send = QPushButton("Call CQ"); self.cq_send.setObjectName("primaryButton")
         self.cq_send.clicked.connect(self._call_cq)
-        cq_layout.addWidget(self.cq_send)
-        self.cq_list = QListWidget(); self.cq_list.setMinimumHeight(55)
-        self.cq_list.setToolTip("CQ calls heard in the last 15 minutes")
-        cq_layout.addWidget(self.cq_list)
-        self.cq_answer = QPushButton("Answer selected CQ")
-        self.cq_answer.clicked.connect(self._answer_cq)
-        cq_layout.addWidget(self.cq_answer)
-        self.discovery_heading = QLabel("STATIONS ANSWERING MY CQ")
-        self.discovery_heading.setObjectName("eyebrow")
-        cq_layout.addWidget(self.discovery_heading)
-        self.discovery_list = QListWidget()
-        self.discovery_list.setObjectName("discoveryStations")
-        self.discovery_list.setMinimumHeight(60)
-        self.discovery_list.setToolTip("Stations heard in your recent Hand windows; does not indicate a confirmed connection")
-        self._discovery_animations=[]
-        self._discovery_seen_rounds=set()
-        cq_layout.addWidget(self.discovery_list)
-        self.discovery_invite = QPushButton("Invite selected station")
-        self.discovery_invite.clicked.connect(self._invite_discovered)
-        cq_layout.addWidget(self.discovery_invite)
-        self.discovery_preferences = QPushButton("Availability & game interests…")
-        self.discovery_preferences.setObjectName("discoveryPreferences")
-        self.discovery_preferences.clicked.connect(self._edit_discovery)
-        cq_layout.addWidget(self.discovery_preferences)
-        self.cq_widgets = (self.cq_heading, self.cq_choice, self.cq_send, self.cq_list,
-                           self.cq_answer, self.discovery_heading, self.discovery_list,
-                           self.discovery_invite, self.discovery_preferences)
-        for control in self.cq_widgets:
-            control.setVisible(True)
+        search_row = QHBoxLayout()
+        search_row.addWidget(self.cq_choice, 1); search_row.addWidget(self.cq_send)
+        cq_layout.addLayout(search_row)
+        self.cq_available = QCheckBox("Available to play · answer matching CQs")
+        self.cq_available.clicked.connect(self._set_matching_availability)
+        availability_row = QHBoxLayout()
+        availability_row.addWidget(self.cq_available, 1)
+        self.cq_reply_games = QPushButton("Answer CQs for…")
+        self.cq_reply_games.clicked.connect(self._edit_reply_games)
+        availability_row.addWidget(self.cq_reply_games)
+        cq_layout.addLayout(availability_row)
+        self.cq_status = QLabel("No players heard yet."); self.cq_status.setWordWrap(True)
+        self.cq_status.setObjectName("muted"); cq_layout.addWidget(self.cq_status)
+        self.cq_list = QListWidget(); self.cq_list.setMinimumHeight(100)
+        self.cq_list.setObjectName("discoveryStations")
+        self.cq_list.currentItemChanged.connect(self._matching_selection_changed)
+        self.cq_list.itemDoubleClicked.connect(lambda _: self._answer_cq())
+        cq_layout.addWidget(self.cq_list, 1)
+        buttons = QHBoxLayout()
+        self.cq_answer = QPushButton("Invite to play"); self.cq_answer.setObjectName("primaryButton")
+        self.cq_answer.clicked.connect(self._answer_cq); self.cq_answer.setEnabled(False)
+        close = QPushButton("Close"); close.clicked.connect(self.cq_dialog.close)
+        buttons.addWidget(close); buttons.addStretch(); buttons.addWidget(self.cq_answer)
+        cq_layout.addLayout(buttons)
+        self._match_feedback = ""
         self._update_cq_visibility()
         self.cq_timer = QTimer(self)
         self.cq_timer.setInterval(60_000)
@@ -2159,7 +2151,7 @@ class ArcadeWindow(QMainWindow):
         self.mode_label.setText(f"{self.settings.callsign}  ·  {'OBSERVER · RX' if self.settings.observer_mode else self.settings.transport.title()}")
         can_transmit = not self.settings.observer_mode and (self.settings.transport == "practice" or self.settings.tx_enabled)
         for control in (self.game_choice, self.hosted_checkbox, self.peer_input, self.new_button,
-                        self.cq_choice, self.cq_send, self.cq_answer, self.discovery_invite,
+                        self.cq_choice, self.cq_send, self.cq_answer, self.cq_reply_games,
                         self.invite_button, self.cancel_invite_button, self.start_button, self.chat_input,
                         self.chat_send, self.join_button, self.announce_button, self.order_input,
                         self.order_button, self.retry_button, self.connect_button,
@@ -2167,7 +2159,7 @@ class ArcadeWindow(QMainWindow):
             control.setEnabled(can_transmit)
         self.hosted_checkbox.setEnabled(can_transmit and self.settings.transport == "broadcast")
         self._update_cq_visibility()
-        for control in (self.cq_choice, self.cq_send, self.cq_answer, self.discovery_invite):
+        for control in (self.cq_choice, self.cq_send, self.cq_answer, self.cq_reply_games):
             control.setEnabled(can_transmit and self.settings.transport == "broadcast")
         if self.settings.transport != "broadcast":
             self.hosted_checkbox.setChecked(False)
@@ -2199,7 +2191,7 @@ class ArcadeWindow(QMainWindow):
         self.tx_toggle.setText("NO RF" if self.settings.transport == "practice" else "TX ENABLED" if enabled else "TX DISABLED")
         can_transmit = not self.settings.observer_mode and (self.settings.transport == "practice" or enabled)
         for control in (self.game_choice, self.hosted_checkbox, self.peer_input, self.new_button,
-                        self.cq_choice, self.cq_send, self.cq_answer, self.discovery_invite,
+                        self.cq_choice, self.cq_send, self.cq_answer, self.cq_reply_games,
                         self.invite_button, self.cancel_invite_button, self.start_button, self.chat_input,
                         self.chat_send, self.join_button, self.announce_button, self.order_input,
                         self.order_button, self.retry_button, self.connect_button, self.disconnect_button):
@@ -2256,6 +2248,7 @@ class ArcadeWindow(QMainWindow):
         index = self.game_choice.findData(current)
         if index >= 0: self.game_choice.setCurrentIndex(index)
         selected_cq_game = self.cq_choice.currentData()
+        self.cq_choice.blockSignals(True)
         self.cq_choice.clear()
         self.cq_choice.addItem("Any game", None)
         for game in catalog:
@@ -2263,174 +2256,116 @@ class ArcadeWindow(QMainWindow):
                 self.cq_choice.addItem(game.name, game.key)
         index = self.cq_choice.findData(selected_cq_game)
         if index >= 0: self.cq_choice.setCurrentIndex(index)
+        self.cq_choice.blockSignals(False)
+
+    def _match_keys(self):
+        return [g.key for g in self.engine.catalog() if "desktop" in g.clients
+                and g.max_players >= 2 and self.settings.can_offer_game(g.key)] if self.engine else []
+
+    def _open_matching(self):
+        self._refresh_cq()
+        self.cq_dialog.show()
+        self.cq_dialog.raise_()
+        self.cq_dialog.activateWindow()
+
+    def _matching_scope_changed(self):
+        self._refresh_cq()
+
+    def _edit_reply_games(self):
+        if not self.engine:
+            return
+        dialog = QDialog(self.cq_dialog)
+        dialog.setWindowTitle("Games to answer CQs for")
+        layout = QVBoxLayout(dialog)
+        hint = QLabel("Only answer CQs for selected games."); layout.addWidget(hint)
+        checks = []
+        for game in self.engine.catalog():
+            if game.key not in self._match_keys() or not 1 <= game.game_id <= 16:
+                continue
+            check = QCheckBox(game.name); check.setChecked(game.key in self.engine.discovery_games)
+            layout.addWidget(check); checks.append((game.key, check))
+        buttons = QHBoxLayout()
+        cancel = QPushButton("Cancel"); cancel.clicked.connect(dialog.reject)
+        save = QPushButton("Save"); save.clicked.connect(dialog.accept)
+        buttons.addWidget(cancel); buttons.addWidget(save); layout.addLayout(buttons)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.engine.set_match_preferences([key for key, check in checks if check.isChecked()])
+            if not getattr(self.engine.transport, "host_managed_hands", False):
+                self.settings.discovery_games = list(self.engine.discovery_games)
+                self.settings.save()
+            self._refresh_cq()
+
+    def _set_matching_availability(self, enabled):
+        if not self.engine:
+            return
+        try:
+            self.engine.set_match_availability(bool(enabled))
+            self._match_feedback = "Available for matching calls." if enabled else "Automatic replies off."
+        except (ValueError, RuntimeError) as exc:
+            self._match_feedback = str(exc)
+        self._refresh_cq()
+
+    def _matching_selection_changed(self, *_):
+        self.cq_answer.setEnabled(bool(self.engine and self.engine.tx_enabled and self.cq_list.currentItem()))
 
     def _refresh_cq(self):
         if not self.engine:
+            self.cq_send.setEnabled(False); self.cq_available.setEnabled(False)
             return
         selected = self.cq_list.currentItem()
-        selected_key = selected.data(Qt.ItemDataRole.UserRole) if selected else None
-        self.cq_list.clear()
-        game=self.cq_choice.currentData()
-        stations=self.engine.nearby_players(game)
-        listed={self.discovery_list.item(i).data(Qt.ItemDataRole.UserRole):
-                self.discovery_list.item(i) for i in range(self.discovery_list.count())}
-        current_calls={station["callsign"] for station in stations}
-        for i in reversed(range(self.discovery_list.count())):
-            item=self.discovery_list.item(i)
-            if item.data(Qt.ItemDataRole.UserRole) not in current_calls:
-                self.discovery_list.takeItem(i)
-        for station in stations:
-            call=station["callsign"]
-            ready=station["interested"] and station["available"]
-            label=f"{call} · {station['status']}"
-            if station["interested"]:label+=" · interested"
-            if station["rx_snr"] is not None:label+=f" · {station['rx_snr']:.1f} dB"
-            item=listed.get(call)
-            if item is None:
-                item=QListWidgetItem(label)
-                item.setData(Qt.ItemDataRole.UserRole,call)
-                self.discovery_list.addItem(item)
-            else:
-                item.setText(label)
-            item.setToolTip("Ready for invitation" if ready else "Not looking for this game")
-            item.setForeground(QColor("#3adcb7") if ready else QColor("#9eafc2"))
-            key=(call,station["round"])
-            if key not in self._discovery_seen_rounds:
-                self._discovery_seen_rounds.add(key)
-                if ready:
-                    self._bounce_discovery_item(item)
-        # Keep the cache bounded over long operating sessions.
-        if len(self._discovery_seen_rounds)>256:
-            self._discovery_seen_rounds={
-                (station["callsign"],station["round"]) for station in stations}
-
-        self.cq_send.setText("Call CQ · discover players" if getattr(self.engine.transport,"supports_hands",False)
-                             else "Call CQ · conventional broadcast")
-        for request in self.engine.cq_requests():
-            item = QListWidgetItem(f"{request['callsign']} · {request['game']}")
-            item.setData(Qt.ItemDataRole.UserRole, (request["callsign"], request["game_id"]))
-            self.cq_list.addItem(item)
-            if item.data(Qt.ItemDataRole.UserRole) == selected_key:
-                self.cq_list.setCurrentItem(item)
-
-    def _bounce_discovery_item(self,item):
-        """Animate *only* a newly decoded available Hand, never a refresh."""
-        base_foreground=QColor("#3adcb7")
-        item.setSizeHint(QSize(0,8))
-        item.setBackground(QColor("#14544b"))
-        animation=QVariantAnimation(self.discovery_list)
-        animation.setStartValue(0.0)
-        animation.setEndValue(1.0)
-        animation.setDuration(650)
-        animation.setEasingCurve(QEasingCurve.Type.OutBack)
-        def frame(value):
-            # The OutBack curve overshoots before settling for a visible bounce.
-            factor=max(0.0,float(value))
-            item.setSizeHint(QSize(0,max(8,round(8+25*factor))))
-            self.discovery_list.viewport().update()
-        def complete():
-            item.setSizeHint(QSize(0,33))
-            item.setBackground(QColor(0,0,0,0))
-            item.setForeground(base_foreground)
-            if animation in self._discovery_animations:
-                self._discovery_animations.remove(animation)
-            animation.deleteLater()
-        animation.valueChanged.connect(frame)
-        animation.finished.connect(complete)
-        self._discovery_animations.append(animation)
-        animation.start()
-
+        previous = selected.data(Qt.ItemDataRole.UserRole)["callsign"] if selected else None
+        game = self.cq_choice.currentData()
+        rows = self.engine.match_candidates(game, self._match_keys())
+        signature = [(r["callsign"], tuple(r["game_ids"]), r["source"], r["rx_snr"]) for r in rows]
+        if getattr(self, "_match_signature", None) != signature:
+            self._match_signature = signature
+            self.cq_list.clear()
+            for row in rows:
+                signal = f" · {row['rx_snr']:+.1f} dB" if row["rx_snr"] is not None else ""
+                item = QListWidgetItem(f"{row['callsign']} · {row['game']} · {row['source']}{signal}")
+                item.setData(Qt.ItemDataRole.UserRole, row)
+                self.cq_list.addItem(item)
+                if row["callsign"] == previous:
+                    self.cq_list.setCurrentItem(item)
+        if self.cq_list.count() and not self.cq_list.currentItem():
+            self.cq_list.setCurrentRow(0)
+        capable = bool(getattr(self.engine.transport, "supports_hands", False))
+        chosen = self.engine.registry.by_key(game) if game else None
+        hands = capable and (chosen is None or 1 <= chosen.game_id <= 16)
+        self.cq_send.setEnabled(self.engine.tx_enabled)
+        self.cq_available.setEnabled(capable and self.engine.tx_enabled)
+        self.cq_reply_games.setText("Answer CQs for… (%d)" % len(self.engine.discovery_games))
+        self.cq_available.setChecked(bool(self.engine.discovery_auto_reply))
+        mode = "Hands" if hands else "Classic CQ"
+        count = f"{len(rows)} player{'s' if len(rows)!=1 else ''} heard" if rows else "No players heard yet"
+        self.cq_status.setText(f"{mode} · {count}" + (f" · {self._match_feedback}" if self._match_feedback else ""))
+        self._matching_selection_changed()
 
     def _call_cq(self):
         if self.engine:
+            self.engine.discovery_legacy_cq = False
+            self._match_feedback = "CQ requested; listening for replies."
             self._run(partial(self.engine.call_cq, self.cq_choice.currentData()))
-
-    def _invite_discovered(self):
-        if not self.engine or not self.discovery_list.currentItem():
-            return
-        peer=self.discovery_list.currentItem().data(Qt.ItemDataRole.UserRole)
-        game=self.cq_choice.currentData()
-        if not game:
-            QMessageBox.information(self,"Choose a game","Select a game before inviting a station.")
-            return
-        matching=next((row for row in self.engine.nearby_players(game)
-                       if row["callsign"]==peer),None)
-        if not matching or not matching["available"] or not matching["interested"]:
-            QMessageBox.information(self,"Station unavailable","That station is not currently looking for this game.")
-            return
-        self._run(partial(self.engine.create_game,game,peer),self._created_game)
-
-    def _edit_discovery(self):
-        if not self.engine:return
-        dialog=QDialog(self);dialog.setObjectName("discoveryDialog")
-        dialog.setWindowTitle("Game availability · Radio Arcade")
-        dialog.resize(480,540)
-        layout=QVBoxLayout(dialog)
-        heading=QLabel("Who wants to play?");heading.setObjectName("dialogTitle");layout.addWidget(heading)
-        subtitle=QLabel("Stations can answer a game roll call with one short Hand. Status and interests are public.")
-        subtitle.setWordWrap(True);subtitle.setObjectName("muted");layout.addWidget(subtitle)
-        reply=QCheckBox("Automatically answer roll calls (transmits)")
-        reply.setObjectName("discoveryAutoReply")
-        reply.setChecked(self.engine.discovery_auto_reply)
-        layout.addWidget(reply)
-        status=QComboBox();status.setObjectName("discoveryStatus")
-        for value,label in (("looking","Looking to play"),("not_looking","Not looking"),
-                            ("in_game","In a game"),("busy","Busy")):
-            status.addItem(label,value)
-        status.setCurrentIndex(max(0,status.findData(self.engine.discovery_status)))
-        layout.addWidget(status)
-        notice=QLabel("Looking changes to In game automatically while a table is active. Busy takes precedence.")
-        notice.setObjectName("muted");notice.setWordWrap(True);layout.addWidget(notice)
-        layout.addWidget(QLabel("GAMES I AM INTERESTED IN"))
-        scroll=QScrollArea();scroll.setWidgetResizable(True)
-        holder=QWidget();options=QVBoxLayout(holder)
-        checks=[]
-        for game in self.engine.catalog():
-            if game.max_players<2 or not 1<=game.game_id<=16 or "desktop" not in game.clients:
-                continue
-            option=QCheckBox(game.name)
-            option.setObjectName("discoveryGame"+str(game.game_id))
-            option.setChecked(game.key in self.engine.discovery_games)
-            options.addWidget(option);checks.append((game.key,option))
-        options.addStretch(1);scroll.setWidget(holder);layout.addWidget(scroll,1)
-        legacy=QCheckBox("Also broadcast classic CQ for older Radio Arcade clients")
-        legacy.setChecked(self.engine.discovery_legacy_cq)
-        layout.addWidget(legacy)
-        buttons=QHBoxLayout();buttons.addStretch(1)
-        cancel=QPushButton("Cancel");cancel.clicked.connect(dialog.reject);buttons.addWidget(cancel)
-        save=QPushButton("Save preferences");save.setObjectName("primaryButton")
-        save.clicked.connect(dialog.accept);buttons.addWidget(save);layout.addLayout(buttons)
-        if dialog.exec()!=QDialog.DialogCode.Accepted:return
-        try:
-            selected=[key for key,option in checks if option.isChecked()]
-            self.engine.configure_discovery(auto_reply=reply.isChecked(),
-                                            status=status.currentData(),games=selected,
-                                            legacy_cq=legacy.isChecked())
-            self.settings.discovery_auto_reply=reply.isChecked()
-            self.settings.discovery_status=status.currentData()
-            self.settings.discovery_games=selected
-            self.settings.discovery_legacy_cq=legacy.isChecked()
-            self.settings.save()
-        except ValueError as exc:
-            QMessageBox.warning(self,"Check discovery preferences",str(exc))
-            return
-        self._refresh_cq()
+            self._refresh_cq()
 
     def _answer_cq(self):
         if not self.engine or not self.cq_list.currentItem():
             return
-        callsign, requested_id = self.cq_list.currentItem().data(Qt.ItemDataRole.UserRole)
-        game = self.cq_choice.currentData()
-        if requested_id != 255:
-            game = requested_id
-        elif game is None:
-            QMessageBox.information(self, "Choose a game", "Choose a specific game above to answer this CQ.")
-            return
-        game_key = self.engine.registry.by_id(game).key if isinstance(game, int) else game
-        if not self.settings.can_offer_game(game_key):
-            QMessageBox.information(self, "Experimental games", "Enable Experimental games in settings to answer this CQ.")
-            return
+        from PySide6.QtWidgets import QInputDialog
+        row = self.cq_list.currentItem().data(Qt.ItemDataRole.UserRole)
+        callsign = row["callsign"]
+        games = row["games"]
+        if len(games) == 1:
+            game = games[0]["key"]
+            if QMessageBox.question(self, "Invite to play", f"Invite {callsign} to {games[0]['name']}?") != QMessageBox.StandardButton.Yes:
+                return
+        else:
+            selected, accepted = QInputDialog.getItem(self, f"Invite {callsign}", "Choose a game to invite this station:", [g["name"] for g in games], 0, False)
+            if not accepted:
+                return
+            game = next(g["key"] for g in games if g["name"] == selected)
         self._run(partial(self.engine.answer_cq, callsign, game), self._created_game)
+        self.cq_dialog.close()
 
     @Slot(str)
     def _connection_failed(self, error: str):
@@ -2444,7 +2379,7 @@ class ArcadeWindow(QMainWindow):
     def _open_notification(self):
         if self._notification_cq:
             self._notification_cq = False
-            self._refresh_cq()
+            self._open_matching()
             self.showNormal(); self.raise_(); self.activateWindow()
             if self.layout_stack.currentWidget() is self.compact_tabs:
                 self.compact_tabs.setCurrentIndex(0)
@@ -2483,7 +2418,11 @@ class ArcadeWindow(QMainWindow):
             self._battleship_drafts.pop(event.session, None)
             self._delivery_status.pop(event.session, None)
             self._action_errors.pop(event.session, None)
-        if event.name in ("cq_request","rollcall_response","rollcall_finished"):
+        if event.name == "rollcall_waiting":
+            self._match_feedback = "CQ pending · waiting for an available Hand window."
+        if event.name == "rollcall_finished":
+            self._match_feedback = "Listening window complete." if event.data.get("outcome", "done") == "done" else "CQ could not complete: " + str(event.data.get("outcome"))
+        if event.name in ("cq_request","rollcall_response","rollcall_finished","rollcall_waiting","rollcall_on_air","match_availability"):
             self._refresh_cq()
         if event.name == "cq_request":
             self._notification_cq = True
@@ -2658,15 +2597,11 @@ class ArcadeWindow(QMainWindow):
         self.tools_scroll.setVisible(expanded)
         self.new_game_toggle.setText("Game setup ▾" if expanded else "Game setup ▸")
 
-    def _toggle_cq_panel(self, expanded: bool):
-        available = self.settings.transport == "broadcast" and not self.settings.observer_mode
-        self.cq_scroll.setVisible(expanded and available)
-        self.cq_toggle.setText("−  Hide game calls" if expanded else "⌁  Find a game · Call CQ")
-
     def _update_cq_visibility(self):
         available = self.settings.transport == "broadcast" and not self.settings.observer_mode
         self.cq_toggle.setVisible(available)
-        self.cq_scroll.setVisible(available and self.cq_toggle.isChecked())
+        if not available:
+            self.cq_dialog.hide()
 
     def _persist_desktop_state(self):
         self._ui_settings.setValue(f"selectedTable/{self.settings.callsign}", self.selected_id or "")
