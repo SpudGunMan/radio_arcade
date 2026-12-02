@@ -37,9 +37,17 @@ in the requested game. No background broadcast or game invitation occurs.
 
 When the host does not advertise Hands (or the requested game ID exceeds
 16), CQ uses the existing legacy App-record path. Hand-enabled calls open
-one window without an additional legacy CQ. A retryable pre-transmission rejection keeps one CQ pending; the plugin
-retries the local request without transmitting duplicate broadcasts. The
-active window ends on Ragtime's completion callback, not an Arcade timer.
+one window without an additional legacy CQ. A CQ is not considered on-air until Ragtime reports actual transmission.
+Ragtime may have authorized the plugin to use Hands without the Data2G host
+currently advertising Hands capability (for example, the host connection is
+missing the required mode/channel negotiation). In that case the
+`hands_unavailable` pre-transmission rejection is shown explicitly and the CQ
+is **stopped without any RF**, instead of retrying every five seconds forever.
+Other retryable pre-transmission refusals are identified and retried locally
+for at most two minutes; no duplicate RF CQ is transmitted. Accepted sends
+queued inside Ragtime show their actual channel/budget/hold reason instead of
+an undifferentiated 'pending'. The active window ends on Ragtime's Hands
+completion callback, not an Arcade timer.
 Permanent refusals are displayed. Results expire after
 15 minutes, and a directed invite requires operator confirmation.
 

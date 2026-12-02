@@ -859,6 +859,8 @@ class ArcadeService:
                        interested=(bool(word.games) if context[0] == CQ_ANY_GAME else interested(word.games,context[0])),rx_snr=data.get("snr"))
         elif kind == "waiting":
             self._emit("rollcall_waiting", **data)
+        elif kind == "queued":
+            self._emit("rollcall_queued", **data)
         elif kind == "started":
             with self._lock:
                 r = data.get("round")

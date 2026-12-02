@@ -149,6 +149,7 @@ class RagtimeTransport:
         self._reassembler = Reassembler()
         self._stopped = False
         self._pending_cq = None
+        self._pending_cq_started = None
         self._cq_retry_timer = None
         self._debug_file = None
         if os.environ.get("RAGTIME_ARCADE_DEBUG") == "1":
@@ -191,12 +192,25 @@ class RagtimeTransport:
             if self._pending_cq is not None:
                 raise ValueError("A CQ is already waiting for Ragtime")
             self._pending_cq = bytes(frame)
+            self._pending_cq_started = time.monotonic()
         try:
             self.send(frame)
         except Exception:
             with self._lock:
                 self._pending_cq = None
+                self._pending_cq_started = None
             raise
+
+    def _end_pending_cq(self, reason):
+        frame = self._pending_cq
+        self._pending_cq = None
+        self._pending_cq_started = None
+        if self._cq_retry_timer is not None:
+            self._cq_retry_timer.cancel()
+            self._cq_retry_timer = None
+        if frame:
+            self._hand_handler("end", {"round": decode(frame).sequence,
+                                       "outcome": reason})
 
     def _retry_cq(self):
         self._cq_retry_timer = None
@@ -204,16 +218,34 @@ class RagtimeTransport:
         if not frame or self._stopped:
             return
         if not self.supports_hands:
-            self._pending_cq = None
-            self._hand_handler("end", {"round": decode(frame).sequence, "outcome": "no_hands"})
+            self._end_pending_cq("no_hands")
             return
-        self.send(frame)
+        if (self._pending_cq_started is None
+                or time.monotonic() - self._pending_cq_started >= 120):
+            self._end_pending_cq("retry_timeout")
+            return
+        try:
+            self.send(frame)
+        except (OSError, ValueError, RuntimeError) as exc:
+            self._end_pending_cq("retry_failed")
+            self.plugin.log("Radio Arcade CQ retry failed:", exc)
 
     def _wait_cq(self, packet, outgoing):
-        # The host has explicitly rejected this send BEFORE transmission.
-        # Retrying the RPC does not send a second over-the-air CQ.
-        self._hand_handler("waiting", {"round": packet.sequence, "reason": outgoing.reason})
-        delay = max(5.0, float(outgoing.after_s or 0))
+        # A rejected send has not transmitted. Missing host Hands capability
+        # is not channel congestion; five-second retries never fix it.
+        reason = outgoing.reason or "unavailable"
+        if reason in ("hands_unavailable", "no_hands", "bad_hands"):
+            self._end_pending_cq(reason)
+            self._finish()
+            return
+        elapsed = time.monotonic() - (self._pending_cq_started or time.monotonic())
+        if elapsed >= 120:
+            self._end_pending_cq("retry_timeout")
+            self._finish()
+            return
+        delay = min(max(0.0, 120 - elapsed), max(5.0, float(outgoing.after_s or 0)))
+        self._hand_handler("waiting", {"round": packet.sequence, "reason": reason,
+                                        "after_s": delay})
         self._finish()
         if self._cq_retry_timer is None and not self._stopped:
             self._cq_retry_timer = self.plugin.after(delay, self._retry_cq)
@@ -314,6 +346,7 @@ class RagtimeTransport:
                 def ended(out):
                     if token is self._part_token:
                         self._pending_cq = None
+                        self._pending_cq_started = None
                         self._hand_handler("end", {"round": pkt.sequence, "outcome": out.hands_outcome})
                         self._finish()
                 self.plugin.send(part, path="broadcast", hands={"delay_s": delay / 10, "channels": channels},
@@ -332,8 +365,7 @@ class RagtimeTransport:
         if self._active:
             packet = decode(self._active)
             if isinstance(packet, Packet) and packet.kind == Kind.ROLL_CALL:
-                self._pending_cq = None
-                self._hand_handler("end", {"round": packet.sequence, "outcome": outcome})
+                self._end_pending_cq(outcome)
 
     def _sent_part(self, token, outgoing):
         self._trace("send-state", outgoing.id, outgoing.state, "reason", outgoing.reason, "why", outgoing.why, "held", outgoing.held, "active", bool(self._active))
@@ -350,6 +382,12 @@ class RagtimeTransport:
                             "retry:", outgoing.retry)
             self._fail_roll(outgoing.reason or "lost")
             self._finish()
+        elif outgoing.state == "queued":
+            pkt = decode(self._active)
+            if isinstance(pkt, Packet) and pkt.kind == Kind.ROLL_CALL:
+                self._hand_handler("queued", {"round": pkt.sequence,
+                    "why": outgoing.why, "held": outgoing.held,
+                    "after_s": outgoing.after_s})
         elif outgoing.gone:
             pkt = decode(self._active)
             if isinstance(pkt, Packet) and pkt.kind == Kind.ROLL_CALL:
@@ -431,6 +469,7 @@ class RagtimeTransport:
             self._waiting.clear()
             self._known.clear()
         self._pending_cq = None
+        self._pending_cq_started = None
         if self._cq_retry_timer is not None:
             self._cq_retry_timer.cancel()
             self._cq_retry_timer = None
@@ -744,7 +783,7 @@ class RagtimeArcade:
             "invitation",
             "session_updated",
             "cq_request",
-            "rollcall_started", "rollcall_waiting", "rollcall_on_air", "rollcall_response", "rollcall_finished", "match_availability",
+            "rollcall_started", "rollcall_queued", "rollcall_waiting", "rollcall_on_air", "rollcall_response", "rollcall_finished", "match_availability",
             "chat_message",
         ):
             return

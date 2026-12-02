@@ -493,12 +493,15 @@ class NativeArcadeTabs:
         key = self.match_game
         if key != "any" and self._game_info(key) is None:
             return self._error("The chosen game is no longer available")
+        title = "any game" if key == "any" else self._game_info(key).name
+        # Set the initial queue state *before* the transport can emit a more
+        # specific rejection. Local acceptance does not mean RF transmission.
+        self.cq_feedback = "CQ for %s requested · not yet on air." % title
         if self._perform(self._engine().call_cq, None if key == "any" else key):
-            title = "any game" if key == "any" else self._game_info(key).name
-            # A local queue acknowledgment is not proof anyone heard us.
-            self.cq_feedback = "CQ for %s queued in Ragtime; awaiting replies." % title
             self._layout(LOBBY, self._lobby_layout())
             self.plugin.refresh(LOBBY)
+        else:
+            self.cq_feedback = ""
 
     def _answer_cq(self, key=None):
         """One operator-confirmed invitation; picking a row sends no RF."""
@@ -749,16 +752,10 @@ class NativeArcadeTabs:
         """Called on the plugin thread, never on ArcadeService's worker thread."""
         if not self.available():
             return
-        if name == "rollcall_waiting":
-            self.cq_feedback = "CQ pending · waiting for an available Hand window."
-        elif name == "rollcall_on_air":
-            self.cq_feedback = "CQ transmitted · listening for Hands."
-        elif name == "rollcall_response":
-            self.cq_feedback = "Hand heard from " + (data or {}).get("callsign", "")
-        elif name == "rollcall_finished":
-            outcome = (data or {}).get("outcome", "done")
-            self.cq_feedback = ("Hand window complete · select a player." if outcome == "done"
-                                else "CQ could not complete: " + str(outcome))
+        from .cq_status import cq_status
+        feedback = cq_status(name, data)
+        if feedback is not None:
+            self.cq_feedback = feedback
         if LOBBY in self.opened:
             self._layout(LOBBY, self._lobby_layout())
             self.plugin.refresh(LOBBY)

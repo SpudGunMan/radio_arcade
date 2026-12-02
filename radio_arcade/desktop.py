@@ -2418,11 +2418,12 @@ class ArcadeWindow(QMainWindow):
             self._battleship_drafts.pop(event.session, None)
             self._delivery_status.pop(event.session, None)
             self._action_errors.pop(event.session, None)
-        if event.name == "rollcall_waiting":
-            self._match_feedback = "CQ pending · waiting for an available Hand window."
-        if event.name == "rollcall_finished":
-            self._match_feedback = "Listening window complete." if event.data.get("outcome", "done") == "done" else "CQ could not complete: " + str(event.data.get("outcome"))
-        if event.name in ("cq_request","rollcall_response","rollcall_finished","rollcall_waiting","rollcall_on_air","match_availability"):
+        from .cq_status import cq_status
+        message = cq_status(event.name, event.data)
+        if message is not None:
+            self._match_feedback = message
+        if event.name in ("cq_request","rollcall_response","rollcall_finished",
+                          "rollcall_waiting","rollcall_queued","rollcall_on_air","match_availability"):
             self._refresh_cq()
         if event.name == "cq_request":
             self._notification_cq = True
