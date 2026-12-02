@@ -42,7 +42,7 @@ class PendingCqTests(unittest.TestCase):
         self.assertIsNone(self.bridge.transport._cq_retry_timer)
         self.assertEqual(self.host.sent, [])
         self.assertIn("NOT TRANSMITTED", self.bridge.tabs.cq_feedback)
-        self.assertIn("Hands support", self.bridge.tabs.cq_feedback)
+        self.assertIn("needs a REF", self.bridge.tabs.cq_feedback)
         self.host.advance(180)
         pump(self.host)
         self.assertEqual(self.host.sent, [])

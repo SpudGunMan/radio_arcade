@@ -35,8 +35,9 @@ def cq_status(event: str, details: dict | None = None) -> str | None:
         if outcome == "done":
             return "Hand window complete · select a player."
         if outcome == "hands_unavailable":
-            return ("CQ NOT TRANSMITTED · Data2G host has no available Hands support. "
-                    "Check the modem connection/Hands capability, then call CQ again.")
+            return ("CQ NOT TRANSMITTED · Ragtime has not detected Data2G Hands "
+                    "capability yet. It needs a REF from a decoded burst; "
+                    "once one is received, call CQ again.")
         if outcome == "no_hands":
             return "CQ NOT TRANSMITTED · Ragtime Hands permission is unavailable."
         if outcome == "bad_hands":

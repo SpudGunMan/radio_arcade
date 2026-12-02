@@ -39,9 +39,12 @@ When the host does not advertise Hands (or the requested game ID exceeds
 16), CQ uses the existing legacy App-record path. Hand-enabled calls open
 one window without an additional legacy CQ. A CQ is not considered on-air until Ragtime reports actual transmission.
 Ragtime may have authorized the plugin to use Hands without the Data2G host
-currently advertising Hands capability (for example, the host connection is
-missing the required mode/channel negotiation). In that case the
-`hands_unavailable` pre-transmission rejection is shown explicitly and the CQ
+currently demonstrably supporting Hands. Ragtime intentionally requires a
+REF from a decoded burst before it marks a Data2G host as Hands-capable,
+because there is no explicit capability-query command. This means a capable
+host may initially appear unavailable until some burst has been received.
+In that case the `hands_unavailable` pre-transmission rejection tells the
+operator to listen for a REF and retry CQ; the CQ
 is **stopped without any RF**, instead of retrying every five seconds forever.
 Other retryable pre-transmission refusals are identified and retried locally
 for at most two minutes; no duplicate RF CQ is transmitted. Accepted sends
