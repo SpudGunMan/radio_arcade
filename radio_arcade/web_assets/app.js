@@ -107,9 +107,31 @@ function renderActivity(events) {
     activityInbox = node("section", "activity-inbox"); activityInbox.hidden = true;
     activityInbox.setAttribute("aria-label", "Notifications");
     document.body.append(activityInbox);
-    button.addEventListener("click", () => { activityInbox.hidden = !activityInbox.hidden; button.textContent = "Notifications"; });
+    button.setAttribute("aria-expanded","false");
+    button.setAttribute("aria-controls","activity-inbox");
+    activityInbox.id="activity-inbox";
+    button.addEventListener("click", () => {
+      activityInbox.hidden = !activityInbox.hidden;
+      button.setAttribute("aria-expanded",String(!activityInbox.hidden));
+      button.setAttribute("aria-label",activityInbox.hidden?"Open notifications":"Close notifications");
+      if(!activityInbox.hidden)button.textContent="Notifications";
+    });
+    document.addEventListener("keydown",event=>{
+      if(event.key==="Escape"&&!activityInbox.hidden){
+        activityInbox.hidden=true;button.setAttribute("aria-expanded","false");button.focus();
+      }
+    });
+    document.addEventListener("pointerdown",event=>{
+      if(!activityInbox.hidden&&!activityInbox.contains(event.target)&&!button.contains(event.target)){
+        activityInbox.hidden=true;button.setAttribute("aria-expanded","false");
+      }
+    });
     activityInbox.button = button;
   }
+  const currentEvents=JSON.stringify(events.map(event=>[event.id,event.title,event.body,event.session_id]));
+  if(activityInbox.dataset.signature!==currentEvents){
+  activityInbox.dataset.signature=currentEvents;
+  const previousScroll=activityInbox.scrollTop;
   activityInbox.replaceChildren();
   const enable = node("button", "button secondary", "Enable desktop notifications"); enable.type = "button";
   enable.addEventListener("click", async () => {
@@ -125,6 +147,8 @@ function renderActivity(events) {
     const entry = node("button", "activity-entry", `${event.title} · ${event.body}`); entry.type = "button";
     entry.addEventListener("click", () => openActivityTable(event.session_id));
     activityInbox.append(entry);
+  }
+  activityInbox.scrollTop=previousScroll;
   }
   const fresh = events.filter(event => !activitySeen.has(event.id));
   for (const event of fresh) {
@@ -169,13 +193,44 @@ function switchPane(pane) {
     button.classList.toggle("active", selected);
     button.setAttribute("aria-pressed", String(selected));
   }
-  window.scrollTo({ top: 0, behavior: "instant" });
+  window.scrollTo({ top: 0, behavior: "auto" });
 }
 
 function placeSessionActions() {
   // Table actions live with the board on all screen sizes.
   const actions=$("#session-actions"),banner=$("#turn-banner");
   if(actions.previousElementSibling!==banner)banner.after(actions);
+}
+
+function applyBoardDensity() {
+  const active=Boolean(state.boardFirst);
+  const arena=$(".arena-panel"),button=$("#board-first-toggle");
+  arena.classList.toggle("board-first",active);
+  button.setAttribute("aria-pressed",String(active));
+  button.textContent=active?"Show details":"Board first";
+  button.title=active?"Show the full table heading and scoreboard":"Give the game board more room";
+}
+function loadBoardDensity(callsign) {
+  if(state.boardFirstOwner===callsign)return;
+  state.boardFirstOwner=callsign;
+  try {state.boardFirst=localStorage.getItem(`radio-arcade-board-first-${callsign}`)==="1";}
+  catch{state.boardFirst=false;}
+  applyBoardDensity();
+}
+$("#board-first-toggle").addEventListener("click",()=>{
+  state.boardFirst=!state.boardFirst;
+  applyBoardDensity();
+  try{localStorage.setItem(`radio-arcade-board-first-${state.boardFirstOwner}`,state.boardFirst?"1":"0");}
+  catch{/* The layout change works even with storage disabled. */}
+});
+
+// Keep sticky mobile tab navigation aligned with a header that may wrap into
+// two rows (especially when TX is available). Avoid hard-coded top offsets.
+if("ResizeObserver" in window){
+  const topbar=$(".topbar");
+  new ResizeObserver(()=>{
+    document.documentElement.style.setProperty("--mobile-topbar-height",`${Math.ceil(topbar.getBoundingClientRect().height)}px`);
+  }).observe(topbar);
 }
 
 function applyWorkspace(){
@@ -237,6 +292,10 @@ function renderGlobalTx(snapshot) {
 
 function renderLeaderboard(scores=[]) {
   const root=$("#leaderboard-body");if(!root)return;
+  const signature=JSON.stringify([scores,(state.snapshot?.catalog||[]).map(g=>[g.game_id,g.name,g.key])]);
+  if(root.dataset.signature===signature)return;
+  root.dataset.signature=signature;
+  const scroll=root.scrollTop;
   root.replaceChildren();
   if(!scores.length){root.append(node("p","","No witnessed or heard scores yet. Complete a game or hear a score postcard."));return;}
   const names=new Map((state.snapshot?.catalog||[]).map(g=>[g.game_id,g]));
@@ -250,9 +309,11 @@ function renderLeaderboard(scores=[]) {
                node("span","leaderboard-source",score.source==="witnessed"?"Witnessed":"Heard claim"));
     root.append(row);
   }
+  root.scrollTop=scroll;
 }
 
 function setConnection(snapshot) {
+  loadBoardDensity(snapshot.callsign||"station");
   renderGlobalTx(snapshot);
   const status = $("#connection-status");
   status.classList.toggle("offline", !snapshot.ready || !snapshot.connected);
@@ -522,6 +583,7 @@ function addActionInput(parent, placeholder, id) {
 
 function renderSessionActions(session) {
   const actions = $("#session-actions");
+  const wasOpen=Boolean(actions.querySelector(".table-action-menu")?.open);
   actions.replaceChildren();
   const menu=node("details","table-action-menu"),summary=node("summary","button secondary","Table ⋯");
   menu.append(summary);const more=node("div","table-action-content");menu.append(more);
@@ -595,6 +657,7 @@ function renderSessionActions(session) {
     command("delete_game");
   });
   actions.append(menu);
+  menu.open=wasOpen;
 }
 
 function requestSessionSync(session) {
@@ -771,6 +834,16 @@ function renderBattleship(session, view, host) {
     rules.append(summary,node("p","","Carrier: one 50% fighter intercept roll. Battleship: one adjacent double shot. Cruiser: one free move; other moves cost one of three supplies. Destroyer: silently disarms one mine. Submarine: one row sonar scan. Patrol boat: carries one optional hidden mine. One-cell inflatable decoy is optional."));
     wrapper.append(rules);
   }
+  // Base ocean squares must use explicit grid coordinates. Otherwise the
+  // browser auto-placement algorithm treats the ship sprites and hit/mine
+  // overlays as occupied grid tracks, skips those spots for auto-placed
+  // water cells, and grows the ocean into an 11th/12th row after placement.
+  const placeWaterCell = (cell, index) => {
+    cell.dataset.oceanCell=index;
+    cell.style.gridRow=String(Math.floor(index/10)+1);
+    cell.style.gridColumn=String(index%10+1);
+    return cell;
+  };
   const drawFleet = (grid, fleets) => {
     fleets.forEach((cells, index) => {
       if(!cells || !cells.length)return;
@@ -795,7 +868,7 @@ function renderBattleship(session, view, host) {
     }
     const grid=node("div","battleship-grid");
     grid.dataset.moveBoard="incoming";
-    for(let i=0;i<100;i++){const b=node("span",`battleship-cell ${ownCells.has(i)?"bs-ship":""}`);b.dataset.moveCell=i;grid.append(b);}
+    for(let i=0;i<100;i++){const b=placeWaterCell(node("span",`battleship-cell ${ownCells.has(i)?"bs-ship":""}`),i);b.dataset.moveCell=i;grid.append(b);}
     drawFleet(grid, session.private_fleet || []);
     if (!sea) {
       for (const [cell, value] of (view.incoming_shots || []).entries()) {
@@ -870,7 +943,7 @@ function renderBattleship(session, view, host) {
       persist();
     }
     for(let i=0;i<100;i++){
-      const b=node("button","battleship-cell");b.type="button";
+      const b=placeWaterCell(node("button","battleship-cell"),i);b.type="button";
       b.title=String.fromCharCode(65+i%10)+(1+Math.floor(i/10));b.setAttribute("aria-label",b.title);
       b.addEventListener("pointerenter",()=>paintPreview(i));b.addEventListener("focus",()=>paintPreview(i));
       b.addEventListener("pointerleave",()=>paintPreview(null));b.addEventListener("blur",()=>paintPreview(null));
@@ -916,20 +989,71 @@ function renderBattleship(session, view, host) {
     const ships = sea ? (draft.ships || []) : draft;
     draft.ships = ships;
     if (sea) { draft.minePlaced = Boolean(draft.minePlaced); draft.decoyPlaced = Boolean(draft.decoyPlaced); }
-    let vertical = false;
+    let vertical = Boolean(draft.vertical);
     const size = fleetSizes[ships.length];
-    const rotate = node("button", "button secondary", "Orientation: horizontal · rotate"); rotate.type = "button";
-    rotate.addEventListener("click", () => { vertical = !vertical; rotate.textContent = `Orientation: ${vertical ? "vertical" : "horizontal"} · rotate`; });
+    const available=canTransmit() && session.status==="active" && !session.has_pending_action && !recoveryNeeded(session);
+    const persistDraft=()=>{ draft.vertical=vertical;localStorage.setItem(draftKey,JSON.stringify(draft)); };
+    const rotate = node("button", "button secondary", ""); rotate.type = "button";
+    rotate.classList.add("bs-rotate");
+    rotate.textContent=`Orientation: ${vertical ? "vertical" : "horizontal"} · R`;
+    rotate.disabled=!available;
+    rotate.addEventListener("click", () => {
+      vertical = !vertical;rotate.textContent=`Orientation: ${vertical ? "vertical" : "horizontal"} · R`;
+      persistDraft();
+    });
+    const undo=node("button","button secondary bs-undo","↶ Undo last");undo.type="button";
+    undo.disabled=!available||(!ships.length&&!draft.minePlaced&&!draft.decoyPlaced);
+    undo.addEventListener("click",()=>{
+      if(draft.decoyPlaced){draft.decoyPlaced=false;delete draft.decoy;}
+      else if(draft.minePlaced){draft.minePlaced=false;delete draft.mine;}
+      else if(ships.length)ships.pop();
+      persistDraft();renderGame(session);
+    });
+    const reset=node("button","button secondary bs-reset","Clear placement");reset.type="button";
+    reset.disabled=!available||!ships.length;
+    reset.addEventListener("click",()=>{
+      if(!window.confirm("Clear your local fleet placement and start over? No radio transmission will be sent."))return;
+      localStorage.removeItem(draftKey);renderGame(session);
+    });
     const stage = ships.length < fleetSizes.length ? `Place ${shipNames[ships.length]} ${ships.length+1} of ${fleetSizes.length} · length ${size}` : sea && !draft.minePlaced ? "Place the hidden mine on your patrol boat (optional)" : sea && !draft.decoyPlaced ? "Place the one-cell inflatable decoy in open water (optional)" : "Fleet ready";
-    wrapper.append(node("p", "", stage));
-    if (ships.length < fleetSizes.length) wrapper.append(rotate);
-    if (sea && ships.length === fleetSizes.length && !draft.minePlaced) { const skip=node("button","button secondary","Skip mine");skip.type="button";skip.addEventListener("click",()=>{draft.minePlaced=true;localStorage.setItem(draftKey,JSON.stringify(draft));renderGame(session);});wrapper.append(skip); }
-    if (sea && ships.length === fleetSizes.length && draft.minePlaced && !draft.decoyPlaced) { const skip=node("button","button secondary","Skip decoy");skip.type="button";skip.addEventListener("click",async()=>{draft.decoyPlaced=true;localStorage.setItem(draftKey,JSON.stringify(draft));try{await request("/api/command",{method:"POST",body:JSON.stringify({command:"place_battleship_fleet",session_id:session.id,ships,mines:draft.mine==null?[]:[draft.mine],decoys:[]})});localStorage.removeItem(draftKey);await refresh();}catch(error){notify(error.message);renderGame(session);}});wrapper.append(skip); }
-    const grid = node("div", "battleship-grid");
+    wrapper.append(node("p", "bs-placement-prompt", stage));
+    const setupControls=node("div","bs-tactical-controls bs-setup-controls");
+    if(ships.length<fleetSizes.length)setupControls.append(rotate);
+    setupControls.append(undo,reset);
+    wrapper.append(setupControls);
+    if(!available)wrapper.append(node("p","turn-meta","Waiting for the current radio transaction; deployment is paused."));
+    else wrapper.append(node("p","turn-meta","Select a square to place the next vessel. Green = valid · red = blocked · press R to rotate. Undo and clear are local only."));
+    wrapper.addEventListener("keydown",event=>{
+      if(event.key.toLowerCase()==="r"&&!rotate.disabled&&ships.length<fleetSizes.length){
+        event.preventDefault();rotate.click();
+      }
+    });
+    if (sea && ships.length === fleetSizes.length && !draft.minePlaced) { const skip=node("button","button secondary","Skip mine");skip.type="button";skip.disabled=!available;skip.addEventListener("click",()=>{draft.minePlaced=true;localStorage.setItem(draftKey,JSON.stringify(draft));renderGame(session);});wrapper.append(skip); }
+    if (sea && ships.length === fleetSizes.length && draft.minePlaced && !draft.decoyPlaced) { const skip=node("button","button secondary","Skip decoy");skip.type="button";skip.disabled=!available;skip.addEventListener("click",async()=>{draft.decoyPlaced=true;localStorage.setItem(draftKey,JSON.stringify(draft));try{await request("/api/command",{method:"POST",body:JSON.stringify({command:"place_battleship_fleet",session_id:session.id,ships,mines:draft.mine==null?[]:[draft.mine],decoys:[]})});localStorage.removeItem(draftKey);await refresh();}catch(error){notify(error.message);renderGame(session);}});wrapper.append(skip); }
+    const grid = node("div", "battleship-grid bs-placement-grid");
+    const allWater=[];
+    function highlight(cell){
+      allWater.forEach(square=>square.classList.remove("bs-preview-valid","bs-preview-invalid"));
+      if(cell===null||ships.length>=fleetSizes.length||!available)return;
+      const row=Math.floor(cell/10),col=cell%10;
+      const coordinates=Array.from({length:size},(_,j)=>[row+(vertical?j:0),col+(vertical?0:j)]);
+      const inBounds=coordinates.every(([r,c])=>r<10&&c<10);
+      const candidate=coordinates.filter(([r,c])=>r<10&&c<10).map(([r,c])=>r*10+c);
+      const good=inBounds&&!candidate.some(i=>ships.some(ship=>ship.includes(i)));
+      for(const i of candidate)allWater[i]?.classList.add(good?"bs-preview-valid":"bs-preview-invalid");
+    }
     for (let i=0;i<100;i++) {
       const shipCells = ships.flat(), isShip = shipCells.includes(i);
-      const button = node("button", `battleship-cell${isShip ? " bs-ship" : ""}`); button.type="button";
+      const button = placeWaterCell(node("button", `battleship-cell${isShip ? " bs-ship" : ""}`),i); button.type="button";
+      button.title=`${String.fromCharCode(65+i%10)}${Math.floor(i/10)+1}`;
+      button.setAttribute("aria-label",button.title+(isShip?" · deployed ship":" · empty water"));
+      button.disabled=!available;
+      button.addEventListener("pointerenter",()=>highlight(i));
+      button.addEventListener("pointerleave",()=>highlight(null));
+      button.addEventListener("focus",()=>highlight(i));
+      button.addEventListener("blur",()=>highlight(null));
       button.addEventListener("click", async () => {
+        if(!available)return;
         if (ships.length < fleetSizes.length) {
           const row=Math.floor(i/10), col=i%10;
           const cells=Array.from({length:size},(_,j)=>vertical?(row+j)*10+col:row*10+col+j);
@@ -947,7 +1071,7 @@ function renderBattleship(session, view, host) {
           try { await request("/api/command",{method:"POST",body:JSON.stringify({command:"place_battleship_fleet",session_id:session.id,ships,mines:sea&&draft.mine!=null?[draft.mine]:[],decoys:sea&&draft.decoy!=null?[draft.decoy]:[]})}); localStorage.removeItem(draftKey); await refresh(); }
           catch(error){notify(error.message);}
         } else renderGame(session);
-      }); grid.append(button);
+      }); allWater.push(button);grid.append(button);
     }
     drawFleet(grid, ships);
     if (sea && draft.mine != null) { const token=node("span","bs-token bs-mine","✹"); token.style.gridArea=`${Math.floor(draft.mine/10)+1} / ${draft.mine%10+1}`; grid.append(token); }
@@ -993,7 +1117,7 @@ function renderBattleship(session, view, host) {
     }
     const grid=node("div","battleship-grid");
     grid.dataset.moveBoard="enemy";
-    view.shots.forEach((value,index)=>{const row=Math.floor(index/10),col=index%10; const b=node("button",`battleship-cell bs-${value}`,value===1?"○":value===2?"✕":value>=3?`S${value-2}`:"");b.type="button";b.dataset.moveCell=index;b.title=`${String.fromCharCode(65+col)}${row+1}: ${value===1?"miss":value===2?"hit":value>=3?"sunk":"uncalled"}`;b.setAttribute("aria-label",b.title);b.disabled=!canAct(session)||(!sea&&(view.phase!=="call"||session.current_player!==state.snapshot?.callsign))||value!==0||(sea&&(seaMode==="sonar"||(seaMode==="double"&&(col>8||view.shots[index+1]!==0))));b.addEventListener("click",()=>submitAction([sea&&seaMode==="double"?100+row*9+col:index]));grid.append(b);if(sea)seaGridButtons.push(b);});
+    view.shots.forEach((value,index)=>{const row=Math.floor(index/10),col=index%10; const b=placeWaterCell(node("button",`battleship-cell bs-${value}`,value===1?"○":value===2?"✕":value>=3?`S${value-2}`:""),index);b.type="button";b.dataset.moveCell=index;b.title=`${String.fromCharCode(65+col)}${row+1}: ${value===1?"miss":value===2?"hit":value>=3?"sunk":"uncalled"}`;b.setAttribute("aria-label",b.title);b.disabled=!canAct(session)||(!sea&&(view.phase!=="call"||session.current_player!==state.snapshot?.callsign))||value!==0||(sea&&(seaMode==="sonar"||(seaMode==="double"&&(col>8||view.shots[index+1]!==0))));b.addEventListener("click",()=>submitAction([sea&&seaMode==="double"?100+row*9+col:index]));grid.append(b);if(sea)seaGridButtons.push(b);});
     const revealed=session.revealed_enemy_ships||[];
     if(revealed.length){
       const fleets=Array.from({length:fleetSizes.length},()=>[]);
@@ -2910,6 +3034,7 @@ function renderSession(session, messages) {
     `TABLE ${session.id.slice(-8)} · ${session.players.length} STATIONS${last}`;
   $("#arena-subtitle").textContent = subtitle;
   $("#arena-subtitle").title = subtitle;
+  $("#board-first-toggle").hidden = false;
   const revision = $("#arena-revision"); revision.hidden = false; revision.textContent = `REV ${session.revision}`;
   setTurnBanner(session);
   syncReplayMoveButton(session);
@@ -2939,7 +3064,9 @@ function renderSession(session, messages) {
 }
 
 async function refresh() {
-  if (state.busy) return;
+  // A table click can race the regular 1.25 s poll. Replay it immediately
+  // after the in-flight request rather than leaving the old table visible.
+  if (state.busy) {state.refreshQueued=true;return;}
   state.busy = true;
   try {
     const snapshot = await request("/api/state");
@@ -2974,7 +3101,7 @@ async function refresh() {
       $("#arena-title").textContent = "Game library";
       $("#arena-subtitle").textContent = "Choose a table or start a new match to take your seat.";
       $("#arena-game-tag").textContent = "READY WHEN YOU ARE";
-      $("#arena-revision").hidden = true; $("#turn-banner").hidden = true;
+      $("#arena-revision").hidden = true; $("#board-first-toggle").hidden=true; $("#turn-banner").hidden = true;
       $("#replay-move-button")?.remove();
       const libraryKey=JSON.stringify([snapshot.catalog,snapshot.transport,snapshot.ready,snapshot.tx_enabled,snapshot.observer_mode,snapshot.callsign]);
       if(state.librarySignature!==libraryKey||!$("#arena-body .game-library")){
@@ -2991,7 +3118,13 @@ async function refresh() {
     $("#connection-status").classList.add("offline");
     $("#connection-status").lastElementChild.textContent = "Web service offline";
     if (!state.snapshot) notify(error.message);
-  } finally { state.busy = false; }
+  } finally {
+    state.busy = false;
+    if (state.refreshQueued) {
+      state.refreshQueued=false;
+      queueMicrotask(refresh);
+    }
+  }
 }
 
 function openInfo(title){

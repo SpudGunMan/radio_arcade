@@ -92,7 +92,12 @@
             <h1 id="arena-title">The airwaves are yours.</h1>
             <p id="arena-subtitle" class="arena-subtitle">Choose a table or start a new match to take your seat.</p>
           </div>
-          <div id="arena-revision" class="revision-tag" hidden></div>
+          <div class="arena-head-tools">
+            <button id="board-first-toggle" class="button secondary board-first-toggle" type="button"
+                    title="Compress the table details to give your game board more room"
+                    aria-pressed="false" hidden>Board first</button>
+            <div id="arena-revision" class="revision-tag" hidden></div>
+          </div>
         </div>
         <div id="turn-banner" class="turn-banner" role="status" hidden></div>
         <div id="session-actions" class="session-actions"></div>
@@ -134,13 +139,13 @@
 
     <div id="toast" class="toast" role="alert" aria-live="assertive"></div>
 
-    <dialog id="leaderboard-dialog" class="settings-dialog"><div class="settings-card">
-      <div class="settings-top"><h2>🏆 Heard-on-air high scores</h2><button type="button" class="icon-button" data-close-dialog="leaderboard-dialog" aria-label="Close leaderboard">×</button></div>
+    <dialog id="leaderboard-dialog" class="settings-dialog" aria-labelledby="leaderboard-title"><div class="settings-card">
+      <div class="settings-top"><h2 id="leaderboard-title">🏆 Heard-on-air high scores</h2><button type="button" class="icon-button" data-close-dialog="leaderboard-dialog" aria-label="Close leaderboard">×</button></div>
       <p class="settings-intro">Arcade Points · Win +1,000 · Draw +400 · Participation +100. Heard claims are not authenticated. Scores travel only in occasional idle gossip bursts.</p>
       <div id="leaderboard-body" class="leaderboard-body"></div>
       <button type="button" class="button secondary" data-close-dialog="leaderboard-dialog">Close</button>
     </div></dialog>
-    <dialog id="info-dialog" class="settings-dialog"><div class="settings-card">
+    <dialog id="info-dialog" class="settings-dialog" aria-labelledby="info-heading"><div class="settings-card">
       <div class="settings-top"><h2 id="info-heading"></h2><button type="button" class="icon-button" data-close-dialog="info-dialog" aria-label="Close information">×</button></div>
       <div id="info-content" class="info-content"></div>
       <button type="button" class="button secondary full" data-close-dialog="info-dialog">Close</button>
@@ -156,10 +161,10 @@
         </div>
       </div>
     </dialog>
-    <dialog id="library-dialog" class="settings-dialog"><div class="settings-card">
-      <div class="settings-top"><h2>Choose a game</h2><button class="icon-button" data-close-dialog="library-dialog" aria-label="Close game library">×</button></div>
+    <dialog id="library-dialog" class="settings-dialog" aria-labelledby="library-title"><div class="settings-card">
+      <div class="settings-top"><h2 id="library-title">Choose a game</h2><button class="icon-button" data-close-dialog="library-dialog" aria-label="Close game library">×</button></div>
       <div id="library-body"></div></div></dialog>
-    <dialog id="create-dialog" class="settings-dialog"><form id="create-form" class="settings-card">
+    <dialog id="create-dialog" class="settings-dialog" aria-labelledby="create-heading"><form id="create-form" class="settings-card">
       <div class="settings-top"><h2 id="create-heading">Create a table</h2><button type="button" class="icon-button" data-close-dialog="create-dialog" aria-label="Close creation dialog">×</button></div>
       <p id="create-description" class="settings-intro"></p>
       <label>How do you want others to join?<select class="field" name="mode"><option value="direct">Invite a station directly</option><option value="hosted">Open table · stations discover and join</option></select></label>
