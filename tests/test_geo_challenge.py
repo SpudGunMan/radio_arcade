@@ -117,6 +117,74 @@ class GeoChallengeTests(unittest.TestCase):
                 self.assertEqual(a.store.arcade_top_for('AG7SU'),[(GAME_ID,best)])
             finally:a.close();b.close()
 
+    def test_actual_geography_best_is_in_every_gossip_even_below_top_four(self):
+        """Real completed quiz result survives own-score top-four and relay rotation.
+
+        This specifically exercises the single-player annex, not just the
+        normal four-score postcard or a hand-crafted solo marker.
+        """
+        from scripts.simulate_game_turn_airtime import SimulatedAir
+        from radio_arcade.service import ArcadeService
+        from radio_arcade.wire import Kind
+        with tempfile.TemporaryDirectory() as d:
+            air=SimulatedAir()
+            sender=ArcadeService('AG7SU',air.station(),SessionStore(Path(d)/'sender.db'))
+            receiver=ArcadeService('N0AAA',air.station(),SessionStore(Path(d)/'receiver.db'))
+            try:
+                clock=Clock()
+                quiz=GeoChallenge(sender.store,'AG7SU',clock=clock)
+                quiz.start('country')
+                for target in quiz.questions:
+                    clock.advance(1)
+                    quiz.answer(target.lat,target.lon)
+                    quiz.next()
+                self.assertEqual(quiz.phase,'finished')
+                best=quiz.total
+                self.assertGreater(best,0)
+                self.assertEqual(len(air.sent),0)  # Playing doesn't transmit.
+
+                # Five *higher* multiplayer scores push game 19 below the
+                # ordinary own-score postcard's top four.
+                for game_id,points in zip((1,2,3,4,5),(999,998,997,996,995)):
+                    sender.store.record_arcade_result(
+                        'MULTI-%d'%game_id,game_id,{'AG7SU':1000},
+                        performance={'AG7SU':{'score':points,'result':'win','solo':False}})
+                self.assertNotIn(GAME_ID,[id for id,_ in sender.store.arcade_gossip_top_for(
+                    'AG7SU',4)[0]])
+                self.assertEqual(sender.store.arcade_solo_bests_for('AG7SU'),[(GAME_ID,best)])
+                # An overheard other operator adds an additional rotating
+                # relay origin. The solo annex must still be attributed to
+                # this packet's sender, never to the relayed operator.
+                sender.store.hear_arcade_scores('N0BBB',[(17,934)],version=2)
+                seen_origins=set()
+                for _ in range(6):
+                    before=len(air.sent)
+                    self.assertTrue(sender.send_score_gossip())
+                    self.assertEqual(len(air.sent),before+1)
+                    packet=air.sent[-1][0]
+                    self.assertEqual(packet.kind,Kind.SCORE_GOSSIP)
+                    origin,main,version,solo=decode_gossip(
+                        packet.payload,packet.source,include_version=True,include_solo=True)
+                    seen_origins.add(origin)
+                    self.assertEqual(packet.source,'AG7SU')
+                    self.assertEqual(solo,[(GAME_ID,best)])
+                    self.assertEqual(packet.payload[0],3)  # solo-annex postcard
+                    if origin=='N0BBB':
+                        self.assertEqual(main,[(17,934)])
+                    elif origin=='AG7SU':
+                        self.assertNotIn(GAME_ID,[game_id for game_id,_ in main])
+                    air.pump()
+                self.assertEqual(seen_origins,{'AG7SU','N0BBB'})
+                claimed=[row for row in receiver.arcade_leaderboard(100)
+                         if row['game_id']==GAME_ID]
+                self.assertEqual([(r['player'],r['score'],r['source']) for r in claimed],
+                                 [('AG7SU',best,'gossip')])
+                self.assertNotIn(GAME_ID,[r['game_id'] for r in receiver.arcade_leaderboard(100)
+                                          if r['player']=='N0BBB'])
+            finally:
+                sender.close()
+                receiver.close()
+
     def test_skip_feedback_and_bad_state_transitions(self):
         with tempfile.TemporaryDirectory() as d:
             store=SessionStore(Path(d)/'scores.db')

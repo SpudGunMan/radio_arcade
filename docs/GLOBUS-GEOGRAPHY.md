@@ -21,7 +21,7 @@ The prompt's answer is always a **country or DXCC entity location**, even in cap
 
 ## How gossip handles solo scores
 
-On completion, Radio Arcade stores performance under the existing version-2 personal-best scoreboard for game ID 19 with `result: solo`. The best only increases when a higher complete run is observed. The score-gossip protocol's solo-score annex includes the local operator's highest solo score (even when there are more than four other multiplayer high scores); receivers store it as an **unverified gossip claim** attributed to its RF sender. No question text, click locations, local timing traces, or complete answers are transmitted. Transmissions continue to require the ordinary deliberate/idle score-gossip policy; this game never triggers RF on its own.
+On completion, Radio Arcade stores performance under the existing version-2 personal-best scoreboard for game ID 19 with `result: solo`. The best only increases when a higher complete run is observed. The score-gossip protocol's **sender-owned solo-score annex is attached to every outgoing score postcard**, including postcards relaying another operator's multiplayer scores. Globus Geography is included even when its score falls below the four highest multiplayer scores; it is not subject to the normal top-four game selection. Receivers store it as an **unverified gossip claim attributed to the RF sender**, never the relayed operator. No question text, click locations, local timing traces, or complete answers are transmitted. Transmissions continue to require the ordinary deliberate/idle score-gossip policy; this game never triggers RF on its own.
 
 ## Sources, accuracy and reproducibility
 
