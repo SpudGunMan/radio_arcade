@@ -72,7 +72,7 @@ class GeoChallengeRagtime:
                       enabled=self.available()),
         ]
         if not self.available():
-            side += [ui.label("Requires Ragtime Globus click API (PR #250)."),
+            side += [ui.label("Requires Ragtime Globus support and Python SDK 1.8.0+."),
                      ui.label("The quiz doesn't open a second transmitter or radio session.")]
         if phase not in ("menu",):
             side += [

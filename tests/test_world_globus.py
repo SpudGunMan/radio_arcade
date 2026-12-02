@@ -13,7 +13,7 @@ from radio_arcade.world_globus import (
 
 
 class ProposedGlobus:
-    globus = True
+    has_globus = True
 
     def __init__(self):
         self.layers = {}
@@ -137,6 +137,11 @@ class WorldGlobusTests(TestCase):
         self.assertFalse(unavailable.toggle(self.sid))
         self.assertIsNone(unavailable.session_id)
         plugin = ProposedGlobus()
-        plugin.globus = False
+        plugin.has_globus = False
         self.assertFalse(WorldGlobus(plugin, self.bridge).available())
         self.assertIsNone(_region_id({"layer": "other-plugin", "id": "wc:r:0:0"}))
+        # Real 1.8.0 SDK notification uses a tuple, not a mark dict.
+        self.assertEqual(_region_id((REGIONS_LAYER, "wc:r:7:0")), 7)
+        self.assertEqual(_region_id((ARMIES_LAYER, "wc:a:7")), 7)
+        self.assertIsNone(_region_id(("other-plugin", "wc:r:7:0")))
+        self.assertIsNone(_region_id((REGIONS_LAYER, "wc:r:999:0")))

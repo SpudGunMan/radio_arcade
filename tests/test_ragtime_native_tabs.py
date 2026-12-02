@@ -140,14 +140,8 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(self.ab.engine.session(sid)["status"], "active")
 
     def test_globus_geography_solo_from_scores_records_best_without_rf(self):
-        from types import SimpleNamespace
         from radio_arcade.geo_challenge import GAME_ID
-        layers, callbacks = {}, []
-        self.pa.has_globus = True
-        self.pa.globus_layer = lambda layer,title,marks,**kw: layers.__setitem__(layer,list(marks))
-        self.pa.globus_remove = lambda layer: layers.pop(layer,None)
-        self.pa.globus_listen = lambda *args,**kwargs: None
-        self.pa.on_globus_click = lambda callback: callbacks.append(callback)
+        layers = self.a.globus_layers  # True SDK 1.8+ layers, not monkeypatches.
         before=(len(self.a.sent),len(self.b.sent))
         self.a.control("arcade","actions","scores")
         pump(self.a,self.b)
@@ -163,12 +157,12 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(game.mode,"dxcc")
         self.assertEqual(game.phase,"question")
         self.assertIn("arcade-geo-guess",layers)
-        self.assertEqual(len(callbacks),1)
+        self.assertTrue(self.pa.has_globus)
         for q in game.questions:
-            callbacks[0](SimpleNamespace(lat=q.lat,lon=q.lon,mark=None))
+            self.assertTrue(self.a.globus_click(q.lat,q.lon))
             pump(self.a,self.b)
             self.assertEqual(game.phase,"feedback")
-            self.assertEqual(len(layers["arcade-geo-guess"]),3)
+            self.assertEqual(len(layers["arcade-geo-guess"]["marks"]),3)
             self.a.control(tab,"geo-next")
             pump(self.a,self.b)
         self.assertEqual(game.phase,"finished")
@@ -179,6 +173,7 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(best["score"],1000)
         self.assertEqual(best["player"],"AG7SU")
         self.assertFalse(layers)
+        self.assertEqual(self.a.errors,[])
         self.a.control(tab,"geo-home")
         pump(self.a,self.b)
         self.assertEqual(self.aa.tabs.lobby_view,"scores")
@@ -186,42 +181,33 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
 
     def test_world_conquest_globus_button_is_optional_and_reuses_native_moves(self):
-        from radio_arcade.world_globus import WorldGlobus, REGIONS_LAYER, ARMIES_LAYER
+        from radio_arcade.world_globus import REGIONS_LAYER, ARMIES_LAYER
         sid=self._invite("world-conquest")
         self._accept(sid)
         tab="game:"+sid
         button=self.a.find_control(tab,"globus")
-        self.assertIsNotNone(button)  # Discoverable even before PR #250 ships.
-        self.assertFalse(button["enabled"])
-        self.assertIn("world-conquest",self.aa.engine.registry.by_key("world-conquest").key)
+        self.assertIsNotNone(button)
+        self.assertTrue(button.get("enabled",True))
+        self.assertTrue(self.pa.has_globus)
         before=(len(self.a.sent),len(self.b.sent))
         self.assertIsNone(self.aa.world_globus.session_id)
-        # Mock only the documented PR #250 extension, not the game engine,
-        # Ragtime transport, or existing native controls.
-        layers={}
-        callback={}
-        self.pa.globus=True
-        self.pa.globus_layer=lambda layer,title,marks,**kwargs: layers.__setitem__(
-            layer,{"title":title,"marks":list(marks),"kwargs":kwargs})
-        self.pa.globus_remove=lambda layer: layers.pop(layer,None)
-        self.pa.on_globus_click=lambda fn: callback.__setitem__("click",fn)
-        self.aa.world_globus=WorldGlobus(self.pa,self.aa)
-        self.aa.tabs.changed(sid)
-        pump(self.a,self.b)
-        self.assertTrue(self.a.find_control(tab,"globus").get("enabled",True))
         self.a.control(tab,"globus")
         pump(self.a,self.b)
         self.assertEqual(self.aa.world_globus.session_id,sid)
+        layers=self.a.globus_layers  # Real SDK 1.8 RPC validation.
         self.assertIn(REGIONS_LAYER,layers)
         self.assertIn(ARMIES_LAYER,layers)
+        self.assertEqual(self.a.errors,[])
         self.assertIn("✓ Globus on",self.a.find_control(tab,"globus")["label"])
         self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
-        # Selecting an owned region via Globus is the same action as clicking
-        # the canvas polygon; it does not stage an extra on-air transmission.
+        # Actual GlobusClick.mark tuple selects through existing game UI.
         row=self.aa.engine.session(sid)
         view=row["view"]
         i=next(r["id"] for r in view["regions"] if r["owner"]==view["turn_seat"])
-        callback["click"]({"mark":{"layer":REGIONS_LAYER,"id":f"wc:r:{i}:0"}})
+        loc=view["regions"][i]
+        self.assertTrue(self.a.globus_click(loc["lat"],loc["lon"],
+                         mark=(REGIONS_LAYER,f"wc:r:{i}:0")))
+        pump(self.a,self.b)
         self.assertEqual(self.aa.tabs.world_plan[tab]["selected"],i)
         self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
         # Native commands still work with Globus enabled. Only Commit sends
@@ -245,6 +231,7 @@ class NativeTabTests(unittest.TestCase):
         pump(self.a,self.b)
         self.assertIsNone(self.aa.world_globus.session_id)
         self.assertFalse(layers)
+        self.assertEqual(self.a.errors,[])
         self.assertEqual(self.aa.tabs.hitboxes[tab]["kind"],"world-conquest")
         # Unmodified canvas remains accessible after opting out.
         self.a.paint(tab,width=700,height=600)

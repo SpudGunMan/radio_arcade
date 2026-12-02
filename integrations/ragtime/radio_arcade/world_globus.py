@@ -105,7 +105,11 @@ def make_world_layers(row):
 
 
 def _region_id(mark):
-    if not isinstance(mark, dict):
+    # SDK 1.8.0's GlobusClick.mark is a (layer, id) tuple. The wire
+    # notification and our older simulations use {layer, id} objects.
+    if isinstance(mark, (tuple, list)) and len(mark) == 2:
+        mark = {"layer": mark[0], "id": mark[1]}
+    elif not isinstance(mark, dict):
         mark = {"layer": getattr(mark, "layer", None), "id": getattr(mark, "id", None)}
     if mark.get("layer") not in LAYERS:
         return None
@@ -148,21 +152,27 @@ class WorldGlobus:
         methods = ("globus_layer", "globus_remove", "on_globus_click")
         if not all(callable(getattr(self.plugin, name, None)) for name in methods):
             return False
-        # Some SDK versions may ship helpers before the host supports them.
-        for name in ("has_globus", "globus"):
-            flag = getattr(self.plugin, name, None)
-            if isinstance(flag, bool) and not flag:
-                return False
-        return True
+        # The Python SDK exposes helpers even against old hosts. Only the
+        # *hello* capability proves that the running Ragtime supports Globus.
+        return getattr(self.plugin, "has_globus", False) is True
 
     def enabled_for(self, sid):
         return self.session_id == sid
+
+    def blocked_by_geography(self):
+        """Only one interactive Globus game may own the globe at once."""
+        game = getattr(getattr(self.bridge, "geo_challenge", None), "game", None)
+        return game is not None and game.phase in ("question", "feedback")
 
     def toggle(self, sid):
         if self.session_id == sid:
             self.disable()
             return True
         if not self.available() or not self.bridge.engine:
+            return False
+        # Clicks are sent to every listening plugin handler. Do not let a
+        # World Conquest overlay consume a click intended as a solo answer.
+        if self.blocked_by_geography():
             return False
         try:
             self.bind()

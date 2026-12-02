@@ -1612,15 +1612,17 @@ class NativeArcadeTabs:
                 ui.button("replay", "▶ Replay", enabled=row.get("revision", 0) > 0),
             ]
         # Opt-in, local-only second map. The native canvas below remains
-        # unchanged, even while Globus is enabled. PR #250 is docs-only today.
+        # unchanged, even while Globus is enabled (SDK 1.8.0+).
         if info.key == "world-conquest":
             globe = self.bridge.world_globus
             on = globe.enabled_for(sid)
-            ready = globe.available() and bool((row.get("view") or {}).get("regions"))
+            blocked = globe.blocked_by_geography() and not on
+            ready = globe.available() and bool((row.get("view") or {}).get("regions")) and not blocked
+            tip = ("Finish or close Globus Geography before switching maps" if blocked
+                   else "Draw this same game on Ragtime Globus; existing map stays usable" if ready
+                   else "Requires Ragtime Globus support and Python SDK 1.8.0+")
             toolbar.insert(1, ui.button("globus", "✓ Globus on" if on else "🌍 Play on Globus",
-                                        enabled=ready and not replay,
-                                        tip="Draw this same game on Ragtime Globus; existing map stays usable"
-                                        if ready else "Requires the new Ragtime Globus plugin API (PR #250)"))
+                                        enabled=ready and not replay, tip=tip))
         table_actions = []
         if can_accept:
             table_actions.append(ui.item("accept", "Accept invitation"))
@@ -1635,6 +1637,7 @@ class NativeArcadeTabs:
             on = self.bridge.world_globus.enabled_for(sid)
             table_actions.append(ui.item("globus", "Stop playing on Globus" if on else "Play on Globus",
                                          enabled=self.bridge.world_globus.available()
+                                         and (on or not self.bridge.world_globus.blocked_by_geography())
                                          and bool((row.get("view") or {}).get("regions")) and not replay))
         if row.get("pending_action"):
             table_actions.append(ui.item("resend", "Resend pending move"))
@@ -1851,7 +1854,9 @@ class NativeArcadeTabs:
             if not row or row.get("game_id") != 17 or tab in self.replays:
                 return
             if not self.bridge.world_globus.toggle(sid):
-                self._error("Globus gameplay needs Ragtime's new Globus plugin API (PR #250)")
+                self._error("Finish or close the Globus Geography quiz before switching maps"
+                            if self.bridge.world_globus.blocked_by_geography()
+                            else "Globus requires Ragtime and Python SDK 1.8.0+")
             self._layout(tab, self._game_layout(row, tab))
             self.plugin.refresh(tab)
             return
