@@ -2662,7 +2662,7 @@ class NativeArcadeTabs:
         canvas.text(20, 240, f"🧭 {position%16+1},{position//16+1}    ✧ {view.get('provisional_score',0)} relics"
                     f"    🗝 {inventory[:max(8,max_chars-38)]}")
         journal = view.get("journal", {})
-        canvas.text(20, 256, "📖 %d rooms  ·  ◈ %d discoveries in satchel  ·  📡 marks radio actions" %
+        canvas.text(20, 256, "📖 %d rooms  ·  ◈ %d discoveries queued  ·  📡 only on sending actions" %
                     (journal.get("explored", 0), view.get("pending_count", 0)))
         formatted = " › ".join(ACTION_NAMES[action].upper() for action in actions)
         canvas.text_colour(ARCADE["mint"])
@@ -2673,10 +2673,16 @@ class NativeArcadeTabs:
             canvas.font(11)
             canvas.text(20, 293, draft["error"][:max_chars])
         obj = preview.get("object") if preview else view.get("object")
-        radio_intent = (view.get("version") == 3 and bool(actions)
-                        and any(code >= 4 for code in actions)
-                        and bool(preview and preview.get("pending_count"))
-                        and self._engine().tx_enabled and not row.get("pending_action"))
+        from .games.wayfarer_local import transmit_intent
+        can_radio = bool(self._engine().tx_enabled and not row.get("pending_action"))
+        radio_intent = (view.get("version") == 3 and bool(preview)
+                        and transmit_intent(state, row["players"].index(self.plugin.call),
+                                            preview["pending_events"], bytes(actions),
+                                            can_send=can_radio))
+        camp_intent = (view.get("version") == 3 and bool(preview)
+                       and transmit_intent(state, row["players"].index(self.plugin.call),
+                                           preview["pending_events"], b"",
+                                           can_send=can_radio, camp=True))
         if view.get("version") == 3:
             options = [("north", "↑ NORTH"), ("east", "EAST →"),
                        ("south", "↓ SOUTH"), ("west", "← WEST"),
@@ -2688,6 +2694,8 @@ class NativeArcadeTabs:
                                ("north", "east", "south", "west"))
             options += [("undo", "↶ UNDO"), ("clear", "CLEAR"),
                         ("send", "▶ PLAY ROUTE  📡" if radio_intent else "▶ PLAY ROUTE")]
+            if camp_intent:
+                options.append(("camp", "⛺ MAKE CAMP  📡"))
         else:
             options = [("north", "NORTH"), ("east", "EAST"), ("south", "SOUTH"),
                        ("west", "WEST"), ("search", "SEARCH"), ("take", "TAKE SIGIL"),
@@ -2706,6 +2714,7 @@ class NativeArcadeTabs:
             if command == "take": enabled = enabled and obj == "sigil"
             if command.startswith("answer "): enabled = enabled and obj == "vault" and bool(preview and preview["inventory"])
             if command == "send": enabled = enabled and not draft.get("error")
+            if command == "camp": enabled = active and camp_intent
             canvas.brush(ARCADE["raised"])
             canvas.pen(ARCADE["muted"], 1)
             canvas.rect(x+2, y+2, width-4, 29, radius=5)
@@ -2728,7 +2737,9 @@ class NativeArcadeTabs:
                     (row.get("pending_action") or row.get("resync_pending")))):
             return
         actions = draft["actions"]
-        if command == "send":
+        if command == "camp" and row["view"].get("version") == 3:
+            self._perform(self._engine().play_wayfarer, row["id"], "camp")
+        elif command == "send":
             if actions and not draft.get("error"):
                 if row["view"].get("version") == 3:
                     operation = self._engine().play_wayfarer

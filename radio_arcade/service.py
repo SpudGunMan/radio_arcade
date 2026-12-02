@@ -183,7 +183,8 @@ class ArcadeService:
     def preview_wayfarer(self, session_id: str | int, commands: str) -> dict[str, Any]:
         """Local-only preview and visit journal; never transmits."""
         from .games.wayfarer import parse_expedition
-        from .games.wayfarer_local import simulate
+        from .games.wayfarer_local import simulate, transmit_intent
+        is_camp = commands.strip().casefold() == "camp"
         sid = self._sid(session_id)
         with self._lock:
             row = self._sessions[sid]
@@ -196,8 +197,17 @@ class ArcadeService:
             state = game.decode_state(row["state"])
             if state.get("version") == 3:
                 local = self.store.load_wayfarer_local(sid, self.callsign)
-                result = simulate(state, players.index(self.callsign),local["position"],local["events"],commands)
+                seat = players.index(self.callsign)
+                result = simulate(state,seat,local["position"],local["events"],
+                                  b"" if is_camp else commands)
+                result["will_transmit"] = transmit_intent(
+                    state, seat, result["pending_events"],
+                    b"" if is_camp else parse_expedition(commands, limit=64),
+                    can_send=self.tx_enabled and row["pending_action"] is None,
+                    camp=is_camp)
             else:
+                if is_camp:
+                    raise ValueError("camp is available only in local-first Wayfarer")
                 action = parse_expedition(commands)
                 actor = self.callsign
                 if action and game.current_player(state, players) != actor:
@@ -228,34 +238,53 @@ class ArcadeService:
             return result
 
     def play_wayfarer(self, session_id: str | int, commands: str) -> dict[str, Any]:
-        """Play a complete expedition: local steps, then one shared-world batch.
+        """Persist a local action, then send only on a marked batch-trigger.
 
-        This is an explicit user action (never a timer, startup hook or
-        ambient refresh). Routes, looking and journal entries require no
-        radio. Search/take/solve are *potentially* shared actions, and
-        coalesce all stored provisional claims into one check-in. A disabled
-        transmitter or in-flight check-in never prevents local exploration:
-        new claims remain safely persisted for the next interaction.
+        Small discoveries never transmit immediately. Every third *useful*
+        shared event triggers a single packet, unless TX is off or a previous
+        check-in is pending. 'camp' is an explicit in-world action for flushing
+        a smaller batch. Movement, reading and UI refresh never cause RF.
         """
         from .games.wayfarer import parse_expedition
-        action = parse_expedition(commands, limit=64)
+        from .games.wayfarer_local import transmit_intent
+        camp = commands.strip().casefold() == "camp"
+        action = b"" if camp else parse_expedition(commands, limit=64)
         with self._lock:
-            result = self.explore_wayfarer(session_id, commands)
-            result["radio"] = "local"
-            if not any(code >= 4 for code in action) or not result["pending_count"]:
-                return result
             sid = self._sid(session_id)
-            row = self._sessions[sid]
-            if not self.tx_enabled:
-                result["radio"] = "saved_offline"
+            if camp:
+                # Validate the same participation/version constraints as a
+                # local move, without changing position or the visit journal.
+                row = self._sessions[sid]
+                if (row["game_id"] != 18 or row["status"] != "active"
+                        or row["state"] is None or self.observer_mode
+                        or self.callsign not in row["players"]):
+                    raise ValueError("expected an active Wayfarer player")
+                state = self.registry.by_id(18).decode_state(row["state"])
+                if state.get("version") != 3:
+                    raise ValueError("camp requires local-first Wayfarer")
+                local = self.store.load_wayfarer_local(sid,self.callsign)
+                result = dict(pending_count=len(local["events"]),new_events=0,
+                              location=local["position"],events=[])
+                pending_events = local["events"]
+            else:
+                result = self.explore_wayfarer(sid, commands)
+                row = self._sessions[sid]
+                state = self.registry.by_id(18).decode_state(row["state"])
+                pending_events = result["pending_events"]
+
+            can_send = self.tx_enabled and row["pending_action"] is None
+            intent = transmit_intent(
+                state, row["players"].index(self.callsign), pending_events,
+                action, can_send=can_send, camp=camp)
+            result["will_transmit"] = intent
+            if not intent:
+                result["radio"] = ("saved_offline" if pending_events and not self.tx_enabled
+                                   else "waiting_for_ack" if pending_events and row["pending_action"]
+                                   else "staged" if pending_events else "local")
                 return result
-            if row["pending_action"] is not None:
-                result["radio"] = "waiting_for_ack"
-                return result
-            # We intentionally send the *entire* compacted pending queue,
-            # including discoveries from earlier local/offline expeditions.
-            # checkin_wayfarer calls the existing RF gate and coordinator;
-            # never bypass its arbitration or claim verified on queue.
+
+            # One batch only, through normal coordinator arbitration and
+            # delivery tracking. 'queued' is not on-air confirmation.
             batch = self.checkin_wayfarer(sid)
             result["radio"] = "queued" if batch["transmitted"] else "local"
             result["shared_batch"] = batch

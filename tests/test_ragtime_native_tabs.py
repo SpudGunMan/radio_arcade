@@ -156,6 +156,16 @@ class NativeTabTests(unittest.TestCase):
         self.a.pointer(tab,"down",x+w/2,y+h/2)
         self.a.pointer(tab,"up",x+w/2,y+h/2)
         pump(self.a,self.b)
+        self.assertEqual(self.aa.engine.session(sid)["revision"],0)
+        self.assertEqual(self.aa.engine.session(sid)["view"]["pending_count"],1)
+        self.a.paint(tab,width=700,height=560)
+        choices=self.aa.tabs.hitboxes[tab]["rects"]
+        self.assertFalse(any(rect[4]=="checkin" for rect in choices))
+        camp=next(rect for rect in choices if rect[4]=="camp")
+        x,y,w,h,_=camp
+        self.a.pointer(tab,"down",x+w/2,y+h/2)
+        self.a.pointer(tab,"up",x+w/2,y+h/2)
+        pump(self.a,self.b)
         self.assertEqual(self.aa.engine.session(sid)["revision"],1)
         self.assertEqual(self.aa.engine.session(sid)["state"],self.ab.engine.session(sid)["state"])
         self.assertEqual(self.aa.engine.registry.by_key("wayfarer").decode_state(

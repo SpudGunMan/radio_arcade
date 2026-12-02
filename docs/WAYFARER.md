@@ -2,12 +2,14 @@
 
 Wayfarer is built-in Radio Arcade game **18**. New v3 games let every player
 explore a shared **seed-generated** 16×16 world independently, *including while
-TX is disabled*. There is **no separate RF check-in button in the new game
-experience**: players simply explore. The service batches meaningful shared
-discoveries (unique relics, sigils, opened vaults) whenever an explicit
-search, take, or puzzle action can share them. A **📡 icon** marks actions
-which may queue an RF transmission. **Walking, reading, map discovery and
-journal entries never transmit.**
+TX is disabled*. There is **no separate RF check-in screen**: exploring
+queues meaningful shared discoveries (unique relics, sigils, opened vaults)
+in a persistent satchel. **The first two useful discoveries do not send.**
+The **third useful discovery** triggers a batch; a contextual **Make camp**
+action lets a player send a smaller batch when they choose.
+**📡 appears only on the specific action that would initiate that RF batch**,
+not on every action that can queue a change. **Walking, reading, map
+discovery and journal entries never transmit.**
 
 The code is in the same `feature/new-table-games` branch as World Conquest.
 Desktop, web, terminal and Ragtime native tabs share the same authoritative
@@ -94,17 +96,20 @@ There is no separate 'RF check-in' primary action in v3.
 
 - **Walk, look, and read:** local movement and journal persistence only,
   even with TX off. Clicking directions never transmits.
-- **Search, take a sigil, or solve a vault:** perform the action locally.
-  If any useful shared discoveries are now queued, and TX is permitted,
-  submit **one** compact check-in batch through the existing coordinator.
-  The **📡** marker appears when the action may transmit. Multiple
-  discoveries within a planned route and any earlier provisional
-  discoveries are combined into the same batch (up to 16 events).
+- **Search, take a sigil, or solve a vault:** queue a provisional change.
+  The first two useful changes remain entirely local. The interaction that
+  reaches **three useful pending events** sends one compact batch through
+  coordinator arbitration (up to 16 events). This specific interaction gets
+  **📡**, rather than every Search, Take or Solve action. A planned route
+  can collect multiple discoveries in the same batch.
+- **Make camp 📡:** this contextual in-world action appears once there
+  is useful pending progress and the radio is available. It flushes a smaller
+  batch without requiring a separate technical check-in screen.
 - **TX off or previous send still pending:** gameplay continues locally;
-  discoveries remain provisional in SQLite, with no implicit retransmit.
-  After TX is enabled or the previous send is settled, an explicit
-  search/take/solve can share the saved pending batch. There is no
-  periodic or startup transmission and movement itself never flushes it.
+  discoveries remain provisional in SQLite. On re-enabling TX, a future
+  action reaching the batch threshold, or the explicit Make camp action,
+  can send the saved changes. There is no periodic or startup transmission,
+  and movement itself never flushes anything.
 - **Queued vs. confirmed:** the client never labels an accepted RF queue
   as verified. Other players see globally confirmed claims only after
   the coordinator COMMIT; loss/restart recovery uses the existing
@@ -114,12 +119,16 @@ The public engine methods are:
 
 - `play_wayfarer(session_id, commands)`: local expedition, followed by
   at most one conditional radio batch for an explicit shared-world
-  interaction. Returns `radio: local|queued|saved_offline|waiting_for_ack`.
-  'queued' means submitted through the radio transport, *not* verified
-  reception or completion.
+  interaction at the three-event threshold (or `commands="camp"`).
+  Returns `radio: local|staged|queued|saved_offline|waiting_for_ack`.
+  'staged' means SQLite only; 'queued' means submitted through the radio
+  transport, *not* verified reception or completion.
 - `explore_wayfarer(session_id, commands)`: legacy strictly-local
   expedition API (kept for compatibility and nontransmitting scripts).
-- `preview_wayfarer(session_id, commands)`: local-only projection.
+- `preview_wayfarer(session_id, commands)`: local-only projection
+  including `will_transmit`, computed by the same pure eligibility test as
+  the sender. Browser icons use this authoritative result, and disable
+  potentially transmitting controls until prediction is available.
 - `checkin_wayfarer(session_id)`: lower-level, explicit batch API kept
   for existing third-party clients, tests and recovery tools.
 - `wayfarer_journal(session_id)`: local journal.

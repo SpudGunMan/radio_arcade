@@ -875,8 +875,11 @@ class ArcadeTUI(App):
                 await board.mount(Button("▶ Set out" if is_local else "Transmit expedition",
                                          id="wayfarer-send", disabled=not enabled, variant="primary"))
                 if is_local and (state.get("pending_count") or state.get("checkin_feedback")):
-                    await board.mount(Static(f"✧ {state.get('pending_count',0)} discoveries in your satchel · "
+                    await board.mount(Static(f"✧ {state.get('pending_count',0)} discoveries queued in your satchel · "
                                              f"{state.get('checkin_feedback','')}",classes="muted"))
+                    if state.get("pending_count") and self.engine.preview_wayfarer(
+                            self.selected_id,"camp").get("will_transmit"):
+                        await board.mount(Button("⛺ Make camp  📡",id="wayfarer-camp"))
                 for i, choice in enumerate(state["choices"]):
                     await board.mount(Button(choice["label"], id=f"wayfarer-choice-{i}", classes="wayfarer-choice", disabled=not enabled))
             elif state["kind"] == "piles":
@@ -1418,11 +1421,10 @@ class ArcadeTUI(App):
             action = parse_expedition(event.value or "look",limit=64 if session["view"].get("version")==3 else 8)
             result = self.engine.preview_wayfarer(self.selected_id, event.value or "look")
             is_local = session["view"].get("version")==3
-            radio = (is_local and any(x>=4 for x in action) and result.get("pending_count",0)>0
-                     and self.engine.tx_enabled and not session.get("pending_action"))
+            radio = bool(result.get("will_transmit"))
             message = (f"{result['description']} · "
                        f"✧ {result.get('new_events',0)} discoveries "
-                       + ("· 📡 Share pending batch" if radio else "· Local"))
+                       + ("· 📡 This action will send the batch" if radio else "· Saved locally"))
             try:
                 self.query_one("#wayfarer-send", Button).label = (
                     "▶ Set out  📡" if radio else "▶ Set out" if is_local else "Transmit expedition")
@@ -1431,6 +1433,11 @@ class ArcadeTUI(App):
             message = str(exc)
         try: self.query_one("#wayfarer-preview", Static).update(message)
         except Exception: pass
+
+    @on(Button.Pressed, "#wayfarer-camp")
+    def _wayfarer_camp(self):
+        if self.engine and self.selected_id:
+            self._run_action(partial(self.engine.play_wayfarer,self.selected_id,"camp"))
 
     @on(Button.Pressed, "#wayfarer-send")
     def _wayfarer_send(self):

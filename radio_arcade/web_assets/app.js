@@ -2148,11 +2148,35 @@ function renderWayfarer(session, view, block) {
     const preview=(value)=>{
       const steps=compile(value);
       const result=previewWayfarerDraft(view,steps);
-      // RF is triggered only by the player's current *interaction*, not a
-      // walk or any background queue change.
-      const radio=canRadio&&steps.some(x=>x>=4)&&
-        ((view.pending_count||0)+result.newEvents)>0;
-      return {steps,result,radio};
+      return {steps,result};
+    };
+    // The server owns the actual batching threshold, coordinator state,
+    // and duplicate-event filtering. Never infer an RF icon from a merely
+    // queued local discovery in the browser's decorative route simulation.
+    const rfPreview=(text)=>request("/api/command",{method:"POST",body:JSON.stringify({
+      command:"preview_wayfarer",session_id:session.id,text
+    })}).then(reply=>Boolean(reply.preview?.will_transmit));
+    const radioBadge=(button, text)=>{
+      if(!canRadio)return;
+      // An actionable verb cannot fire before its RF badge prediction
+      // arrives. That ensures the icon is visible *before* any TX.
+      const serial=(button._rfPreviewSerial||0)+1;
+      button._rfPreviewSerial=serial;
+      const wasEnabled=!button.disabled;
+      button.disabled=true;
+      rfPreview(text).then(willSend=>{
+        if(button.isConnected===false||button._rfPreviewSerial!==serial)return;
+        button.querySelector(".wf-rf")?.remove();
+        if(willSend){
+          button.append(node("span","wf-rf","📡"));
+          button.title=(button.title||"")+" · Will send accumulated discoveries";
+        }
+        button.disabled=!wasEnabled;
+      }).catch(()=>{
+        if(button._rfPreviewSerial!==serial)return;
+        // Do not permit an unmarked transmission when preview is unavailable.
+        button.title="Cannot verify radio cost; retry after a refresh";
+      });
     };
     const play=async(command)=>{
       if(!editable)return;
@@ -2182,8 +2206,8 @@ function renderWayfarer(session, view, block) {
     const addAct=(command,label)=>{
       const b=node("button","wf-action",label);
       b.type="button";b.disabled=!editable;
-      try{if(preview(command).radio)b.append(node("span","wf-rf","📡"));}catch(_){}
-      b.title="Interact"+(b.querySelector(".wf-rf")?" · will batch shared progress over RF":" · local");
+      b.title="Interact · discoveries are saved locally until the batch is ready";
+      radioBadge(b,command);
       b.onclick=()=>play(command);
       encounters.append(b);
     };
@@ -2197,10 +2221,26 @@ function renderWayfarer(session, view, block) {
       answers.disabled=!editable;
       const answerButton=node("button","wf-action","🗝  Answer the inscription");
       answerButton.disabled=!editable||!view.inventory?.length;
-      // Any successful vault unlock can change the shared world.
-      answerButton.append(node("span","wf-rf",canRadio?"📡":""));
+      const markAnswer=()=>{
+        answerButton.querySelector(".wf-rf")?.remove();
+        answerButton.disabled=!editable||!view.inventory?.length;
+        radioBadge(answerButton,"answer "+answers.value);
+      };
+      answers.addEventListener("change",markAnswer);
+      markAnswer();
       answerButton.onclick=()=>play("answer "+answers.value);
       encounters.append(answers,answerButton);
+    }
+    if(view.pending_count && canRadio){
+      rfPreview("camp").then(willSend=>{
+        if(encounters.isConnected===false||!willSend)return;
+        const camp=node("button","wf-action wf-camp","⛺  Make camp");
+        camp.type="button";camp.disabled=!editable;
+        camp.append(node("span","wf-rf","📡"));
+        camp.title="Share the discoveries in your satchel as one compact radio batch";
+        camp.onclick=()=>play("camp");
+        encounters.append(camp);
+      }).catch(()=>{});
     }
     const notes=node("details","wf-notes");
     notes.append(node("summary","","📜  Inventory & journal"));
@@ -2220,14 +2260,35 @@ function renderWayfarer(session, view, block) {
     input.disabled=!editable;
     const go=node("button","button primary wf-go","▶  Set out");
     go.disabled=true;
-    const hint=node("p","wf-route-hint","Chain actions; discoveries travel together in one RF batch.");
+    const hint=node("p","wf-route-hint","Discoveries queue quietly; the third or a camp can share them.");
+    let previewEpoch=0;
     const update=()=>{
+      const epoch=++previewEpoch;
       try{
-        const {steps,result,radio}=preview(input.value);
-        go.disabled=!editable||!steps.length;
-        go.textContent=radio?"▶  Set out  📡":"▶  Set out";
+        const {steps,result}=preview(input.value);
+        go.textContent="▶  Set out";
         hint.textContent=(steps.length?result.summary:"Travel or search to begin")+
-          (radio?" · 📡 Shared discoveries bundled for radio":" · Only local exploration");
+          " · Discoveries accumulate locally until the batch is ready";
+        if(!steps.length){go.disabled=true;return;}
+        if(!canRadio||!steps.some(code=>code>=4)){
+          go.disabled=!editable;
+          return;
+        }
+        // A potential transmit action stays disabled until the server
+        // confirms the badge (or confirms it will only queue locally).
+        go.disabled=true;
+        setTimeout(()=>{
+          if(epoch!==previewEpoch)return;
+          rfPreview(input.value).then(willSend=>{
+            if(epoch!==previewEpoch||go.isConnected===false)return;
+            go.textContent=willSend?"▶  Set out  📡":"▶  Set out";
+            go.disabled=!editable;
+            hint.textContent=(steps.length?result.summary:"Travel or search to begin")+
+              (willSend?" · 📡 This action sends the batch":" · Discoveries queue locally");
+          }).catch(()=>{
+            if(epoch===previewEpoch)hint.textContent="Cannot verify radio cost; try this route again";
+          });
+        },140);
       }catch(err){go.disabled=true;hint.textContent=err.message;}
     };
     input.addEventListener("input",update);
@@ -2239,7 +2300,7 @@ function renderWayfarer(session, view, block) {
     route.append(routeHead,routeRow,hint);
     scene.append(route);
     const footer=node("p","wf-rf-legend",
-      "📡 Marks actions that queue radio traffic. Travel, looking and reading never transmit.");
+      "📡 Only the action that sends the batch carries this icon. Other discoveries queue locally.");
     scene.append(footer);
     if(view.checkin_feedback)scene.append(node("p","wf-feedback",view.checkin_feedback));
     block.append(scene);

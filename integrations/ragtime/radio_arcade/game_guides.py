@@ -2,7 +2,7 @@
 GUIDES = {
     "wayfarer": ["A shared game ID grows the same mysterious 256-room world for every station.",
                   "Use the compass to travel without radio, or plan a route with several commands.",
-                  "A 📡 on Search, Take, Solve or Set out warns that shared discoveries may be sent in one RF batch. Local progress survives TX-off.",
+                  "Discoveries collect quietly in your satchel. Only the third useful discovery, or Make camp, sends a batch, marked 📡.",
                   "Seek eight relics and an opened vault; the coordinator confirms unique claims."],
     "world-conquest": [
         "Reinforce: place your entire supply or allocate it among your territories.",

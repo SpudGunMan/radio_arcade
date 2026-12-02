@@ -134,6 +134,27 @@ def compact_events(state, seat, staged):
     return events, skipped
 
 
+# Queue small discoveries locally on slow modes. A third useful shared
+# change flushes the batch on that specific player action. Players can also
+# deliberately camp to share a smaller batch; neither path runs on a timer.
+AUTO_BATCH_TARGET = 3
+
+
+def transmit_intent(state, seat, staged, actions: bytes, *, can_send: bool,
+                    camp: bool = False) -> bool:
+    """Pure prediction: exactly which explicit action may submit RF.
+
+    Walking and looking never transmit, regardless of the pending count.
+    Pending but contested/duplicate events cannot trigger an empty packet.
+    """
+    if not can_send:
+        return False
+    useful, _ = compact_events(state, seat, staged)
+    if camp:
+        return bool(useful)
+    return any(code >= 4 for code in actions) and len(useful) >= AUTO_BATCH_TARGET
+
+
 def pack_checkin(events):
     if not 1 <= len(events) <= CHECKIN_LIMIT:
         raise ValueError(f"check-in requires 1–{CHECKIN_LIMIT} world events")

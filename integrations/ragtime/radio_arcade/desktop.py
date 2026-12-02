@@ -2996,7 +2996,7 @@ class ArcadeWindow(QMainWindow):
         if pending or session.get("pending_action") or view.get("checkin_feedback"):
             state = (f"✧  {pending} discoveries in your satchel · "
                      + ("⏳ Sharing is in progress" if session.get("pending_action")
-                        else "Saved locally · your next discovery action can bundle them"
+                        else "Saved locally · three discoveries share automatically, or make camp"
                         if pending else str(view.get("checkin_feedback") or "Shared progress confirmed")))
             badge = QLabel(state)
             badge.setWordWrap(True)
@@ -3031,9 +3031,7 @@ class ArcadeWindow(QMainWindow):
         def add_verb(command, label):
             try:
                 preview = self.engine.preview_wayfarer(sid, command)
-                intent = (tx_ok and preview.get("pending_count", 0) > 0
-                          and any(a >= 4 for a in parse_expedition(command, limit=64)))
-                name = label + ("  📡" if intent else "")
+                name = label + ("  📡" if preview.get("will_transmit") else "")
             except ValueError:
                 name = label
             button = QPushButton(name)
@@ -3051,11 +3049,29 @@ class ArcadeWindow(QMainWindow):
             pick.setToolTip("Choose your answer to the vault inscription")
             pick.setEnabled(local_ok)
             verbs.addWidget(pick)
-            solve = QPushButton("🗝  Solve the vault" + ("  📡" if tx_ok else ""))
+            solve = QPushButton("🗝  Solve the vault")
             solve.setEnabled(local_ok and bool(view.get("inventory")))
+            def label_solve():
+                try:
+                    on_air = self.engine.preview_wayfarer(
+                        sid, "answer " + pick.currentData()).get("will_transmit")
+                except ValueError:
+                    on_air = False
+                solve.setText("🗝  Solve the vault" + ("  📡" if on_air else ""))
+            pick.currentIndexChanged.connect(lambda _: label_solve())
+            label_solve()
             solve.clicked.connect(lambda: self._run(partial(
                 self.engine.play_wayfarer, sid, "answer " + pick.currentData())))
             verbs.addWidget(solve)
+        if pending and tx_ok:
+            camp_preview = self.engine.preview_wayfarer(sid, "camp")
+            if camp_preview.get("will_transmit"):
+                camp = QPushButton("⛺  Make camp  📡")
+                camp.setToolTip("Share the discoveries in your satchel as one RF batch")
+                camp.setEnabled(local_ok)
+                camp.clicked.connect(lambda: self._run(
+                    partial(self.engine.play_wayfarer, sid, "camp")))
+                verbs.addWidget(camp)
         row.addLayout(verbs, 1)
         column.addLayout(row)
 
@@ -3065,15 +3081,14 @@ class ArcadeWindow(QMainWindow):
         run = QPushButton("▶  Set out")
         run.setObjectName("wayfarerHero")
         run.setEnabled(False)
-        result = QLabel("Plan several steps together; any discoveries are sent as one compact batch.")
+        result = QLabel("Plan several steps. Discoveries queue silently until the third one or camp.")
         result.setWordWrap(True)
         result.setStyleSheet("color:#bccfbd; font-size:12px;")
         def preview_route(text):
             try:
                 actions = parse_expedition(text or "look", limit=64)
                 preview = self.engine.preview_wayfarer(sid, text or "look")
-                rf = (tx_ok and any(code >= 4 for code in actions)
-                      and preview.get("pending_count", 0) > 0)
+                rf = bool(preview.get("will_transmit"))
                 run.setText("▶  Set out  📡" if rf else "▶  Set out")
                 run.setEnabled(local_ok and bool(actions))
                 summary = preview["description"]
@@ -3095,8 +3110,8 @@ class ArcadeWindow(QMainWindow):
         controls.addWidget(run, 1)
         column.addLayout(controls)
         column.addWidget(result)
-        footer = QLabel("📡  An action with this icon will queue your accumulated discoveries for RF.  "
-                        "Travel and reading never transmit.")
+        footer = QLabel("📡  Only the action that sends the batch gets this icon. "
+                        "Searching and collecting can quietly queue discoveries; travel never transmits.")
         footer.setWordWrap(True)
         footer.setStyleSheet("color:#a7beae; font-size:11px;")
         column.addWidget(footer)

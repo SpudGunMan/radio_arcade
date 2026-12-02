@@ -206,6 +206,14 @@ class WayfarerRadio(unittest.TestCase):
         self.assertFalse(self.air.frames)
         local_walk(self.guest,sid,positions[1])
         result=self.guest.play_wayfarer(sid,"search")
+        self.assertEqual(result["radio"],"staged")
+        self.assertEqual(result["pending_count"],2)
+        self.assertFalse(result["will_transmit"])
+        self.assertFalse(self.air.frames)
+        # The pending batch stays local until an explicit RF-marked action.
+        self.assertTrue(self.guest.preview_wayfarer(sid,"camp")["will_transmit"])
+        self.assertFalse(self.guest.preview_wayfarer(sid,"east")["will_transmit"])
+        result=self.guest.play_wayfarer(sid,"camp")
         self.assertEqual(result["radio"],"queued")
         self.assertEqual(result["shared_batch"]["events"],2)
         # One logical ACTION with two unique-world claims, not two separate
@@ -216,6 +224,55 @@ class WayfarerRadio(unittest.TestCase):
         shared=self.guest.registry.by_id(18).decode_state(self.guest.session(sid)["state"])
         self.assertEqual(shared["scores"],[0,2])
         self.assertEqual(self.host.session(sid)["state"],self.guest.session(sid)["state"])
+        self.assertEqual(self.guest.session(sid)["view"]["pending_count"],0)
+
+    def test_third_discovery_triggers_exactly_one_marked_batch(self):
+        sid=self.host.create_game("wayfarer",hosted=True);self.air.pump()
+        self.guest.join_game(sid);self.air.pump();self.host.start_game(sid);self.air.pump()
+        seed=int(sid,16)
+        positions=[i for i in world_relic_slots(seed) if i not in story_positions(seed)[1]][:3]
+        self.assertEqual(len(positions),3)
+        self.air.frames.clear()
+        for count,position in enumerate(positions,1):
+            local_walk(self.guest,sid,position)
+            predicted=self.guest.preview_wayfarer(sid,"search")
+            self.assertEqual(predicted["will_transmit"],count==3)
+            report=self.guest.play_wayfarer(sid,"search")
+            self.assertEqual(report["will_transmit"],count==3)
+            self.assertEqual(report["radio"],"queued" if count==3 else "staged")
+            self.assertEqual(sum(p.kind==Kind.ACTION for p in self.air.frames),
+                             1 if count==3 else 0)
+        self.assertEqual(report["shared_batch"]["events"],3)
+        self.air.pump()
+        shared=self.guest.registry.by_id(18).decode_state(self.guest.session(sid)["state"])
+        self.assertEqual(shared["scores"],[0,3])
+        self.assertEqual(self.host.session(sid)["state"],self.guest.session(sid)["state"])
+
+    def test_full_offline_queue_never_transmits_on_movement_or_preview(self):
+        sid=self.host.create_game("wayfarer",hosted=True);self.air.pump()
+        self.guest.join_game(sid);self.air.pump();self.host.start_game(sid);self.air.pump()
+        seed=int(sid,16)
+        positions=[i for i in world_relic_slots(seed) if i not in story_positions(seed)[1]][:3]
+        self.air.frames.clear()
+        self.guest.set_tx_enabled(False)
+        for room in positions:
+            local_walk(self.guest,sid,room)
+            self.assertEqual(self.guest.play_wayfarer(sid,"search")["radio"],"saved_offline")
+        self.assertEqual(self.guest.session(sid)["view"]["pending_count"],3)
+        self.assertEqual(self.air.frames,[])
+        self.guest.set_tx_enabled(True)
+        # Neither travel nor passive previews should flush a full batch.
+        current=positions[-1]
+        x=current%16
+        move="west" if x else "east"
+        self.assertFalse(self.guest.preview_wayfarer(sid,move)["will_transmit"])
+        self.assertFalse(self.guest.preview_wayfarer(sid,"look")["will_transmit"])
+        self.assertEqual(self.guest.play_wayfarer(sid,move)["radio"],"staged")
+        self.assertEqual(self.air.frames,[])
+        self.assertTrue(self.guest.preview_wayfarer(sid,"camp")["will_transmit"])
+        self.assertEqual(self.guest.play_wayfarer(sid,"camp")["radio"],"queued")
+        self.assertEqual(sum(p.kind==Kind.ACTION for p in self.air.frames),1)
+        self.air.pump()
         self.assertEqual(self.guest.session(sid)["view"]["pending_count"],0)
 
     def test_play_while_tx_off_saves_locally_then_next_search_can_share(self):
@@ -231,9 +288,13 @@ class WayfarerRadio(unittest.TestCase):
         self.assertEqual(result["pending_count"],1)
         self.assertEqual(self.air.frames,[])
         self.guest.set_tx_enabled(True)
-        result=self.guest.play_wayfarer(sid,"search") # same room; retry queued claims
-        self.assertEqual(result["radio"],"queued")
+        result=self.guest.play_wayfarer(sid,"search") # still only staged
+        self.assertEqual(result["radio"],"staged")
         self.assertEqual(result["new_events"],0)
+        self.assertFalse(self.air.frames)
+        self.assertTrue(self.guest.preview_wayfarer(sid,"camp")["will_transmit"])
+        result=self.guest.play_wayfarer(sid,"camp")
+        self.assertEqual(result["radio"],"queued")
         self.assertEqual(result["shared_batch"]["events"],1)
         self.air.pump()
         self.assertEqual(self.guest.session(sid)["view"]["pending_count"],0)
@@ -454,8 +515,21 @@ class WayfarerWeb(unittest.TestCase):
                     "command":"play_wayfarer","session_id":sid,
                     "text":"search"}).encode())
                 self.assertEqual(status,200)
-                self.assertEqual(found["exploration"]["radio"],"queued")
-                self.assertTrue(found["exploration"]["shared_batch"]["transmitted"])
+                self.assertEqual(found["exploration"]["radio"],"staged")
+                self.assertEqual(found["exploration"]["pending_count"],1)
+                status,preview=controller.dispatch("POST","/api/command",json.dumps({
+                    "command":"preview_wayfarer","session_id":sid,"text":"search"}).encode())
+                self.assertEqual(status,200)
+                self.assertFalse(preview["preview"]["will_transmit"])
+                status,preview=controller.dispatch("POST","/api/command",json.dumps({
+                    "command":"preview_wayfarer","session_id":sid,"text":"camp"}).encode())
+                self.assertEqual(status,200)
+                self.assertTrue(preview["preview"]["will_transmit"])
+                status,camped=controller.dispatch("POST","/api/command",json.dumps({
+                    "command":"play_wayfarer","session_id":sid,"text":"camp"}).encode())
+                self.assertEqual(status,200)
+                self.assertEqual(camped["exploration"]["radio"],"queued")
+                self.assertTrue(camped["exploration"]["shared_batch"]["transmitted"])
             finally:
                 controller.close()
 
@@ -481,7 +555,10 @@ class WayfarerWeb(unittest.TestCase):
             status,play=ui.dispatch("POST","/api/command",json.dumps({
                 "command":"play_wayfarer","session_id":sid,"text":"search"}).encode())
             self.assertEqual(status,200)
-            self.assertEqual(play["exploration"]["radio"],"local")
+            # This seeded room may or may not contain a relic. Either
+            # result must remain strictly local with TX disabled.
+            self.assertEqual(play["exploration"]["radio"],
+                             "saved_offline" if play["exploration"]["pending_count"] else "local")
             self.assertEqual(air.frames,[])
             status,reply=ui.dispatch("POST","/api/command",json.dumps({
                 "command":"checkin_wayfarer","session_id":sid}).encode())
