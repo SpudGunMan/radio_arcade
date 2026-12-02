@@ -107,7 +107,7 @@ class WebController:
         result["scoreboard"] = scoreboard(session)
         result.pop("state", None)
         result.pop("last_action", None)
-        result["has_pending_action"] = result.pop("pending_action", None) is not None
+        result["has_pending_action"] = bool(result.get("has_pending_action") or result.pop("pending_action", None) is not None)
         return result
 
     def _notification_snapshot(self):
@@ -117,7 +117,10 @@ class WebController:
     def _state(self) -> dict[str, Any]:
         engine = self.engine
         catalog = [asdict(game) for game in engine.catalog()] if engine else []
-        web_game_ids = {game["game_id"] for game in catalog if "web" in game.get("clients", ("web",))}
+        # A shelved game must remain visible in *existing* matches and
+        # incoming invitations. Only the new-game catalog is filtered.
+        web_game_ids = {game.game_id for game in engine.registry.catalog()
+                        if "web" in game.clients} if engine else set()
         return {
             "notifications": self._notification_snapshot(),
             "callsign": self.settings.callsign,
@@ -140,6 +143,8 @@ class WebController:
             "identification_warning": getattr(engine, "identification_warning", None),
             "transmitting": self.transmitting,
             "last_transmission": self.last_transmission,
+            "leaderboard": engine.arcade_leaderboard(64) if engine else [],
+            "score_gossip": engine.score_gossip_status() if engine else {"status":"idle"},
             "ready": engine is not None,
             "connected": bool(engine and (
                 self.settings.transport == "practice"
@@ -558,6 +563,15 @@ class WebController:
                     return 200, self._state()
                 if method == "POST" and route == "/api/command":
                     return 200, self._command(data)
+                if method == "GET" and route == "/api/leaderboard":
+                    return 200, {"scores": self.engine.arcade_leaderboard() if self.engine else [],
+                                 "unverified": True}
+                if method == "POST" and route == "/api/leaderboard/gossip":
+                    if not self.engine or self.settings.transport == "practice":
+                        raise ValueError("Score gossip requires an active broadcast radio")
+                    return 200, {"sent": self.engine.send_score_gossip()}
+                if method == "POST" and route == "/api/leaderboard/gossip/cancel":
+                    return 200, {"cancelled": bool(self.engine and self.engine.cancel_score_gossip())}
                 if method == "GET" and route == "/api/history":
                     from .match_history import match_history
                     return 200, match_history(self.engine.sessions() if self.engine else [],self.settings.callsign,
@@ -667,7 +681,9 @@ class ArcadeRequestHandler(BaseHTTPRequestHandler):
         asset_names = {"/": "index.html", "/index.html": "index.html",
                        "/app.js": "app.js", "/style.css": "style.css",
                        "/wayfarer.css": "wayfarer.css",
-                       "/tank-teal.png": "tank-teal.png", "/tank-amber.png": "tank-amber.png"}
+                       "/tank-teal.png": "tank-teal.png", "/tank-amber.png": "tank-amber.png",
+                       "/globus-icon.png": "globus-icon.png",
+                       "/world-conquest-globus-icon.png": "world-conquest-globus-icon.png"}
         name = asset_names.get(path)
         # Explicitly permit bundled naval art (not arbitrary asset paths).
         naval_art = {p.name for p in ASSETS.glob("battleship-*.png")}

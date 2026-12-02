@@ -3,7 +3,10 @@
 import tempfile
 import unittest
 
-from radio_arcade.ragtime_tabs import (ARCADE, HEX_BOARD_TOP, HEX_GUIDE_Y, _arcade_fit, grid_action, grid_geometry, hex_geometry)
+from radio_arcade.ragtime_tabs import (ARCADE, HEX_BOARD_TOP, HEX_GUIDE_Y, _arcade_fit,
+                                       _native_wrapped_blocks, _native_chat_rows,
+                                       grid_action, grid_geometry, hex_geometry)
+from radio_arcade.game_guides import guide_for
 from radio_arcade.ragtime_integration import RagtimeArcade, fragment, MAX_FRAME
 from radio_arcade.wire import Packet, Kind, encode, encode_compact
 
@@ -11,6 +14,30 @@ try:
     from ragtime_plugin import Plugin, FakeRagtime, pair, pump
 except ImportError:
     Plugin = None
+
+
+class NativeTextWrappingTests(unittest.TestCase):
+    def test_all_builtin_guides_preserve_every_word_and_fit_native_label(self):
+        for key in ("uno", "poker", "wayfarer", "world-conquest", "open-word-tiles",
+                    "battleship-classic", "sea-warfare", "signal-siege", "scorched-earth"):
+            for i, instruction in enumerate(guide_for(key), 1):
+                with self.subTest(game=key, instruction=i):
+                    blocks=_native_wrapped_blocks(instruction, first_indent=f"{i}. ",rest_indent="   ")
+                    self.assertGreater(len(blocks),0)
+                    self.assertTrue(all(len(block.encode("utf-8"))<=180 for block in blocks))
+                    self.assertTrue(all(len(line)<=29 for block in blocks for line in block.splitlines()))
+                    # Joining blocks must not silently clip any instruction.
+                    text=" ".join(" ".join(block.splitlines()) for block in blocks)
+                    self.assertEqual(" ".join(text.split())[len(f"{i}. "):], instruction)
+
+    def test_long_chat_stays_legible_and_preserves_every_word(self):
+        message="The last transmission was delayed, but the game state is synchronized and your next turn is ready."
+        rows=_native_chat_rows([{"sender":"AG7SU","body":message}])
+        self.assertGreater(len(rows),1)
+        self.assertTrue(all(len(row["label"])<=29 for row in rows))
+        self.assertEqual(" ".join(row["label"] for row in rows),"AG7SU: "+message)
+        self.assertEqual(len({row["id"] for row in rows}),len(rows))
+        self.assertTrue(all(len(row["label"].encode("utf-8"))<=400 for row in rows))
 
 
 class GeometryTests(unittest.TestCase):
@@ -75,11 +102,20 @@ class NativeTabTests(unittest.TestCase):
         self.pb.stop()
         pump(self.a, self.b)
 
-    def _invite(self, game="tic-tac-toe"):
+    def _invite(self, game="tic-tac-toe", *, poker_hands="1"):
         self.a.control("arcade", "actions", "new")
         pump(self.a, self.b)
+        self.assertEqual(self.aa.tabs.lobby_view, "games")
+        self.assertEqual(self.a.asks, [])
+        self.a.control("arcade", "game-picker", game, "change")
+        pump(self.a, self.b)
+        self.a.control("arcade", "invite-game")
+        pump(self.a, self.b)
         self.assertEqual(len(self.a.asks), 1)
-        self.a.answer_ask({"peer": "K7ABC", "game": game})
+        values={"peer":"K7ABC"}
+        if game=="poker":
+            values.update(poker_variant="draw",poker_hands=poker_hands)
+        self.a.answer_ask(values)
         pump(self.a, self.b)
         sid = self.ab.engine.sessions()[0]["id"]
         self.assertIn("game:" + sid, self.a.tabs)
@@ -111,6 +147,171 @@ class NativeTabTests(unittest.TestCase):
             self._canvas_click(self.a, self.aa.tabs, "game:" + sid, "start")
         self.assertEqual(self.aa.engine.session(sid)["status"], "active")
         self.assertEqual(self.ab.engine.session(sid)["status"], "active")
+
+    def test_globus_geography_solo_from_scores_records_best_without_rf(self):
+        from radio_arcade.geo_challenge import GAME_ID
+        layers = self.a.globus_layers  # True SDK 1.8+ layers, not monkeypatches.
+        before=(len(self.a.sent),len(self.b.sent))
+        self.a.control("arcade","actions","scores")
+        pump(self.a,self.b)
+        self.assertIsNotNone(self.a.find_control("arcade","geo-launch"))
+        self.a.control("arcade","geo-launch")
+        pump(self.a,self.b)
+        tab="arcade:geo"
+        self.assertIn(tab,self.a.tabs)
+        self.a.control(tab,"geo-mode","dxcc","change")
+        self.a.control(tab,"geo-start")
+        pump(self.a,self.b)
+        game=self.aa.geo_challenge.game
+        self.assertEqual(game.mode,"dxcc")
+        self.assertEqual(game.phase,"question")
+        self.assertIn("arcade-geo-guess",layers)
+        self.assertTrue(self.pa.has_globus)
+        for q in game.questions:
+            self.assertTrue(self.a.globus_click(q.lat,q.lon))
+            pump(self.a,self.b)
+            self.assertEqual(game.phase,"feedback")
+            self.assertEqual(len(layers["arcade-geo-guess"]["marks"]),3)
+            self.a.control(tab,"geo-next")
+            pump(self.a,self.b)
+        self.assertEqual(game.phase,"finished")
+        self.assertEqual(game.total,1000)
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+        best=next(item for item in self.aa.engine.arcade_leaderboard()
+                  if item["game_id"]==GAME_ID)
+        self.assertEqual(best["score"],1000)
+        self.assertEqual(best["player"],"AG7SU")
+        self.assertFalse(layers)
+        self.assertEqual(self.a.errors,[])
+        self.a.control(tab,"geo-home")
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.tabs.lobby_view,"scores")
+        self.a.paint("arcade",width=900,height=580)
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+
+    def test_world_dice_roll_visible_in_native_overview_and_move_history(self):
+        from radio_arcade.games.world_geo import TERRITORIES
+        sid=self._invite("world-conquest")
+        self._accept(sid)
+        game=self.aa.engine.registry.by_id(17)
+        state=game.decode_state(self.aa.engine.session(sid)["state"])
+        a=next(i for i in range(42) if state["owner"][i]==0 and
+               any(state["owner"][j]!=0 for j in TERRITORIES[i].adjacent))
+        d=next(j for j in TERRITORIES[a].adjacent if state["owner"][j]!=0)
+        self.aa.engine.legal_action(sid,bytes((0x10,a)))
+        pump(self.a,self.b)
+        self.aa.engine.legal_action(sid,bytes((0x21,a,d,3,0)))
+        pump(self.a,self.b)
+        tab="game:"+sid
+        for station,plugin in ((self.a,self.aa),(self.b,self.ab)):
+            self.assertIsNotNone(plugin.engine.session(sid).get("last_dice"))
+            side=station.tabs[tab]["side"]
+            contents=" ".join(str(item.get("label","")) for item in side if isinstance(item,dict))
+            self.assertIn('LAST CONFIRMED DICE',contents)
+            self.assertIn('Attacker',contents)
+            self.assertIn('Defender',contents)
+            self.assertIn('R2',contents)
+            station.control(tab,"panel","moves","change")
+            pump(self.a,self.b)
+            move_side=station.tabs[tab]["side"]
+            move_text=" ".join(str(item.get("label","")) for item in move_side if isinstance(item,dict))
+            self.assertIn('CONFIRMED DICE HISTORY',move_text)
+        self.assertEqual(self.aa.engine.session(sid)['last_dice'],
+                         self.ab.engine.session(sid)['last_dice'])
+
+    def test_world_conquest_globus_button_is_optional_and_reuses_native_moves(self):
+        from radio_arcade.world_globus import REGIONS_LAYER, ARMIES_LAYER
+        sid=self._invite("world-conquest")
+        self._accept(sid)
+        tab="game:"+sid
+        button=self.a.find_control(tab,"globus")
+        self.assertIsNotNone(button)
+        self.assertTrue(button.get("enabled",True))
+        self.assertTrue(self.pa.has_globus)
+        before=(len(self.a.sent),len(self.b.sent))
+        self.assertIsNone(self.aa.world_globus.session_id)
+        self.a.control(tab,"globus")
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.world_globus.session_id,sid)
+        layers=self.a.globus_layers  # Real SDK 1.8 RPC validation.
+        self.assertIn(REGIONS_LAYER,layers)
+        self.assertIn(ARMIES_LAYER,layers)
+        self.assertEqual(self.a.errors,[])
+        self.assertIn("Back to map",self.a.find_control(tab,"globus")["label"])
+        self.a.paint(tab,width=700,height=600)
+        self.assertEqual(self.aa.tabs.hitboxes[tab]["polygons"],[])
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+        # Actual GlobusClick.mark tuple selects through existing game UI.
+        row=self.aa.engine.session(sid)
+        view=row["view"]
+        i=next(r["id"] for r in view["regions"] if r["owner"]==view["turn_seat"])
+        loc=view["regions"][i]
+        self.assertTrue(self.a.globus_click(loc["lat"],loc["lon"],
+                         mark=(REGIONS_LAYER,f"wc:r:{i}:0")))
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.tabs.world_plan[tab]["selected"],i)
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+        # Native commands still work with Globus enabled. Only Commit sends
+        # the game action; both stations advance their canonical revision.
+        def world_command(command):
+            self.a.paint(tab,width=700,height=600)
+            rect=next(r for r in self.aa.tabs.hitboxes[tab]["controls"] if r[4]==command)
+            x,y,w,h,_=rect
+            self.a.pointer(tab,"down",x+w/2,y+h/2)
+            self.a.pointer(tab,"up",x+w/2,y+h/2)
+            pump(self.a,self.b)
+        world_command("add-rest")
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+        world_command("commit")
+        self.assertEqual(self.aa.engine.session(sid)["revision"],1)
+        self.assertEqual(self.ab.engine.session(sid)["revision"],1)
+        self.assertEqual(self.aa.engine.session(sid)["view"]["phase"],"attack")
+        self.assertIn(ARMIES_LAYER,layers)
+        self.assertNotEqual((len(self.a.sent),len(self.b.sent)),before)
+        self.a.control(tab,"more","globus")
+        pump(self.a,self.b)
+        self.assertIsNone(self.aa.world_globus.session_id)
+        self.assertFalse(layers)
+        self.a.paint(tab,width=700,height=600)
+        self.assertTrue(self.aa.tabs.hitboxes[tab]["polygons"])
+        self.assertEqual(self.a.errors,[])
+        self.assertEqual(self.aa.tabs.hitboxes[tab]["kind"],"world-conquest")
+        # Unmodified canvas remains accessible after opting out.
+        self.a.paint(tab,width=700,height=600)
+        self.assertEqual(self.aa.tabs.hitboxes[tab]["kind"],"world-conquest")
+
+    def test_dots_board_draws_only_dots_and_lines_and_sends_single_edge(self):
+        sid=self._invite("dots-and-boxes")
+        self._accept(sid)
+        tab="game:"+sid
+        for width,height in ((360,355),(760,600)):
+            with self.subTest(width=width,height=height):
+                ops=self.a.paint(tab,width=width,height=height)
+                self.assertEqual(self.aa.tabs.hitboxes[tab]["kind"],"table-game")
+                self.assertEqual(len(self.aa.tabs.hitboxes[tab]["rects"]),24)
+                # One line per legal edge, a dot at each vertex; no button-like
+                # background blocks or owner numbers in the 3x3 box interiors.
+                circles=[op for op in ops if op[0]=="ellipse"]
+                self.assertEqual(len(circles),16)
+                lines=[op for op in ops if op[0]=="lines"]
+                self.assertGreaterEqual(len(lines),24)
+                self.assertIsNotNone(self.a.find_control(tab,"dots-edge"))
+                self.assertIsNotNone(self.a.find_control(tab,"dots-draw"))
+        rect=self.aa.tabs.hitboxes[tab]["rects"][0]
+        x,y,w,h,action=rect
+        self.assertEqual(action,[0])
+        self.a.pointer(tab,"down",x+w/2,y+h/2)
+        self.a.pointer(tab,"up",x+w/2,y+h/2)
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.engine.session(sid)["revision"],1)
+        self.assertEqual(self.ab.engine.session(sid)["revision"],1)
+        self.assertEqual(self.aa.tabs.hitboxes.get(tab,{}).get("kind"),"table-game")
+        # Guest takes the next turn via the native keyboard-accessible chooser.
+        self.b.control(tab,"dots-edge",1,"change")
+        self.b.control(tab,"dots-draw",None,"click")
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.engine.session(sid)["revision"],2)
+        self.assertEqual(self.ab.engine.session(sid)["revision"],2)
 
     def test_world_conquest_commands_stay_onscreen_at_small_sizes(self):
         sid=self._invite("world-conquest")
@@ -185,6 +386,50 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(self.ab.engine.session(sid)["revision"],0)
         self.assertEqual(self.a.errors,[])
 
+    def test_world_conquest_incremental_commit_and_single_roll_on_tiny_tab(self):
+        sid=self._invite("world-conquest")
+        self._accept(sid)
+        tab="game:"+sid
+        def click(command):
+            self.a.paint(tab,width=320,height=295)
+            rect=next((r for r in self.aa.tabs.hitboxes[tab]["controls"] if r[4]==command),None)
+            self.assertIsNotNone(rect,command)
+            x,y,w,h,_=rect
+            self.assertLessEqual(y+h,295)
+            self.a.pointer(tab,"down",x+w/2,y+h/2)
+            self.a.pointer(tab,"up",x+w/2,y+h/2)
+            pump(self.a,self.b)
+            self.assertEqual(self.aa.engine.session(sid)["state"],self.ab.engine.session(sid)["state"])
+        original=self.aa.engine.session(sid)["view"]["remaining"]
+        self.assertGreater(original,1)
+        click("next-owned")
+        click("add-one")
+        self.assertEqual(self.aa.engine.session(sid)["revision"],0)
+        click("commit")
+        self.assertEqual(self.aa.engine.session(sid)["revision"],1)
+        self.assertEqual(self.aa.engine.session(sid)["view"]["remaining"],original-1)
+        self.assertEqual(self.aa.engine.session(sid)["view"]["phase"],"reinforce")
+        click("next-owned")
+        click("add-rest")
+        click("commit")
+        self.assertEqual(self.aa.engine.session(sid)["revision"],2)
+        self.assertEqual(self.aa.engine.session(sid)["view"]["phase"],"attack")
+        click("next-source")
+        row=self.aa.engine.session(sid)
+        for _ in range(42):
+            source=self.aa.tabs.world_plan[tab]["source"]
+            if source is not None and any(
+                    row["view"]["regions"][i]["owner"]!=row["view"]["turn_seat"]
+                    for i in row["view"]["regions"][source]["neighbors"]):
+                break
+            click("next-source")
+        click("next-target")
+        before=self.aa.engine.session(sid)["revision"]
+        click("attack")
+        self.assertEqual(self.aa.engine.session(sid)["revision"],before+1)
+        self.assertEqual(self.aa.engine.session(sid)["view"]["phase"],"attack")
+        self.assertFalse(self.a.errors)
+
     def test_world_conquest_tiny_tab_can_play_without_visible_map(self):
         sid=self._invite("world-conquest")
         self._accept(sid)
@@ -239,6 +484,43 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(self.aa.engine.session(sid)["revision"],3)
         self.assertEqual(self.ab.engine.session(sid)["revision"],3)
         self.assertFalse(self.a.errors)
+
+    def test_uno_native_responsive_cards_and_controls_do_not_overlap(self):
+        """Compact and normal Ragtime canvas layouts are not shrunk 560px mocks."""
+        sid=self._invite("uno")
+        self._accept(sid)
+        tab="game:"+sid
+        for station,arcade in ((self.a,self.aa),(self.b,self.ab)):
+            for width,height in ((280,300),(310,340),(360,360),(390,420),
+                                 (650,560),(720,720)):
+                with self.subTest(station=station.call,width=width,height=height):
+                    ops=station.paint(tab,width=width,height=height)
+                    actions=arcade.tabs.hitboxes[tab]["rects"]
+                    # Every clickable card, page control, color picker and
+                    # draw button is actually inside the real canvas.
+                    for x,y,w,h,action in actions:
+                        self.assertGreaterEqual(x,0,(width,height,action))
+                        self.assertGreaterEqual(y,0,(width,height,action))
+                        self.assertLessEqual(x+w,width+.01,(width,height,action))
+                        self.assertLessEqual(y+h,height+.01,(width,height,action))
+                    # No invisible draw action under a playable card; users
+                    # must be able to click the intended control reliably.
+                    draw=next((r for r in actions if r[4]==("draw",255)),None)
+                    card_actions=[r for r in actions if r[4][0] in ("play","wild")]
+                    if draw is not None:
+                        for card in card_actions:
+                            self.assertTrue(card[1]+card[3]<=draw[1],
+                                            (width,height,card,draw))
+                    faces=[op for op in ops if op[0]=="text"]
+                    strings=[item[3] for item in faces]
+                    self.assertTrue(any("COLOR CLASH" in t for t in strings))
+                    self.assertTrue(any("HAND" in t for t in strings))
+                    self.assertTrue(any("DRAW PILE" in t for t in strings))
+                    self.assertTrue(any("ACTIVE COLOR" in t for t in strings))
+                    # Other players have a count and no actual card faces.
+                    self.assertTrue(any("cards" in t or "UNO!" in t for t in strings))
+        self.assertEqual(self.aa.engine.session(sid)["state"],
+                         self.ab.engine.session(sid)["state"])
 
     def test_uno_native_hidden_hand_page_draw_and_two_station_sync(self):
         sid=self._invite("uno");self._accept(sid)
@@ -308,7 +590,7 @@ class NativeTabTests(unittest.TestCase):
                 self.assertEqual(row["state"],self.ab.engine.session(sid)["state"])
 
     def test_poker_tournament_native_bets_and_two_station_convergence(self):
-        sid=self._invite("poker");self._accept(sid);tab="game:"+sid
+        sid=self._invite("poker",poker_hands="5");self._accept(sid);tab="game:"+sid
         def click(fake,arcade,action,width=700,height=560):
             fake.paint(tab,width=width,height=height)
             rect=next(r for r in arcade.tabs.hitboxes[tab]["rects"] if r[4]==action)
@@ -318,8 +600,10 @@ class NativeTabTests(unittest.TestCase):
             fake.pointer(tab,"up",x+w/2,y+h/2)
             pump(self.a,self.b)
             self.assertEqual(self.aa.engine.session(sid)["state"],self.ab.engine.session(sid)["state"])
-        click(self.a,self.aa,("option",32),width=360,height=360)
+        # The new game picker configures five tournament hands before inviting;
+        # there is no longer a separate in-game 'start tournament' action.
         self.assertEqual(len(self.aa.engine.session(sid)["state"]),77)
+        self.assertEqual(self.aa.engine.session(sid)["view"]["poker"]["phase"],"prebet")
         click(self.a,self.aa,("option",51),width=360,height=360)
         click(self.b,self.ab,("option",48),width=360,height=360)
         click(self.a,self.aa,("stand",0))
@@ -785,16 +1069,66 @@ class NativeTabTests(unittest.TestCase):
         self.assertIn("game:" + sid, self.b.tabs)
         self.assertEqual(self.b.errors, [])
 
-    def test_new_game_form_explains_inviting_and_never_promises_solo_play(self):
+    def test_new_game_uses_compact_dropdown_and_peer_only_invitation_form(self):
         self.a.control("arcade", "actions", "new")
         pump(self.a, self.b)
-        form = self.a.asks[-1]
-        self.assertEqual(form.params["ok"], "Start or invite")
+        self.assertEqual(self.aa.tabs.lobby_view, "games")
+        self.assertEqual(self.a.asks, [])  # no form with dozens of radio buttons
+        picker=self.a.find_control("arcade", "game-picker")
+        self.assertEqual(picker["kind"],"choice")
+        self.assertEqual({o["value"] for o in picker["options"]},
+                         {g.key for g in self.aa.tabs._catalog()})
+        self.a.control("arcade", "invite-game")
+        pump(self.a, self.b)
+        form=self.a.asks[-1]
+        self.assertEqual(form.params["ok"], "Send invitation")
         self.assertEqual(form.field("peer")["label"], "Friend's callsign")
-        self.assertIn("accept from chat", form.text)
+        self.assertIsNone(form.field("game"))
+        self.assertIn("from chat",form.text)
         self.a.answer_ask(None)
         pump(self.a, self.b)
         self.assertFalse(self.a.sent)
+
+    def test_browser_open_action_routes_to_same_session_without_transmission(self):
+        from unittest.mock import patch
+        sid=self._invite("open-word-tiles")
+        self._accept(sid)
+        tab="game:"+sid
+        before=(len(self.a.sent),len(self.b.sent))
+        with patch.object(self.aa,"open_web_window",return_value=True) as opened:
+            self.a.control("arcade","actions","web")
+            pump(self.a,self.b)
+            opened.assert_called_with(None)
+            self.a.control(tab,"more","web")
+            pump(self.a,self.b)
+            opened.assert_called_with(sid)
+            self._canvas_click(self.a,self.aa.tabs,tab,"web",width=620,height=560)
+            opened.assert_called_with(sid)
+            # A second visible button in nonnative summary opens the web view.
+            self.a.paint(tab,width=620,height=560)
+            self.assertIn("web", [hit["id"] for hit in self.aa.tabs.action_hitboxes[tab]])
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+        self.assertEqual(self.a.tabs["arcade"]["toolbar"][0]["id"],"actions")
+        self.assertIn("web",[item["id"] for item in self.a.find_control("arcade","actions")["items"]
+                      if item.get("id")])
+
+    def test_bridge_browser_uses_existing_loopback_server_and_validates_game(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        sid=self._invite()
+        self.aa.enable_web=True
+        self.aa.server=SimpleNamespace(server_port=54321)
+        try:
+            with patch("radio_arcade.ragtime_integration.webbrowser.open",return_value=True) as browser:
+                self.assertTrue(self.aa.open_web_window(sid))
+                browser.assert_called_once_with("http://127.0.0.1:54321/?session="+sid)
+                self.assertTrue(self.aa.open_web_window())
+                self.assertEqual(browser.call_args.args[0],"http://127.0.0.1:54321/")
+                self.assertFalse(self.aa.open_web_window("0000000000000000"))
+                self.assertEqual(browser.call_count,2)
+        finally:
+            self.aa.server=None
+            self.aa.enable_web=False
 
     def test_specialized_full_game_handoff_selects_requested_match(self):
         self.a.invoke_menu("game:open-word-tiles", "K7ABC")
@@ -897,7 +1231,7 @@ class NativeTabTests(unittest.TestCase):
         invite_menu = next(item for item in self.a.menu if item["id"] == "invite")
         menu_games = {item["id"] for item in invite_menu["items"]}
         self.assertIn("game:hexxagon", menu_games)
-        self.assertIn("game:signal-siege", menu_games)
+        self.assertNotIn("game:signal-siege", menu_games)
         self.assertIn("game:sea-warfare", menu_games)
         self.assertIsNotNone(layout.get("canvas"))
         self.assertEqual(self.a.find_control("arcade", "filter")["kind"], "choice")
@@ -922,8 +1256,129 @@ class NativeTabTests(unittest.TestCase):
         pump(self.a, self.b)
         game_table = self.a.find_control("arcade", "games")
         self.assertEqual(game_table["kind"], "table")
-        self.assertIn("signal-siege", [r["id"] for r in game_table["rows"]])
+        self.assertNotIn("signal-siege", [r["id"] for r in game_table["rows"]])
         self.assertIn("hexxagon", [r["id"] for r in game_table["rows"]])
+
+    def test_score_gossip_countdown_cancellation_visible_in_lobby_and_game(self):
+        from unittest.mock import patch
+        sid=self._invite()
+        self._accept(sid)
+        before=len(self.a.sent)
+        with patch.object(self.aa.engine,"score_gossip_status",return_value={
+                "status":"countdown","session_id":sid,"seconds_remaining":24}), \
+             patch.object(self.aa.engine,"cancel_score_gossip",return_value=True) as cancel:
+            self.aa.tabs.changed()
+            pump(self.a,self.b)
+            self.assertIsNotNone(self.a.find_control("arcade","cancel-score-gossip"))
+            tab="game:"+sid
+            self.assertIsNotNone(self.a.find_control(tab,"cancel-score-gossip"))
+            self.assertIn("Score gossip in 24s",self.a.tabs[tab]["status"])
+            self.a.control(tab,"cancel-score-gossip")
+            pump(self.a,self.b)
+            cancel.assert_called_once_with()
+        self.assertEqual(len(self.a.sent),before)
+
+    def test_actions_anchor_and_library_callout_reach_every_new_game(self):
+        # The old toolbar placed Actions after a stretch on the right, but
+        # the native popup opened to the left across the full toolbar.
+        layout=self.a.tabs["arcade"]
+        self.assertEqual(layout["toolbar"][0]["id"],"actions")
+        self.assertEqual(layout["toolbar"][1]["id"],"filter")
+        self.assertEqual(self.aa.tabs.lobby_view,"tables")
+        before=len(self.a.sent)
+        self._canvas_click(self.a,self.aa.tabs,"arcade","library",width=900,height=620)
+        self.assertEqual(self.aa.tabs.lobby_view,"games")
+        games=self.a.find_control("arcade","games")
+        self.assertIsNotNone(games)
+        names={r["id"] for r in games["rows"]}
+        self.assertTrue({"dots-and-boxes","uno","poker","world-conquest","wayfarer"} <= names)
+        self.assertEqual(names,{game.key for game in self.aa.tabs._catalog()})
+        self.assertEqual(len(self.a.sent),before)  # browsing is local UI
+        # On-screen paging exposes the games absent from the original six cards.
+        self.a.paint("arcade",width=900,height=620)
+        self.assertIn("library-next",[r["id"] for r in self.aa.tabs.action_hitboxes["arcade"]])
+        self._canvas_click(self.a,self.aa.tabs,"arcade","library-next",width=900,height=620)
+        self.assertGreater(self.aa.tabs.library_page,0)
+        self.a.paint("arcade",width=900,height=620)
+        visible={r[4] for r in self.aa.tabs.home_hitboxes["arcade"]}
+        self.assertIn("wayfarer",visible)
+        self.assertEqual(len(self.a.sent),before)
+        x,y,w,h,_=next(r for r in self.aa.tabs.home_hitboxes["arcade"] if r[4]=="wayfarer")
+        self.a.pointer("arcade","down",x+w/2,y+h/2)
+        pump(self.a,self.b)
+        self.assertEqual(len(self.a.asks),1)  # Wayfarer invite can be configured
+        self.assertEqual(len(self.a.sent),before)
+        self.a.cancel_ask()
+        pump(self.a,self.b)
+        self._canvas_click(self.a,self.aa.tabs,"arcade","library-back",width=900,height=620)
+        self.assertEqual(self.aa.tabs.lobby_view,"tables")
+        self.a.control("arcade","actions","games")
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.tabs.lobby_view,"games")
+        self.assertEqual(len(self.a.sent),before)
+
+    def test_more_games_link_is_clickable_in_short_tabs_and_exposes_every_game(self):
+        """No dead callout when preview cards fill the remaining canvas height."""
+        catalog={g.key for g in self.aa.tabs._catalog()}
+        before=(len(self.a.sent),len(self.b.sent))
+        for width,height in ((900,560),(530,520),(360,460)):
+            with self.subTest(width=width,height=height):
+                self.aa.tabs.lobby_view="tables"
+                self.aa.tabs._layout("arcade",self.aa.tabs._lobby_layout())
+                pump(self.a,self.b)
+                self.a.paint("arcade",width=width,height=height)
+                more=next((hit for hit in self.aa.tabs.action_hitboxes["arcade"]
+                           if hit["id"]=="library"),None)
+                self.assertIsNotNone(more)
+                x,y,w,h=more["rect"]
+                self.assertLessEqual(y+h,height)
+                self.a.pointer("arcade","down",x+w/2,y+h/2)
+                self.a.pointer("arcade","up",x+w/2,y+h/2)
+                pump(self.a,self.b)
+                self.assertEqual(self.aa.tabs.lobby_view,"games")
+                table=self.a.find_control("arcade","games")
+                picker=self.a.find_control("arcade","game-picker")
+                self.assertEqual(table["kind"],"table")
+                self.assertEqual(picker["kind"],"choice")
+                self.assertEqual({r["id"] for r in table["rows"]},catalog)
+                self.assertEqual({o["value"] for o in picker["options"]},catalog)
+                self.assertEqual(self.a.asks,[])
+                self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+
+    def test_game_library_rows_and_dropdown_launch_selected_game_without_radio_list(self):
+        self.a.control("arcade","actions","new")
+        pump(self.a,self.b)
+        catalog={g.key for g in self.aa.tabs._catalog()}
+        picker=self.a.find_control("arcade","game-picker")
+        self.assertEqual({o["value"] for o in picker["options"]},catalog)
+        before=(len(self.a.sent),len(self.b.sent))
+        # This once vanished into the other 'games' branch of the dispatcher.
+        self.a.control("arcade","games","world-conquest","select")
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.tabs.selected_game,"world-conquest")
+        self.assertEqual(self.a.find_control("arcade","game-picker")["value"],"world-conquest")
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+        self.a.control("arcade","invite-game")
+        pump(self.a,self.b)
+        self.assertEqual(len(self.a.asks),1)
+        question=self.a.asks[-1]
+        self.assertIsNone(question.field("game"))
+        self.assertIsNotNone(question.field("world_rules"))
+        self.a.cancel_ask()
+        pump(self.a,self.b)
+        # The combobox changes game without opening a dialog or sending RF.
+        self.a.control("arcade","game-picker","poker","change")
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.tabs.selected_game,"poker")
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+        self.a.control("arcade","invite-game")
+        pump(self.a,self.b)
+        self.assertIsNone(self.a.asks[-1].field("game"))
+        self.assertIsNotNone(self.a.asks[-1].field("poker_variant"))
+        self.a.answer_ask({"peer":"K7ABC","poker_variant":"holdem","poker_hands":"5"})
+        pump(self.a,self.b)
+        self.assertEqual(self.ab.engine.sessions()[0]["game_id"],16)
+        self.assertNotEqual((len(self.a.sent),len(self.b.sent)),before)
 
     def test_lobby_counters_open_matching_game_lists_without_transmitting(self):
         first = self._invite()
@@ -1217,7 +1672,12 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(self.a.errors, [])
 
     def test_native_signal_siege_card_controls(self):
-        sid = self._invite("signal-siege")
+        # Retained for existing matches and future development, despite
+        # being hidden from the new-game picker.
+        sid = self.aa.engine.create_game("signal-siege", peer="K7ABC")
+        pump(self.a, self.b)
+        self.aa.tabs.show_game(sid)
+        pump(self.a, self.b)
         self._accept(sid)
         tab = "game:" + sid
         ops = self.a.paint(tab, width=820, height=560)
@@ -1242,6 +1702,14 @@ class NativeTabTests(unittest.TestCase):
         pump(self.a, self.b)
         self.assertEqual(self.a.find_control(tab, "move-history")["kind"], "table")
         self.assertEqual(len(self.a.find_control(tab, "move-history")["rows"]), 1)
+        before=len(self.a.sent)
+        self.a.control(tab, "move-history", "1", "pick")
+        pump(self.a, self.b)
+        self.assertEqual(self.aa.tabs.selected_move_revisions[tab],1)
+        self.assertEqual(len(self.a.sent),before)
+        descriptions=[c["label"] for c in self.a.tabs[tab]["side"] if c["kind"]=="label"]
+        self.assertIn("FULL MOVE DESCRIPTION",descriptions)
+        self.assertTrue(any("AG7SU" in part for part in descriptions))
         self.a.control(tab, "chat-input", "hello panel", "change")
         pump(self.a, self.b)
         self.a.control(tab, "send-chat")
@@ -1251,7 +1719,11 @@ class NativeTabTests(unittest.TestCase):
         self.assertIsNotNone(self.a.find_control(tab, "chat-history"))
         self.a.control(tab, "panel", "guide")
         pump(self.a, self.b)
-        self.assertIsNotNone(self.a.find_control(tab, "game-guide"))
+        self.assertIsNone(self.a.find_control(tab, "game-guide"))  # single-line list replaced
+        labels = [c["label"] for c in self.a.tabs[tab]["side"] if c["kind"] == "label"]
+        self.assertIn("HOW TO PLAY", labels)
+        self.assertTrue(any("1. " in part for part in labels))
+        self.assertTrue(all(len(part.encode("utf-8")) <= 200 for part in labels))
         self.a.control(tab, "panel", "overview")
         pump(self.a, self.b)
         self.assertEqual(self.a.find_control(tab, "players")["kind"], "table")
@@ -1296,12 +1768,11 @@ class NativeTabTests(unittest.TestCase):
         panel = self.a.find_control(tab, "panel")
         self.assertNotIn("Chat (1)", [option["label"] for option in panel["options"]])
         history = self.a.find_control(tab, "chat-history")
-        self.assertTrue(
-            any(
-                "A message while chat is open" in row["label"]
-                for row in history["rows"]
-            )
-        )
+        # A native wxListBox cannot word-wrap. The message is now split over
+        # multiple short visible rows rather than clipped to one long row.
+        self.assertIn("A message while chat is open",
+                      " ".join(row["label"] for row in history["rows"]))
+        self.assertTrue(all(len(row["label"]) <= 29 for row in history["rows"]))
 
     def test_new_game_cta_hover_keyboard_and_release_outside(self):
         ops = self.a.paint("arcade", width=620, height=560)
@@ -1325,7 +1796,12 @@ class NativeTabTests(unittest.TestCase):
         # Enter activates it, while Tab now cycles into the new stat filters.
         self.a.key("arcade", "Enter")
         pump(self.a, self.b)
-        self.assertEqual(len(self.a.asks), 1)
+        self.assertEqual(self.aa.tabs.lobby_view,"games")
+        self.assertEqual(self.a.asks,[])  # navigation never sends or pops a radio list
+        self.assertIsNotNone(self.a.find_control("arcade","game-picker"))
+        self.a.control("arcade","invite-game")
+        pump(self.a,self.b)
+        self.assertEqual(len(self.a.asks),1)
         self.a.cancel_ask()
         pump(self.a, self.b)
         self.assertEqual(len(self.a.sent), before)
@@ -1525,6 +2001,9 @@ class NativeTabTests(unittest.TestCase):
 
     def test_cancel_new_game_form_does_not_transmit(self):
         self.a.control("arcade", "actions", "new")
+        pump(self.a, self.b)
+        self.assertEqual(self.a.asks, [])
+        self.a.control("arcade", "invite-game")
         pump(self.a, self.b)
         self.a.cancel_ask()
         pump(self.a, self.b)

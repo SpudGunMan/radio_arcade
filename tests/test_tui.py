@@ -36,6 +36,33 @@ class TuiScenarios(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(caller.sessions()[0]["status"], "invited")
             caller.close()
 
+    async def test_dots_board_is_clean_and_keyboard_playable(self):
+        from textual.widgets import Select,Static
+        from radio_arcade.settings import Settings
+        from radio_arcade.tui import ArcadeTUI,dots_ascii_board
+        from radio_arcade.games.table_games import DotsGame
+        game=DotsGame()
+        players=("AG7SU","ARCADE-AI")
+        start=dots_ascii_board(game.view_model(game.new_state(players),players))
+        self.assertEqual(str(start).count("●"),16)
+        self.assertEqual(len(str(start).splitlines()),7)
+        self.assertEqual(str(start).splitlines()[0],"●───●───●───●")
+        with tempfile.TemporaryDirectory() as folder,patch.dict(os.environ,{"RADIO_ARCADE_HOME":folder}):
+            app=ArcadeTUI(Settings(callsign="AG7SU",transport="practice"))
+            async with app.run_test(size=(110,55)) as pilot:
+                await pilot.pause(.25)
+                sid=app.engine.create_game("dots-and-boxes")
+                app.selected_id=sid
+                await app._show_session(sid)
+                self.assertEqual(len(app.query(".dots-board")),1)
+                self.assertIn("●───●",app.query_one(".dots-board",Static).render().plain)
+                self.assertIsNotNone(app.query_one("#dots-edge",Select))
+                app.query_one("#dots-edge",Select).value=0
+                app.query_one("#dots-draw").press()
+                await pilot.pause(.4)
+                self.assertGreater(app.engine.session(sid)["revision"],0)
+                self.assertEqual(len(app.query(".dots-board")),1)
+
     async def test_hexxagon_board_move(self):
         from radio_arcade.settings import Settings
         from radio_arcade.tui import ArcadeTUI

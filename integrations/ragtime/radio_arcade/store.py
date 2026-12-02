@@ -91,6 +91,29 @@ class SessionStore:
                 CREATE TABLE IF NOT EXISTS private_game_data(
                     session TEXT PRIMARY KEY, data TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS arcade_score_results(
+                    session TEXT NOT NULL, player TEXT NOT NULL,
+                    game_id INTEGER NOT NULL, points INTEGER NOT NULL,
+                    PRIMARY KEY(session,player)
+                );
+                CREATE TABLE IF NOT EXISTS arcade_high_scores(
+                    player TEXT NOT NULL, game_id INTEGER NOT NULL,
+                    score INTEGER NOT NULL, source TEXT NOT NULL,
+                    updated REAL NOT NULL,
+                    PRIMARY KEY(player,game_id)
+                );
+                CREATE TABLE IF NOT EXISTS arcade_performance_results(
+                    session TEXT NOT NULL, player TEXT NOT NULL,
+                    game_id INTEGER NOT NULL, score INTEGER NOT NULL,
+                    metrics TEXT NOT NULL,
+                    PRIMARY KEY(session,player)
+                );
+                CREATE TABLE IF NOT EXISTS arcade_personal_bests(
+                    player TEXT NOT NULL, game_id INTEGER NOT NULL,
+                    score INTEGER NOT NULL, source TEXT NOT NULL,
+                    updated REAL NOT NULL, metrics TEXT NOT NULL DEFAULT '{}',
+                    PRIMARY KEY(player,game_id)
+                );
                 CREATE TABLE IF NOT EXISTS wayfarer_local(
                     session TEXT NOT NULL, actor TEXT NOT NULL,
                     position INTEGER NOT NULL DEFAULT 0,
@@ -120,6 +143,142 @@ class SessionStore:
                 self.db.execute("ALTER TABLE sessions ADD COLUMN sync_at REAL NOT NULL DEFAULT 0")
             if "sync_requested_at" not in columns:
                 self.db.execute("ALTER TABLE sessions ADD COLUMN sync_requested_at REAL NOT NULL DEFAULT 0")
+
+    def record_arcade_result(self, session: str, game_id: int, awards: dict[str, int],
+                             *, performance: dict[str,dict] | None = None) -> int:
+        """Each completed table contributes once per participant, even after restart."""
+        from .score_gossip import MAX_POINTS
+        inserted = 0
+        with self._lock, self.db:
+            for player, points in awards.items():
+                if performance and player in performance:
+                    record=performance[player]
+                    points_now=int(record["score"])
+                    if not 0 <= points_now <= 1000:raise ValueError("invalid performance points")
+                    self.db.execute("INSERT OR IGNORE INTO arcade_performance_results VALUES (?,?,?,?,?)",
+                                    (session,player,game_id,points_now,json.dumps(record,sort_keys=True)))
+                    current_best=self.db.execute(
+                        "SELECT score,source FROM arcade_personal_bests WHERE player=? AND game_id=?",
+                        (player,game_id)).fetchone()
+                    if (current_best is None or points_now>current_best["score"] or
+                        (points_now==current_best["score"] and current_best["source"]=="gossip")):
+                        self.db.execute("""INSERT INTO arcade_personal_bests VALUES(?,?,?,?,?,?)
+                           ON CONFLICT(player,game_id) DO UPDATE SET score=excluded.score,
+                           source=excluded.source,updated=excluded.updated,metrics=excluded.metrics""",
+                           (player,game_id,points_now,"witnessed",time.time(),json.dumps(record,sort_keys=True)))
+                cur = self.db.execute("INSERT OR IGNORE INTO arcade_score_results VALUES(?,?,?,?)",
+                                      (session, player, game_id, points))
+                if not cur.rowcount:
+                    continue
+                inserted += 1
+                score = min(MAX_POINTS, self.db.execute(
+                    "SELECT COALESCE(SUM(points),0) FROM arcade_score_results WHERE player=? AND game_id=?",
+                    (player,game_id)).fetchone()[0])
+                current = self.db.execute("SELECT score,source FROM arcade_high_scores WHERE player=? AND game_id=?",
+                                          (player,game_id)).fetchone()
+                if current is None or score > current["score"] or (score == current["score"] and current["source"] == "gossip"):
+                    self.db.execute("""INSERT INTO arcade_high_scores VALUES(?,?,?,?,?)
+                      ON CONFLICT(player,game_id) DO UPDATE SET score=excluded.score,
+                      source=excluded.source,updated=excluded.updated""",
+                      (player,game_id,score,"witnessed",time.time()))
+        return inserted
+
+    def hear_arcade_scores(self, player: str, entries: list[tuple[int,int]], *, version=1) -> int:
+        """Unverified claims never decrease a previously stored score."""
+        added=0
+        with self._lock,self.db:
+            if version not in (1,2):raise ValueError("unsupported score gossip version")
+            for game_id,score in entries:
+                if version==2:
+                    if not 1<=score<=1000:raise ValueError("invalid best-run points")
+                    current=self.db.execute(
+                        "SELECT score FROM arcade_personal_bests WHERE player=? AND game_id=?",
+                        (player,game_id)).fetchone()
+                    if current is None or score>current["score"]:
+                        self.db.execute("""INSERT INTO arcade_personal_bests VALUES (?,?,?,?,?,?)
+                            ON CONFLICT(player,game_id) DO UPDATE SET score=excluded.score,
+                              source=excluded.source,updated=excluded.updated,metrics=excluded.metrics""",
+                            (player,game_id,score,"gossip",time.time(),"{}"))
+                        added+=1
+                    continue
+                current = self.db.execute("SELECT score FROM arcade_high_scores WHERE player=? AND game_id=?",
+                                          (player,game_id)).fetchone()
+                if current is None or score > current["score"]:
+                    self.db.execute("""INSERT INTO arcade_high_scores VALUES(?,?,?,?,?)
+                      ON CONFLICT(player,game_id) DO UPDATE SET score=excluded.score,
+                      source=excluded.source,updated=excluded.updated""",
+                      (player,game_id,score,"gossip",time.time()))
+                    added+=1
+        return added
+
+    def arcade_leaderboard(self, limit: int=100) -> list[dict]:
+        """Performance bests first, with legacy career totals clearly labeled.
+
+        Never pretend a legacy cumulative 50,000 and a new 900-point single
+        match are the same metric. Retain old installations and gossip intact.
+        """
+        with self._lock:
+            best=self.db.execute("""SELECT player,game_id,score,source,updated,metrics
+                FROM arcade_personal_bests ORDER BY score DESC,player,game_id LIMIT ?""",
+                (min(max(limit,1),500),)).fetchall()
+            rows=[{**dict(r),"metrics":json.loads(r["metrics"]),"scoring_version":2} for r in best]
+            remaining=max(0,limit-len(rows))
+            if remaining:
+                legacy=self.db.execute("""SELECT player,game_id,score,source,updated FROM arcade_high_scores
+                    WHERE NOT EXISTS(SELECT 1 FROM arcade_personal_bests b
+                        WHERE b.player=arcade_high_scores.player AND b.game_id=arcade_high_scores.game_id)
+                    ORDER BY score DESC,player,game_id LIMIT ?""",(remaining,)).fetchall()
+                rows.extend([{**dict(r),"scoring_version":1,"metrics":{}} for r in legacy])
+        return rows[:limit]
+
+    def has_arcade_outgoing(self) -> bool:
+        """Read-only; checking gossip eligibility must not consume retries."""
+        with self._lock:
+            return self.db.execute(f"SELECT EXISTS(SELECT 1 FROM outbox WHERE attempts < {self._retry_limit_sql()})").fetchone()[0] != 0
+
+    def arcade_gossip_origins(self) -> list[str]:
+        with self._lock:
+            rows=self.db.execute("""SELECT player FROM arcade_personal_bests
+                UNION SELECT player FROM arcade_high_scores ORDER BY player""").fetchall()
+        return [row[0] for row in rows]
+
+    def arcade_solo_bests_for(self, player: str, *, solo_game_ids=()) -> list[tuple[int,int]]:
+        """Only this station's locally witnessed single-player best results.
+
+        A solo run can live outside the normal game registry (e.g., Globus
+        Geography) or inside a registered game with a 1-player session.
+        Gossip rumors are NEVER reattributed as a local solo result.
+        """
+        fixed_ids=set(solo_game_ids)
+        with self._lock:
+            rows=self.db.execute("""SELECT game_id,score,metrics FROM arcade_personal_bests
+                WHERE player=? AND source='witnessed' ORDER BY game_id""",(player,)).fetchall()
+        result=[]
+        for row in rows:
+            try:meta=json.loads(row["metrics"])
+            except (ValueError,TypeError):meta={}
+            if (isinstance(meta,dict) and
+                    (meta.get("result")=="solo" or meta.get("solo") is True or
+                     row["game_id"] in fixed_ids) and
+                    1<=int(row["score"])<=1000):
+                result.append((int(row["game_id"]),int(row["score"])))
+        return result
+
+    def arcade_top_for(self, player: str, limit: int=4) -> list[tuple[int,int]]:
+        return self.arcade_gossip_top_for(player,limit)[0]
+
+    def arcade_gossip_top_for(self,player: str,limit=4,*,exclude_game_ids=()):
+        """Ordinary postcard contents; excluded solo games go in the annex."""
+        excluded=set(exclude_game_ids)
+        with self._lock:
+            rows=self.db.execute("""SELECT game_id,score FROM arcade_personal_bests
+                WHERE player=? ORDER BY score DESC,game_id""",(player,)).fetchall()
+            version=2
+            if not rows:
+                rows=self.db.execute("""SELECT game_id,score FROM arcade_high_scores
+                    WHERE player=? ORDER BY score DESC,game_id""",(player,)).fetchall()
+                version=1
+        return [(int(r[0]),int(r[1])) for r in rows if r[0] not in excluded][:min(limit,4)],version
 
     def load_wayfarer_local(self, session: str, actor: str) -> dict[str, Any]:
         with self._lock:

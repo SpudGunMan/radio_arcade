@@ -10,6 +10,135 @@ from unittest.mock import patch
 
 @unittest.skipUnless(importlib.util.find_spec("PySide6"), "install the desktop extra")
 class DesktopScenarios(unittest.TestCase):
+    def test_world_conquest_native_scoreboard_and_rf_track_match_web(self):
+        """Visible scores plus radio phase bar at normal and compact widths."""
+        os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
+        from pathlib import Path
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication,QLabel
+        from radio_arcade.desktop import ArcadeWindow
+        from radio_arcade.practice import PracticeService
+        from radio_arcade.presentation import scoreboard
+        from radio_arcade.settings import Settings
+        app=QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,{"RADIO_ARCADE_HOME":tmp}):
+            with patch("radio_arcade.desktop.QSettings",
+                    side_effect=lambda _org,_app: QSettings(str(Path(tmp)/"ui.ini"),QSettings.Format.IniFormat)):
+                engine=PracticeService("AG7SU")
+                window=ArcadeWindow(Settings(callsign="AG7SU",transport="practice"))
+                window._service_ready(engine)
+                sid=engine.create_game("world-conquest")
+                window.selected_id=sid
+                window.show()
+                try:
+                    snapshot=scoreboard(engine.session(sid))
+                    self.assertTrue(all(row.get("detail","").endswith(" armies") for row in snapshot["entries"]))
+                    for width,height in ((1320,880),(780,700),(390,610)):
+                        with self.subTest(width=width):
+                            window.resize(width,height)
+                            window._update_compact_layout()
+                            if window.layout_stack.currentWidget() is window.compact_tabs:
+                                window.compact_tabs.setCurrentIndex(1)
+                            window._board_signature=None
+                            window._show_session(sid)
+                            app.processEvents()
+                            self.assertTrue(window.global_scores_button.isVisible())
+                            self.assertLessEqual(window.global_scores_button.geometry().right(),window.top_frame.width()+2)
+                            self.assertTrue(window.tx_phase_label.isVisible())
+                            self.assertTrue(window.tx_phase_progress.isVisible())
+                            self.assertGreaterEqual(window.tx_phase_progress.height(),12)
+                            self.assertEqual(window.tx_phase_label.text(),"Local · no RF")
+                            self.assertTrue(window.scoreboard_host.isVisible() or window.scoreboard_compact.isVisible())
+                            if width>=950:
+                                labels=[label.text() for label in window.scoreboard_host.findChildren(QLabel)]
+                                self.assertIn("SCOREBOARD  /  LIVE",labels)
+                                self.assertIn("42 armies",labels)
+                            else:
+                                self.assertIn("REGIONS /",window.scoreboard_compact.text())
+                                self.assertIn("armies",window.scoreboard_compact.text())
+                    # No fabricated RF percentage: busy is indeterminate.
+                    window.settings=Settings(callsign="AG7SU",transport="broadcast",tx_enabled=True)
+                    window._tx_in_handoff=True
+                    window._refresh_tx_phase()
+                    self.assertEqual((window.tx_phase_progress.minimum(),window.tx_phase_progress.maximum()),(0,0))
+                    self.assertIn("Submitting",window.tx_phase_label.text())
+                finally:
+                    window.close();engine.close();app.processEvents()
+
+    def test_manual_compact_table_header_forces_vertical_breakpoint_and_persists(self):
+        """Collapse scoreboard chrome at a large resolution without resizing."""
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from pathlib import Path
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication
+        from radio_arcade.desktop import ArcadeWindow
+        from radio_arcade.practice import PracticeService
+        from radio_arcade.settings import Settings
+        app=QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"RADIO_ARCADE_HOME":tmp}):
+            path=str(Path(tmp)/"ui.ini")
+            with patch("radio_arcade.desktop.QSettings",
+                       side_effect=lambda _org,_app: QSettings(path,QSettings.Format.IniFormat)):
+                engine=PracticeService("N0TEST")
+                window=ArcadeWindow(Settings(callsign="N0TEST",transport="practice"))
+                window._service_ready(engine)
+                sid=engine.create_game("tic-tac-toe")
+                window.selected_id=sid
+                window.show();window.resize(1320,950)
+                window._show_session(sid);app.processEvents()
+                try:
+                    self.assertFalse(window.table_info_toggle.isChecked())
+                    self.assertTrue(window.scoreboard_host.isVisible())
+                    self.assertFalse(window.scoreboard_compact.isVisible())
+                    self.assertTrue(window.game_subtitle.isVisible())
+                    height_before=window.board_scroll.viewport().height()
+                    window.table_info_toggle.click();app.processEvents()
+                    self.assertTrue(window._table_info_compact)
+                    self.assertEqual(window.table_info_toggle.text(),"▾ Details")
+                    self.assertTrue(window.scoreboard_compact.isVisible())
+                    self.assertFalse(window.scoreboard_host.isVisible())
+                    self.assertFalse(window.game_subtitle.isVisible())
+                    self.assertGreater(window.board_scroll.viewport().height(),height_before)
+                    self.assertTrue(window.table_menu_button.isVisible())
+                    self.assertTrue(window.turn_badge.isVisible())
+                finally:
+                    window.close();app.processEvents()
+                restored=ArcadeWindow(Settings(callsign="N0TEST",transport="practice"))
+                try:
+                    self.assertTrue(restored.table_info_toggle.isChecked())
+                    restored.show();app.processEvents()
+                    restored.table_info_toggle.click();app.processEvents()
+                    self.assertFalse(restored._table_info_compact)
+                finally:
+                    restored.close();engine.close();app.processEvents()
+
+    def test_score_gossip_countdown_can_be_cancelled_in_global_tx_strip(self):
+        os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
+        from PySide6.QtWidgets import QApplication
+        from radio_arcade.desktop import ArcadeWindow
+        from radio_arcade.practice import PracticeService
+        from radio_arcade.settings import Settings
+        app=QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"RADIO_ARCADE_HOME":tmp}):
+            engine=PracticeService("AG7SU")
+            window=ArcadeWindow(Settings(callsign="AG7SU",transport="practice"))
+            window._service_ready(engine)
+            window.show();app.processEvents()
+            try:
+                with patch.object(engine,"score_gossip_status",return_value={
+                        "status":"countdown","seconds_remaining":26}), \
+                     patch.object(engine,"cancel_score_gossip",return_value=True) as cancel:
+                    window._refresh_tx_phase();app.processEvents()
+                    self.assertTrue(window.gossip_cancel_button.isVisible())
+                    self.assertIn("26s",window.gossip_countdown_label.text())
+                    self.assertTrue(window._gossip_ui_timer.isActive())
+                    window.gossip_cancel_button.click()
+                    cancel.assert_called_once_with()
+                window._refresh_tx_phase()
+                self.assertFalse(window._gossip_ui_timer.isActive())
+            finally:
+                window.close();engine.close();app.processEvents()
+
     def test_compact_cq_request_can_be_answered(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from pathlib import Path

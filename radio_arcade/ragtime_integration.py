@@ -172,6 +172,19 @@ class RagtimeTransport:
         except OSError:
             pass
 
+    def arcade_queue_idle(self):
+        """Require Ragtime's broadcast-ready signal, not just an empty App queue.
+
+        This honours channel holds and host-down state. Ragtime still arbitrates
+        actual RF activity and airtime budgets after the App request arrives.
+        """
+        link=self.plugin.transport
+        if link is None or not link.broadcast_ready or not link.host_up:
+            return False
+        with self._lock:
+            return (not self._waiting and self._active is None
+                    and self._pending_cq is None and not self._stopped)
+
     def send(self, frame: bytes) -> None:
         frame = bytes(frame)
         if not frame or len(frame) > MAX_FRAME:
@@ -723,6 +736,10 @@ class RagtimeArcade:
         self._station_menus = {}
         from .ragtime_tabs import NativeArcadeTabs
         self.tabs = NativeArcadeTabs(plugin, self)
+        from .world_globus import WorldGlobus
+        self.world_globus = WorldGlobus(plugin, self)
+        from .geo_challenge_ragtime import GeoChallengeRagtime
+        self.geo_challenge = GeoChallengeRagtime(plugin, self)
         plugin.on_ready(self._ready)
         plugin.on_message(lambda message: self.transport.received(message))
         plugin.on_transport(self._transport)
@@ -738,6 +755,8 @@ class RagtimeArcade:
         plugin.on_shutdown(self.shutdown)
 
     def _ready(self):
+        self.world_globus.bind()  # Host capability may be negotiated at hello.
+        self.geo_challenge.bind()
         self._create_engine()
         # Ragtime permits at most 12 submenu entries. The full catalog lives
         # in the native Arcade lobby; the station menu is a quick-access list.
@@ -753,6 +772,8 @@ class RagtimeArcade:
                      and info.key in quick_games][:12]
         self.plugin.set_menu([
             {"id": "open", "label": "Open Radio Arcade"},
+            {"id": "web", "label": "Open Radio Arcade in browser"},
+            {"id": "geo", "label": "Globus Geography · Solo (offline)"},
             {"id": "invite", "label": "Invite to a game", "needs": "any", "items": games},
             {"id": "ragchew", "label": "Ask for a ragchew", "needs": "broadcast"},
         ])
@@ -799,6 +820,9 @@ class RagtimeArcade:
             self.plugin.log("Cannot persist Radio Arcade compatibility mode:", exc)
 
     def _create_engine(self):
+        self.geo_challenge.stop()
+        if self.world_globus.session_id:
+            self.world_globus.disable()  # New station/engine must not reuse prior game overlay.
         if not self.plugin.call:
             self.plugin.log("Radio Arcade waits for a station callsign in Ragtime.")
             return
@@ -938,11 +962,23 @@ class RagtimeArcade:
             "cq_request",
             "rollcall_started", "rollcall_queued", "rollcall_waiting", "rollcall_on_air", "rollcall_response", "rollcall_finished", "rollcall_plain", "match_availability",
             "chat_message",
+            "arcade_scores_updated",
+            "score_gossip_countdown", "score_gossip_cancelled", "score_gossip_sent",
         ):
             return
         if event.name in ("invitation", "session_updated"):
             self.plugin.call_soon(self._refresh_station_menus)
         self.plugin.call_soon(self.tabs.changed, event.session, event.name, event.data)
+        if event.name in ("session_updated", "invitation", "session_deleted"):
+            # Repaint only the opt-in overlay, after the normal tab updates.
+            self.plugin.call_soon(self.world_globus.changed, event.session)
+        if event.name == "score_gossip_countdown":
+            self.plugin.call_soon(self.tabs.gossip_started)
+            return
+        if event.name in ("score_gossip_cancelled","score_gossip_sent"):
+            return
+        if event.name == "arcade_scores_updated":
+            return  # repaint native board; do not inject a chat notification
         if event.name == "match_availability":
             try:
                 target = self._match_prefs_path
@@ -1444,6 +1480,10 @@ class RagtimeArcade:
         self.plugin.operator_active()
         if item == "open":
             self.raise_window()
+        elif item == "web":
+            self.open_web_window()
+        elif item == "geo":
+            self.geo_challenge.open()
         elif item == "ragchew" and call:
             self.plugin.request_call(call, "for a Radio Arcade game")
         elif item.startswith(("game:", "accept:", "sync:")) and call and self.engine:
@@ -1523,6 +1563,29 @@ class RagtimeArcade:
             return
         self.raise_full_window()
 
+    def open_web_window(self, sid=None):
+        """Open the existing localhost web client sharing this Ragtime engine.
+
+        No extra server or radio instance is created. A game deeplink is
+        accepted only if it is a session already known to this station.
+        """
+        if self.server is None or not self.enable_web:
+            self.plugin.log("Radio Arcade web interface is not available")
+            return False
+        url = "http://127.0.0.1:%d/" % self.server.server_port
+        if sid is not None:
+            try:
+                if not self.engine:
+                    return False
+                self.engine.session(sid)
+            except (ValueError, KeyError):
+                self.plugin.log("Radio Arcade web: unknown game", sid)
+                return False
+            from urllib.parse import urlencode
+            url += "?" + urlencode({"session": sid})
+        self.plugin.operator_active()
+        return bool(webbrowser.open(url))
+
     def raise_full_window(self, sid=None):
         self.plugin.operator_active()
         if self.qt_app is not None and (self.window is not None or self._open_qt()):
@@ -1585,6 +1648,8 @@ class RagtimeArcade:
         self.transport.close()
 
     def shutdown(self):
+        self.geo_challenge.stop()
+        self.world_globus.disable()
         self._close_engine()
         if self.qt_app:
             self.qt_app.quit()

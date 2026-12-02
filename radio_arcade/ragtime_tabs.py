@@ -42,7 +42,7 @@ LOBBY_METRICS = (
     ("history", "HISTORY", "#7d9dbd"),
 )
 LOBBY_VIEWS = (("tables", "Tables"), ("games", "Game library"),
-               ("match", "Find players"))
+               ("match", "Find players"), ("scores", "High scores"))
 GAME_PANELS = (
     ("overview", "Overview"),
     ("moves", "Moves"),
@@ -59,7 +59,13 @@ GAME_COPY = {
     "hexxagon": "Clone, jump and convert the board.",
     "signal-siege": "Cooperative card combat against interference.",
     "sea-warfare": "A tactical naval battle with special abilities.",
-    "poker": "A friendly five-card draw showdown. Your hand stays yours on-screen.",
+    "poker": "Draw, Hold'em or Omaha · tournament chips, private-looking hands.",
+    "dots-and-boxes": "Connect dots, claim boxes, and earn extra turns.",
+    "uno": "Match a color or number, play special cards, and go out first.",
+    "world-conquest": "Build armies and conquer a shared map one action at a time.",
+    "wayfarer": "Explore a seed-built world locally, then sync discoveries.",
+    "pico8-cartridge": "Play a compatible cartridge from the full game window.",
+    "external-game": "Use a linked external game from the full client.",
 }
 # Exact visual family of Radio Arcade's web/Qt clients (web_assets/style.css).
 # These are canvas colours only; the surrounding menus, fields and tabs remain
@@ -91,6 +97,12 @@ GAME_GLYPHS = {
     "hexxagon": "⬡",
     "signal-siege": "▤",
     "poker": "♠",
+    "dots-and-boxes": "▦",
+    "uno": "🃏",
+    "world-conquest": "🌍",
+    "wayfarer": "🧭",
+    "pico8-cartridge": "👾",
+    "external-game": "🕹",
 }
 GAME_ACCENTS = {
     "tic-tac-toe": ARCADE["mint"],
@@ -103,6 +115,12 @@ GAME_ACCENTS = {
     "signal-siege": ARCADE["mint"],
     "sea-warfare": ARCADE["blue"],
     "poker": ARCADE["amber"],
+    "dots-and-boxes": ARCADE["violet"],
+    "uno": "#fb7185",
+    "world-conquest": "#fb923c",
+    "wayfarer": ARCADE["mint"],
+    "pico8-cartridge": ARCADE["blue"],
+    "external-game": ARCADE["violet"],
 }
 
 
@@ -165,6 +183,57 @@ def _arcade_brand_mark(canvas, x, y, size=27):
     ):
         canvas.brush(colour)
         canvas.rect(x + c + dx - 1.2, y + c - height / 2, 2.4, height, radius=1)
+
+
+def _native_wrapped_blocks(text, *, width=29, first_indent="", rest_indent=""):
+    """Readable multiline wxStaticText, not a single-line native list row.
+
+    Ragtime's list control is a wxListBox and never wraps. Native labels do
+    accept explicit newlines, but Ragtime limits each label to 200 UTF-8
+    bytes. Split long paragraphs into several bounded labels; the side pane
+    itself scrolls. A conservative width fits the default narrow sidebar.
+    """
+    from textwrap import wrap
+
+    paragraphs = str(text).splitlines() or [""]
+    lines = []
+    for index, paragraph in enumerate(paragraphs):
+        if not paragraph.strip():
+            if lines:
+                lines.append("")
+            continue
+        lines.extend(wrap(paragraph, width=width,
+                          initial_indent=first_indent if index == 0 else rest_indent,
+                          subsequent_indent=rest_indent,
+                          break_long_words=True, break_on_hyphens=False))
+    if not lines:
+        return ("",)
+    chunks = []
+    current = []
+    for line in lines:
+        joined = "\n".join(current + [line])
+        if current and (len(current) >= 4 or len(joined.encode("utf-8")) > 180):
+            chunks.append("\n".join(current))
+            current = [line]
+        else:
+            current.append(line)
+    if current:
+        chunks.append("\n".join(current))
+    return tuple(chunks)
+
+
+def _native_chat_rows(history, *, width=29):
+    """Split read-only chat over distinct visible rows (wxListBox can't wrap)."""
+    rows = []
+    for i, message in enumerate(history):
+        sentence = "%s: %s" % (message.get("sender", "?"), message.get("body", ""))
+        segments = []
+        for block in _native_wrapped_blocks(sentence, width=width):
+            segments.extend(block.splitlines())
+        for line_no, line in enumerate(segments):
+            rows.append(ui.row("%d:%d" % (i, line_no), line))
+    # Ragtime's list has a 2000-row cap. Retain the newest visible messages.
+    return rows[-2000:]
 
 
 def _arcade_fit(words, width, size=14, *, bold=False):
@@ -354,7 +423,11 @@ class NativeArcadeTabs:
         self.send_feedback = ""
         self.filter = "all"
         self.lobby_view = "tables"
+        self.library_page = 0
         self.panels = {}
+        self._gossip_tick_timer = None
+        self.selected_move_revisions = {}
+        self.dots_selected = {}
         # Unread chat is keyed by session, so it survives closing/reopening a
         # native tab. Opening the Chat panel clears that session's count.
         self.unread_chat = {}
@@ -402,6 +475,7 @@ class NativeArcadeTabs:
             self.show_lobby(focus=False)
 
     def station_changed(self):
+        self.bridge.geo_challenge.stop()
         for tab in list(self.opened):
             if tab != LOBBY:
                 self.plugin.close_tab(tab)
@@ -502,6 +576,12 @@ class NativeArcadeTabs:
         if self.selected_cq not in options:
             self.selected_cq = self._cq_id(requests[0])
         return options[self.selected_cq]
+
+    def _open_game_library(self):
+        self.library_page = 0
+        self.lobby_view = "games"
+        self._layout(LOBBY, self._lobby_layout())
+        self.plugin.refresh(LOBBY)
 
     def _find_players(self):
         self.lobby_view = "match"
@@ -670,6 +750,8 @@ class NativeArcadeTabs:
         if tab == LOBBY:
             self.home_session_hitboxes = []
         self.panels.pop(tab, None)
+        self.selected_move_revisions.pop(tab, None)
+        self.dots_selected.pop(tab, None)
         self.nim_pile.pop(tab, None)
         self.nim_amount.pop(tab, None)
         self.hex_source.pop(tab, None)
@@ -770,6 +852,21 @@ class NativeArcadeTabs:
             else:
                 self._layout(tab, self._watch_layout(row))
                 self.plugin.refresh(tab)
+
+    def gossip_started(self):
+        """Countdown updates only while armed; no permanent UI polling."""
+        self.changed()
+        if self._gossip_tick_timer is None:
+            self._gossip_tick_timer=self.plugin.after(5.0,self._gossip_tick)
+
+    def _gossip_tick(self):
+        self._gossip_tick_timer=None
+        engine=self._engine()
+        if not self.available() or engine is None:
+            return
+        self.changed()
+        if engine.score_gossip_status()["status"]=="countdown":
+            self._gossip_tick_timer=self.plugin.after(5.0,self._gossip_tick)
 
     def changed(self, sid=None, name=None, data=None):
         """Called on the plugin thread, never on ArcadeService's worker thread."""
@@ -891,6 +988,22 @@ class NativeArcadeTabs:
                     for category, _, _ in LOBBY_METRICS}
 
         toolbar = [
+            ui.menu(
+                "actions", "Actions",
+                [
+                    ui.item("new", "New game…"),
+                    ui.item("find", "Find players (CQ)…"),
+                    ui.item("games", "Game library"),
+                    ui.item("scores", "Heard high scores"),
+                    ui.item("geo-launch", "Globus Geography · Solo offline"),
+                    ui.item("hidden", "Tables set aside"),
+                    ui.item("refresh", "Refresh tables"),
+                    ui.separator(),
+                    ui.item("full", "Open full Radio Arcade"),
+                    ui.item("web", "Open Radio Arcade in browser"),
+                ],
+                tip="Game and table actions; anchored at the left of the toolbar",
+            ),
             ui.choice(
                 "filter",
                 [ui.option(value, label) for value, label in LOBBY_FILTERS],
@@ -898,18 +1011,6 @@ class NativeArcadeTabs:
                 tip="Filter your local game tables",
             ),
             ui.stretch(),
-            ui.menu(
-                "actions", "Actions",
-                [
-                    ui.item("new", "New game…"),
-                    ui.item("find", "Find players (CQ)…"),
-                    ui.item("hidden", "Tables set aside"),
-                    ui.item("refresh", "Refresh tables"),
-                    ui.separator(),
-                    ui.item("full", "Open full Radio Arcade"),
-                ],
-                tip="Keyboard-friendly alternatives to Radio Arcade's canvas actions",
-            ),
         ]
         side = [
             ui.choice(
@@ -920,7 +1021,12 @@ class NativeArcadeTabs:
         ]
         if self.send_feedback:
             side.append(ui.label("RADIO · " + self.send_feedback))
-        if self.lobby_view == "match":
+        if self.lobby_view == "scores":
+            side += [ui.label("SOLO / OFFLINE GAMES · NO RF TO PLAY"),
+                     ui.button("geo-launch", "🌐 Play Globus Geography",
+                               tip="10 locations per run · click Globus"),
+                     ui.label("BEST RUNS / 1,000 · HEARD CLAIMS UNVERIFIED")]
+        elif self.lobby_view == "match":
             heard = self._heard_cqs()
             chosen = self._selected_cq()
             current = next((g.name for g in catalog if g.key == self.match_game),
@@ -959,7 +1065,18 @@ class NativeArcadeTabs:
                 for g in catalog
             ]
             side += [
-                ui.label("GAME LIBRARY"),
+                ui.label("GAME LIBRARY · %d GAMES" % len(catalog)),
+                ui.choice(
+                    "game-picker",
+                    [ui.option(g.key, g.name) for g in catalog],
+                    value=self.selected_game,
+                    tip="Choose any installed game from the dropdown; no radio transmission yet",
+                ),
+                ui.button(
+                    "invite-game",
+                    "Start / invite · %s" % (selected_game.name if selected_game else "game"),
+                    enabled=selected_game is not None,
+                ),
                 ui.table(
                     "games",
                     ["Game", "Players", "Interface"],
@@ -970,9 +1087,6 @@ class NativeArcadeTabs:
                     GAME_COPY.get(
                         self.selected_game, "Play over Ragtime with another station."
                     )
-                ),
-                ui.button(
-                    "invite-game", "Invite station", enabled=selected_game is not None
                 ),
             ]
         else:
@@ -1027,6 +1141,10 @@ class NativeArcadeTabs:
                 if selected.get("archived"):
                     table_items.append(ui.item("restore", "Restore to tables"))
                 side.append(ui.menu("table-actions", "Table actions", table_items))
+        gossip=engine.score_gossip_status() if engine else {"status":"idle"}
+        if gossip["status"]=="countdown":
+            toolbar.insert(1,ui.button("cancel-score-gossip",
+                                       "Cancel gossip (%ds)"%gossip["seconds_remaining"]))
         return {
             "title": "Radio Arcade",
             "toolbar": toolbar,
@@ -1057,28 +1175,27 @@ class NativeArcadeTabs:
         catalog = self._catalog()
         if not catalog:
             return self._error("No games are currently available")
-        options = [
-            ui.option(
-                g.key,
-                g.name + (" · play in Ragtime" if g.key in NATIVE_GAMES else " · full app"),
-            )
-            for g in catalog
-        ]
+        if game_key is None:
+            # The game selector is a native dropdown in the library tab,
+            # never a form with a radio button for every installed game.
+            self._open_game_library()
+            return
         key = game_key if game_key in {g.key for g in catalog} else self.selected_game
         info = self._game_info(key)
         can_solo = bool(info and info.min_players == 1)
-        picking_game = game_key is None
         fields = [
             ui.text_field(
                 "peer",
                 "Friend's callsign (optional for solo)"
-                if can_solo and not picking_game
-                else "Friend's callsign",
+                if can_solo else "Friend's callsign",
                 max=10,
             )
         ]
-        if game_key is None:
-            fields.insert(0, ui.choice_field("game", options, value=key, label="Game"))
+        if key=="world-conquest":
+            fields.append(ui.choice_field("world_rules",[
+                ui.option("quick","Quick Conquest · original"),
+                ui.option("classic","Classic seeded Risk")],
+                value="quick",label="World Conquest rules"))
         if key == "poker" or (game_key is None and info and info.key == "poker"):
             fields += [
                 ui.choice_field("poker_variant",[ui.option("draw","Five-card Draw"),
@@ -1087,22 +1204,15 @@ class NativeArcadeTabs:
                 ui.choice_field("poker_hands",[ui.option("5","5 hands"),ui.option("10","10 hands"),
                                               ui.option("0","Unlimited"),ui.option("1","Quick hand · Draw only")],
                                 value="5",label="Match length")]
-        text = (
-            "Choose a game and enter your friend's callsign. Ragtime delivers "
-            "the invitation, and your friend can accept from chat."
-            if picking_game
-            else "Send a %s invitation over Ragtime. Your friend can accept it "
-            "from chat without leaving Ragtime." % info.name
-        )
-        if can_solo and not picking_game:
+        text = ("Send a %s invitation over Ragtime. Your friend can accept it "
+                "from chat without leaving Ragtime." % info.name)
+        if can_solo:
             text += " Leave the callsign blank to play locally."
-        elif picking_game and any(g.min_players == 1 for g in catalog):
-            text += " Games with a solo mode can start without a callsign."
         self.plugin.ask(
             "Start a game",
             fields=fields,
             text=text,
-            ok="Start or invite" if picking_game or can_solo else "Send invitation",
+            ok="Start or invite" if can_solo else "Send invitation",
             tab=LOBBY,
             on_answer=lambda values: self._created(values, key if game_key else None),
         )
@@ -1121,6 +1231,8 @@ class NativeArcadeTabs:
                 if game=="poker" and "poker_variant" in values:
                     opts={"variant":values["poker_variant"],
                           "hands":int(values.get("poker_hands","5"))}
+                elif game=="world-conquest":
+                    opts={"rules":values.get("world_rules","quick")}
                 sid = self._engine().create_game(game, peer=peer, options=opts)
             elif info.min_players == 1:
                 sid = self._engine().create_game(game)
@@ -1128,6 +1240,11 @@ class NativeArcadeTabs:
             else:
                 raise ValueError("Enter the callsign of the friend you want to invite")
             self.selected = sid
+            # The picker is a transient step, not the default lobby. Once a
+            # match is created, return to Your Tables for easy navigation.
+            self.lobby_view = "tables"
+            self._layout(LOBBY, self._lobby_layout())
+            self.plugin.refresh(LOBBY)
             self.show_game(sid)
             self.changed(sid)
         except (ValueError, KeyError, OSError, RuntimeError) as exc:
@@ -1399,49 +1516,42 @@ class NativeArcadeTabs:
             panel_options.append(ui.option(value, label))
         side = [ui.choice("panel", panel_options, value=panel)]
         if panel == "moves":
+            if row.get("dice_history"):
+                from .dice_events import describe_dice
+                side.append(ui.label("⚄  CONFIRMED DICE HISTORY"))
+                for dice in row["dice_history"]:
+                    side.extend(ui.label(block) for block in _native_wrapped_blocks(
+                        describe_dice(dice),width=28))
             side += [
                 ui.label("MOVE HISTORY"),
                 ui.table(
                     "move-history",
                     ["Rev", "Station", "Move"],
                     [
-                        ui.cells(
-                            str(m["revision"]), m["actor"], str(m["description"])[:110]
-                        )
+                        ui.cells(str(m["revision"]), m["actor"],
+                                 _arcade_fit(str(m["description"]), 135, 12))
                         for m in moves
                     ],
+                    value=str(self.selected_move_revisions.get(tab, moves[-1]["revision"])) if moves else None,
                 ),
             ]
+            if moves:
+                chosen = self.selected_move_revisions.get(tab, moves[-1]["revision"])
+                selected = next((m for m in moves if m["revision"] == chosen), moves[-1])
+                side.append(ui.label("FULL MOVE DESCRIPTION"))
+                side.extend(ui.label(block) for block in _native_wrapped_blocks(
+                    "%s: %s" % (selected["actor"], selected["description"])))
         elif panel == "chat":
             side += [
                 ui.label("TABLE CHAT"),
-                ui.rows(
-                    "chat-history",
-                    [
-                        ui.row(
-                            str(i),
-                            ("%s  %s" % (m.get("sender", "?"), m.get("body", "")))[
-                                :170
-                            ],
-                        )
-                        for i, m in enumerate(history)
-                    ],
-                    follow=True,
-                )
-                if history
-                else ui.label("No messages yet."),
+                ui.rows("chat-history", _native_chat_rows(history), follow=True)
+                if history else ui.label("No messages yet."),
             ]
         elif panel == "guide":
-            side += [
-                ui.label("HOW TO PLAY"),
-                ui.rows(
-                    "game-guide",
-                    [
-                        ui.row(str(i), line)
-                        for i, line in enumerate(guide_for(info.key))
-                    ],
-                ),
-            ]
+            side.append(ui.label("HOW TO PLAY"))
+            for i, instruction in enumerate(guide_for(info.key), 1):
+                side.extend(ui.label(block) for block in _native_wrapped_blocks(
+                    instruction, first_indent="%d. " % i, rest_indent="   "))
         else:
             player_rows = []
             scores = (row.get("view") or {}).get("scores", {})
@@ -1468,17 +1578,10 @@ class NativeArcadeTabs:
                     "players", ["Station", "Seat", "Status", "Score"], player_rows
                 ),
                 ui.label("LAST MOVE"),
-                ui.label(
-                    (
-                        "%s · %s"
-                        % (
-                            row["last_move"].get("actor", ""),
-                            row["last_move"].get("description", ""),
-                        )
-                    )
-                    if row.get("last_move")
-                    else "No moves yet."
-                ),
+                *[ui.label(block) for block in _native_wrapped_blocks(
+                    "%s · %s" % (row["last_move"].get("actor", ""),
+                                  row["last_move"].get("description", ""))
+                    if row.get("last_move") else "No moves yet.")],
                 ui.label("GAME PROGRESS"),
                 ui.label(
                     "%s confirmed move%s · Match %s"
@@ -1489,10 +1592,21 @@ class NativeArcadeTabs:
                     )
                 ),
             ]
+            if row.get("last_dice"):
+                from .dice_events import describe_dice
+                dice=row["last_dice"]
+                side.append(ui.label("⚄  LAST CONFIRMED DICE · %s" % dice["actor"]))
+                latest=dict(dice,rounds=dice["rounds"][-1:])
+                side.extend(ui.label(block) for block in _native_wrapped_blocks(
+                    describe_dice(latest),width=28))
+                if len(row.get("dice_history") or [])>1:
+                    side.append(ui.label("EARLIER BATTLES · SEE MOVES"))
             if row.get("invited"):
-                side.append(ui.label("Invited: " + ", ".join(row["invited"])))
+                side.extend(ui.label(block) for block in _native_wrapped_blocks(
+                    "Invited: " + ", ".join(row["invited"])))
             if row.get("error"):
-                side.append(ui.label("Radio: " + str(row["error"])[:120]))
+                side.extend(ui.label(block) for block in _native_wrapped_blocks(
+                    "Radio: " + str(row["error"])))
 
         # A table is a narrow pane in Ragtime. Only show actions that are
         # meaningful *now*; recovery and management live in More.
@@ -1512,6 +1626,18 @@ class NativeArcadeTabs:
                 ui.button("sync", "↻ Resync", enabled=state in ("active", "finished", "joining")),
                 ui.button("replay", "▶ Replay", enabled=row.get("revision", 0) > 0),
             ]
+        # Opt-in Globus is the map; native pane becomes a compact command
+        # desk with no second, competing territory map (SDK 1.8.0+).
+        if info.key == "world-conquest":
+            globe = self.bridge.world_globus
+            on = globe.enabled_for(sid)
+            blocked = globe.blocked_by_geography() and not on
+            ready = globe.available() and bool((row.get("view") or {}).get("regions")) and not blocked
+            tip = ("Finish or close Globus Geography before switching maps" if blocked
+                   else "Use Globus as the map; native tab becomes a compact action panel" if ready
+                   else "Requires Ragtime Globus support and Python SDK 1.8.0+")
+            toolbar.insert(1, ui.button("globus", "↩ Back to map" if on else "🌍 Play on Globus",
+                                        enabled=ready and not replay, tip=tip))
         table_actions = []
         if can_accept:
             table_actions.append(ui.item("accept", "Accept invitation"))
@@ -1521,6 +1647,13 @@ class NativeArcadeTabs:
             table_actions.append(ui.item("invite", "Invite another station"))
         if info.key not in NATIVE_GAMES:
             table_actions.append(ui.item("full", "Open full game"))
+        table_actions.append(ui.item("web", "Open this game in browser"))
+        if info.key == "world-conquest":
+            on = self.bridge.world_globus.enabled_for(sid)
+            table_actions.append(ui.item("globus", "Stop playing on Globus" if on else "Play on Globus",
+                                         enabled=self.bridge.world_globus.available()
+                                         and (on or not self.bridge.world_globus.blocked_by_geography())
+                                         and bool((row.get("view") or {}).get("regions")) and not replay))
         if row.get("pending_action"):
             table_actions.append(ui.item("resend", "Resend pending move"))
         if table_actions:
@@ -1573,6 +1706,29 @@ class NativeArcadeTabs:
             ),
         ]
         view = row.get("view") or {}
+        if info.key == "dots-and-boxes" and state == "active":
+            # Native keyboard fallback to the canvas. Only the 24 lines are
+            # selectable; dots and box interiors are purely decorative.
+            available = [cell for cell in view.get("cells", []) if cell.get("action")]
+            options = []
+            for cell in available:
+                r,c=cell["row"],cell["col"]
+                if r%2==0:
+                    label="Row %d · columns %d–%d"%(r//2+1,(c+1)//2,(c+3)//2)
+                else:
+                    label="Column %d · rows %d–%d"%(c//2+1,(r+1)//2,(r+3)//2)
+                options.append(ui.option(cell["action"][0],label))
+            choices={cell["action"][0] for cell in available}
+            selected=self.dots_selected.get(tab)
+            if selected not in choices:
+                selected=available[0]["action"][0] if available else None
+                self.dots_selected[tab]=selected
+            if options:
+                bottom.append(ui.choice("dots-edge",options,value=selected,
+                                       enabled=bool(can_play),
+                                       tip="Keyboard alternative to selecting a gray line on the dots board"))
+            bottom.append(ui.button("dots-draw","Draw selected line",
+                                    enabled=bool(can_play and selected is not None)))
         if info.key == "nim" and state == "active":
             piles = view.get("piles", [])
             selected = self.nim_pile.get(tab)
@@ -1660,6 +1816,11 @@ class NativeArcadeTabs:
             status += "  ·  Archived locally"
         if not replay and self.send_feedback:
             status += "  ·  " + self.send_feedback
+        gossip=self._engine().score_gossip_status()
+        if gossip["status"]=="countdown":
+            toolbar.insert(1,ui.button("cancel-score-gossip",
+                                       "Cancel gossip (%ds)"%gossip["seconds_remaining"]))
+            status += " · Score gossip in %ds · cancel above"%gossip["seconds_remaining"]
         return {
             "title": ("%s #%s" % (info.name, self._match_number(row)))[:68],
             "toolbar": toolbar,
@@ -1689,27 +1850,64 @@ class NativeArcadeTabs:
     def control(self, tab, control, value, what):
         if tab not in self.opened:
             return
+        if tab == "arcade:geo":
+            self.bridge.geo_challenge.control(control,value,what)
+            return
+        if control == "cancel-score-gossip":
+            engine=self._engine()
+            if engine:engine.cancel_score_gossip()
+            self.changed()
+            return
         if tab.startswith("watch:"):
             # Deliberately no path to the player engine's RF actions.
             if control == "lobby":
                 self.show_lobby()
             return
-        if control == "full":
-            self.bridge.raise_full_window(
-                tab[5:] if tab.startswith("game:") else None
-            )
+        if control == "globus" and tab.startswith("game:"):
+            sid = tab[5:]
+            row = self._session(sid)
+            if not row or row.get("game_id") != 17 or tab in self.replays:
+                return
+            if not self.bridge.world_globus.toggle(sid):
+                self._error("Finish or close the Globus Geography quiz before switching maps"
+                            if self.bridge.world_globus.blocked_by_geography()
+                            else "Globus requires Ragtime and Python SDK 1.8.0+")
+            self._layout(tab, self._game_layout(row, tab))
+            self.plugin.refresh(tab)
+            return
+        if control in ("full", "web"):
+            selected = tab[5:] if tab.startswith("game:") else None
+            if control == "full":
+                self.bridge.raise_full_window(selected)
+            elif not self.bridge.open_web_window(selected):
+                self._error("Web interface unavailable; enable the built-in web view")
             return
         if tab == LOBBY and control in ("actions", "table-actions"):
-            if value in ("new", "find", "hidden", "refresh", "full") and control == "actions":
+            if value in ("new", "find", "games", "scores", "geo-launch", "hidden", "refresh", "full", "web") and control == "actions":
                 self.control(tab, value, None, "")
             elif value in ("open", "accept", "archive", "restore", "hide", "unhide") and control == "table-actions":
                 self.control(tab, value, None, "")
             return
         if tab == LOBBY:
             if control == "new":
-                self._create()
+                self._open_game_library()
             elif control == "find":
                 self._find_players()
+            elif control == "games" and value in {g.key for g in self._catalog()}:
+                self.selected_game = str(value)
+                if what == "open":
+                    self._create(self.selected_game)
+                else:
+                    self._layout(LOBBY, self._lobby_layout())
+                    self.plugin.refresh(LOBBY)
+            elif control == "games":
+                self._open_game_library()
+            elif control == "geo-launch":
+                self.bridge.geo_challenge.open()
+            elif control == "scores":
+                self.lobby_view = "scores"
+                self._layout(LOBBY, self._lobby_layout())
+                self.plugin.refresh(LOBBY)
             elif control == "hidden":
                 self._select_lobby_filter("hidden")
             elif control == "match-scope":
@@ -1749,12 +1947,10 @@ class NativeArcadeTabs:
                 self.lobby_view = value
                 self._layout(LOBBY, self._lobby_layout())
                 self.plugin.refresh(LOBBY)
-            elif control == "games":
-                self.selected_game = str(value or self.selected_game)
-                if what == "open":
-                    self._create(self.selected_game)
-                else:
-                    self._layout(LOBBY, self._lobby_layout())
+            elif control == "game-picker" and value in {g.key for g in self._catalog()}:
+                self.selected_game = str(value)
+                self._layout(LOBBY, self._lobby_layout())
+                self.plugin.refresh(LOBBY)
             elif control == "sessions":
                 self.selected = str(value) if value else None
                 if what == "open" and self.selected:
@@ -1786,6 +1982,16 @@ class NativeArcadeTabs:
             return
         if control == "lobby":
             self.show_lobby()
+        elif control == "move-history" and what in ("pick", "open"):
+            try:
+                selected=int(value)
+            except (TypeError,ValueError):
+                return
+            moves=self._engine().move_history(sid)
+            if selected in {m["revision"] for m in moves}:
+                self.selected_move_revisions[tab] = selected
+                self._layout(tab, self._game_layout(row, tab))
+                self.plugin.refresh(tab)
         elif control == "panel" and value in {v for v, _ in GAME_PANELS}:
             self.panels[tab] = value
             if value == "chat":
@@ -1793,7 +1999,7 @@ class NativeArcadeTabs:
             self._layout(tab, self._game_layout(row, tab))
             self.plugin.refresh(tab)
         elif control == "more":
-            if value in ("accept", "start", "invite", "resend", "full", "sync",
+            if value in ("accept", "start", "invite", "resend", "full", "web", "globus", "sync",
                          "replay", "replay-prev", "replay-next", "replay-play", "replay-exit"):
                 self._activate_canvas_action(tab, {"id": value, "sid": sid})
             elif value == "guide":
@@ -1831,6 +2037,20 @@ class NativeArcadeTabs:
         elif control == "resend":
             if row.get("pending_action"):
                 self._perform(self._engine().resend_pending_action, sid)
+        elif control == "dots-edge":
+            if row.get("game_id")==14:
+                try: edge=int(value)
+                except (TypeError,ValueError): return
+                self.dots_selected[tab]=edge
+        elif control == "dots-draw":
+            if row.get("game_id")==14 and tab not in self.replays:
+                edge=self.dots_selected.get(tab)
+                available={cell["action"][0] for cell in (row.get("view") or {}).get("cells",[])
+                           if cell.get("action")}
+                if (edge in available and row["status"]=="active"
+                        and row.get("current_player")==self.plugin.call
+                        and not row.get("pending_action") and not row.get("resync_pending")):
+                    self._perform(self._engine().legal_action,sid,bytes([edge]))
         elif control == "nim-amount":
             piles = (row.get("view") or {}).get("piles", [])
             pile = self.nim_pile.get(tab)
@@ -1926,9 +2146,25 @@ class NativeArcadeTabs:
             if command.startswith("filter:"):
                 return self._select_lobby_filter(command.split(":", 1)[1])
             if command == "new":
-                self._create()
+                self._open_game_library()
             elif command == "find":
                 self._find_players()
+            elif command == "library":
+                self._open_game_library()
+            elif command == "library-back":
+                self.lobby_view = "tables"
+                self._layout(LOBBY, self._lobby_layout())
+                self.plugin.refresh(LOBBY)
+            elif command in ("library-prev", "library-next"):
+                self.library_page = max(0, self.library_page + (1 if command.endswith("next") else -1))
+                self._layout(LOBBY, self._lobby_layout())
+                self.plugin.refresh(LOBBY)
+            elif command == "geo-launch":
+                self.bridge.geo_challenge.open()
+                return
+            elif command == "scores":
+                self.lobby_view = "tables" if self.lobby_view=="scores" else "scores"
+                self.plugin.refresh(LOBBY)
             elif command == "call-cq":
                 self._call_cq()
             elif command.startswith("answer-cq:"):
@@ -1957,6 +2193,8 @@ class NativeArcadeTabs:
             return self._replay_command(tab, command)
         if command == "sync":
             return self._resync(tab, sid)
+        if command == "globus":
+            return self.control(tab, "globus", None, "")
         if tab in self.replays:
             return  # A replay is never allowed to make real moves.
         if command == "accept" and not (row["status"] == "invited" and
@@ -2041,6 +2279,9 @@ class NativeArcadeTabs:
         if tab == LOBBY:
             self._paint_lobby(canvas)
             return
+        if tab == "arcade:geo":
+            self.bridge.geo_challenge.paint(canvas)
+            return
         if tab.startswith("watch:"):
             monitor = getattr(self.bridge, "spectators", None)
             row = monitor.session(tab[6:]) if monitor else None
@@ -2089,6 +2330,10 @@ class NativeArcadeTabs:
                 canvas, LOBBY, "find", "FIND PLAYERS",
                 24, 59, min(152, w - 203), 31, variant="secondary",
             )
+        if w >= 490 or 285 <= w < 355:
+            self._canvas_button(canvas, LOBBY, "scores", "🏆 SCORES",
+                                185 if w >= 490 else 24, 59,
+                                116 if w >= 490 else 112, 31, variant="secondary")
 
         stats = [
             (category, label, len(self._category_rows(category)), accent)
@@ -2121,7 +2366,20 @@ class NativeArcadeTabs:
                 "id": "filter:" + category, "sid": None,
                 "rect": (x, y, stat_w, 66),
             })
+        # Preserve legacy canvas tab order: New, Find, filter counters.
+        # Scores is also keyboard-accessible via the native lobby-view choice.
+        actions=self.action_hitboxes.get(LOBBY,[])
+        for pos,entry in enumerate(actions):
+            if entry["id"]=="scores":
+                actions.append(actions.pop(pos))
+                break
         section_y = 94 + ((len(stats) + cols - 1) // cols) * 76 + 10
+        if self.lobby_view == "scores":
+            self._paint_scores_lobby(canvas, section_y)
+            return
+        if self.lobby_view == "games":
+            self._paint_game_library(canvas, section_y)
+            return
         if self.lobby_view == "match":
             self._paint_match_lobby(canvas, section_y)
             return
@@ -2183,7 +2441,9 @@ class NativeArcadeTabs:
         card_w = max(100, (w - 2 * left - gap_x * (game_cols - 1)) / game_cols)
         top = section_y + 51
         # Leave some space for a context card if there is enough real estate.
-        max_rows = max(0, int((h - top - 16 + gap_y) // (card_h + gap_y)))
+        needs_library_button = len(catalog) > min(6, game_cols)
+        reserved = 43 if needs_library_button else 0
+        max_rows = max(0, int((h - top - 16 - reserved + gap_y) // (card_h + gap_y)))
         visible = catalog[: min(6, game_cols * max_rows)]
         self.home_hitboxes[LOBBY] = []
         self.home_session_hitboxes = []
@@ -2228,13 +2488,14 @@ class NativeArcadeTabs:
 
         used_rows = (len(visible) + game_cols - 1) // game_cols
         note_y = top + used_rows * (card_h + gap_y) + 2
-        if len(catalog) > len(visible) and note_y + 13 < h:
-            _arcade_eyebrow(
-                canvas,
-                24,
-                note_y,
-                "%d MORE GAMES IN THE LIBRARY →" % (len(catalog) - len(visible)),
-                ARCADE["violet"],
+        if len(catalog) > len(visible):
+            # Keep an actual hitbox and visible button even on short windows;
+            # the native dropdown/table provide the complete list without
+            # attempting to scroll a non-scrolling canvas.
+            self._canvas_button(
+                canvas, LOBBY, "library",
+                "VIEW ALL %d GAMES  ·  %d MORE ›" % (len(catalog), len(catalog)-len(visible)),
+                24, note_y, min(310, max(100, w-48)), 30, variant="secondary",
             )
         if not catalog and top + 28 < h:
             _arcade_eyebrow(canvas, 24, top, "NO GAMES AVAILABLE IN THIS INSTALLATION")
@@ -2249,7 +2510,7 @@ class NativeArcadeTabs:
             ),
             None,
         )
-        preview_y = note_y + (24 if len(catalog) > len(visible) else 4)
+        preview_y = note_y + (42 if len(catalog) > len(visible) else 4)
         if next_table and h - preview_y >= 91:
             _arcade_panel(
                 canvas,
@@ -2432,6 +2693,89 @@ class NativeArcadeTabs:
                             "%d MORE · SEE ALL IN THE TABLE LIST →" % (len(rows) - len(visible)),
                             ARCADE["violet"])
 
+    def _paint_game_library(self, canvas, y):
+        """Every installed game is discoverable in the canvas and native list.
+
+        Paging is local UI only; it cannot enqueue a radio transmission.
+        Choosing a game opens the same invite form as the original six tiles.
+        """
+        catalog=self._catalog()
+        w,h=canvas.width,canvas.height
+        self.home_hitboxes[LOBBY]=[]
+        self.home_session_hitboxes=[]
+        cols=3 if w>=700 else 2 if w>=440 else 1
+        left,gap=24,11
+        card_h=88
+        top=y+78
+        rows=max(1,int((max(0,h-top-54)+gap)//(card_h+gap)))
+        count=max(1,cols*rows)
+        page_count=max(1,(len(catalog)+count-1)//count)
+        self.library_page=min(max(0,self.library_page),page_count-1)
+        page=self.library_page
+        canvas.font(20,bold=True);canvas.text_colour(ARCADE["text"])
+        canvas.text(left,y,"ALL GAMES  ·  %d AVAILABLE"%len(catalog))
+        _arcade_eyebrow(canvas,left,y+30,"SELECT A GAME FROM THE DROPDOWN AT RIGHT OR PICK A CARD",
+                        ARCADE["violet"],width=w-48)
+        self._canvas_button(canvas,LOBBY,"library-back","← ARCADE",left,y+43,110,30,variant="secondary")
+        card_w=max(90,(w-left*2-(cols-1)*gap)/cols)
+        for i,game in enumerate(catalog[page*count:(page+1)*count]):
+            col,row=i%cols,i//cols
+            x=left+col*(card_w+gap)
+            yy=top+row*(card_h+gap)
+            accent=GAME_ACCENTS.get(game.key,ARCADE["mint"])
+            _arcade_panel(canvas,x,yy,card_w,card_h,accent=accent,
+                          selected=game.key==self.selected_game)
+            canvas.text_colour(accent);canvas.font(18,bold=True)
+            canvas.text(x+12,yy+9,GAME_GLYPHS.get(game.key,"◈"))
+            canvas.text_colour(ARCADE["text"]);canvas.font(15,bold=True)
+            canvas.text(x+42,yy+9,_arcade_fit(game.name,card_w-54,15,bold=True))
+            _arcade_eyebrow(canvas,x+12,yy+44,
+                            "PLAY IN RAGTIME" if game.key in NATIVE_GAMES else "FULL GAME UI",
+                            accent,width=card_w-24)
+            _arcade_eyebrow(canvas,x+12,yy+63,"%d–%d PLAYERS · INVITE"%(game.min_players,game.max_players),
+                            width=card_w-24)
+            self.home_hitboxes[LOBBY].append((x,yy,card_w,card_h,game.key))
+        if page_count>1:
+            nav_y=h-39
+            if page>0:
+                self._canvas_button(canvas,LOBBY,"library-prev","‹ PREV",left,nav_y,92,30,variant="secondary")
+            if page+1<page_count:
+                self._canvas_button(canvas,LOBBY,"library-next","NEXT ›",w-116,nav_y,92,30,variant="secondary")
+            _arcade_eyebrow(canvas,w/2-26,nav_y+7,"%d/%d"%(page+1,page_count),
+                            ARCADE["muted"])
+
+    def _paint_scores_lobby(self, canvas, y):
+        engine=self._engine()
+        scores=engine.arcade_leaderboard(20) if engine else []
+        canvas.font(20,bold=True);canvas.text_colour(ARCADE["amber"])
+        canvas.text(24,y,"🏆  HEARD-ON-AIR HIGH SCORES")
+        _arcade_eyebrow(canvas,24,y+31,"BEST RUN / 1,000 · HEARD CLAIMS UNVERIFIED",width=canvas.width-48)
+        self._canvas_button(canvas,LOBBY,"geo-launch","🌐  GLOBUS GEOGRAPHY · SOLO",
+                            24,y+53,min(320,max(80,canvas.width-48)),36)
+        if not scores:
+            canvas.font(14);canvas.text_colour(ARCADE["muted"])
+            canvas.text(24,y+110,"Play a solo game or overhear a match to see scores.")
+            return
+        for i,row in enumerate(scores[:min(len(scores),max(0,(canvas.height-y-112)//36))]):
+            try:
+                if row["game_id"]==19:
+                    label="🌐  %s · Globus Geography"%row["player"]
+                else:
+                    game=engine.registry.by_id(row["game_id"])
+                    label="%s  %s · %s" % (GAME_GLYPHS.get(game.key,"◈"),row["player"],game.name)
+            except ValueError:
+                label="✦  %s · Game #%s"%(row["player"],row["game_id"])
+            top=y+108+i*36
+            _arcade_panel(canvas,24,top,max(120,canvas.width-48),32,accent=ARCADE["violet"])
+            canvas.text_colour(ARCADE["text"]);canvas.font(13,bold=True)
+            canvas.text(35,top+8,_arcade_fit(label,max(85,canvas.width-180),13,bold=True))
+            canvas.text_colour(ARCADE["amber"])
+            canvas.text(canvas.width-35,top+8,f"{row['score']:,}",anchor="ne")
+            if canvas.width>=560:
+                _arcade_eyebrow(canvas,canvas.width-166,top+23,
+                                ("BEST" if row.get("scoring_version")==2 else "LEGACY")+" · "+
+                                ("HEARD" if row["source"]=="gossip" else "WITNESSED"))
+
     def _paint_game(self, canvas, row, tab):
         """Authoritative board, or a local replay; never mix them."""
         info = self._engine().registry.by_id(row["game_id"])
@@ -2495,6 +2839,20 @@ class NativeArcadeTabs:
             canvas.font(13, bold=True)
             canvas.text(width - 34, 98,
                         "REV %s" % row.get("revision", 0), anchor="ne")
+        cue = row.get("last_action_cue")
+        if cue and not replay:
+            canvas.text_colour(ARCADE["mint"])
+            canvas.font(12, bold=True)
+            label = "%s · %s" % (cue["actor"], " · ".join(cue.get("details") or [cue["description"]]))
+            canvas.text(24, 128, _arcade_fit(label, width - 48, 12, bold=True))
+        # Persistent turn-status strip, including pending radio commitment.
+        tx_phase=("WAITING FOR COMMIT" if row.get("pending_action") or row.get("has_pending_action")
+                  else "TX READY" if row.get("status")=="active" else "RX / IDLE")
+        canvas.pen(None)
+        canvas.brush(ARCADE["amber"] if tx_phase=="WAITING FOR COMMIT" else ARCADE["mint"])
+        canvas.rect(24,120,max(20,width-48),3,radius=1)
+        canvas.text_colour(ARCADE["muted"]);canvas.font(10,bold=True)
+        if not cue: canvas.text(width-24,127,tx_phase,anchor="ne")
         self.hitboxes.pop(tab, None)
         if not tab.startswith("watch:") and not replay and row["status"] in ("active", "finished", "joining") and width >= 535:
             self._canvas_button(canvas, tab, "sync", "↻ RESYNC",
@@ -2662,23 +3020,34 @@ class NativeArcadeTabs:
         seat=view["turn_seat"]
         own=reg is not None and reg["owner"]==seat
         spent=sum(plan["alloc"].values())
+        globus_on=(not row.get("_replay") and
+                   self.bridge.world_globus.enabled_for(row["id"]))
         compact_pick=h<425 or w<420
         # The command row is prioritized over the map: no below-fold RF buttons.
         # When there is too little room to draw a clickable map, territory
         # cycling makes every phase fully playable without enlarging the tab.
         if phase=="reinforce":
+            can_commit=(spent>0 and (spent==view["remaining"] or (
+                view.get("step_actions") and len(plan["alloc"])==1)))
             commands=[
-                ("commit","↗ COMMIT",spent==view["remaining"]),
+                ("commit","📡 PLACE" if 0<spent<view["remaining"] else "↗ COMMIT",
+                 can_commit),
                 ("add-rest","＋ ALL LEFT",own and spent<view["remaining"]),
                 ("add-one","＋ ONE",own and spent<view["remaining"]),
                 ("remove-one","− ONE",own and bool(plan["alloc"].get(selected))),
                 (("next-owned" if compact_pick else "clear"),
                  ("NEXT OWNED ▶" if compact_pick else "CLEAR"),
                  (any(r["owner"]==seat for r in view["regions"]) if compact_pick else spent>0))]
+            if view.get("rules")=="classic" and view.get("card_sets"):
+                commands.insert(0,("trade","♣ TRADE SET 📡",True))
         elif phase=="attack":
             ready=plan["source"] is not None and plan["target"] is not None and (
                 plan["target"] in view["regions"][plan["source"]]["neighbors"])
-            commands=[("attack","⚔ ATTACK ↗",bool(ready)),("attack-end","END ATTACKS ↗",True)]
+            commands=([("attack","⚄ ROLL 📡",bool(ready)),
+                       ("attack-all","⚔ FIGHT ALL 📡",bool(ready)),
+                       ("attack-end","END ATTACKS ↗",True)]
+                      if view.get("step_actions") else
+                      [("attack","⚔ ATTACK ↗",bool(ready)),("attack-end","END ATTACKS ↗",True)])
             if compact_pick:
                 sources=[r for r in view["regions"] if r["owner"]==seat and r["armies"]>1]
                 choices=([] if plan["source"] is None else [
@@ -2739,6 +3108,36 @@ class NativeArcadeTabs:
             canvas.font(10,bold=True);canvas.text_colour("#f6e8c1")
             canvas.text(22,summary_y,_arcade_fit(detail,max(110,w-46),10,bold=True))
         map_top=131+max(48,rows*39+34)+25
+        if globus_on:
+            # The same action strip controls the game; Globus now owns the
+            # large map. Keep the selected territory and staged action in a
+            # compact confirmation pane, not another distorted world image.
+            if map_top + 30 < h:
+                space=h-map_top-15
+                canvas.brush("#122e3d");canvas.pen("#537d86",1)
+                canvas.rect(12,map_top-8,max(90,w-24),min(126,space),radius=9)
+                canvas.text_colour("#a8f3db");canvas.font(13,bold=True)
+                canvas.text(24,map_top+7,"🌍  WORLD MAP ON GLOBUS")
+                canvas.text_colour("#b7cadb");canvas.font(11)
+                canvas.text(24,map_top+30,_arcade_fit(
+                    "Click a territory on Globus · right-click for actions",
+                    max(90,w-49),11))
+                source_id,target_id=plan["source"],plan["target"]
+                if phase=="reinforce":
+                    selection=(reg["name"] if reg else "Choose your territory on Globus")
+                    selected_info=(f" · {reg['armies']} armies" if reg else "")
+                    detail=selection+selected_info+f" · {spent}/{view['remaining']} planned"
+                else:
+                    start=(view["regions"][source_id]["name"] if source_id is not None else "Choose source")
+                    end=(view["regions"][target_id]["name"] if target_id is not None else "Choose target")
+                    detail=start+"  →  "+end
+                if map_top+59<h:
+                    canvas.text_colour("#ffdf95");canvas.font(12,bold=True)
+                    canvas.text(24,map_top+51,_arcade_fit(detail,max(90,w-49),12,bold=True))
+            self.hitboxes[tab]={"kind":"world-conquest","sid":row["id"],
+                                "revision":row.get("revision"),"polygons":[],
+                                "controls":controls}
+            return
         # Short tabs still get the same action strip; the map shrinks first.
         available=max(0,h-map_top-43)
         scale=min(max(0,w-28)/900,available/355)
@@ -2759,8 +3158,9 @@ class NativeArcadeTabs:
                 marked=region["id"] in (selected,plan["source"],plan["target"])
                 adjacent=(plan["source"] is not None
                           and region["id"] in view["regions"][plan["source"]]["neighbors"])
-                canvas.pen("#f8e9bb" if marked else "#86c5d1" if adjacent else "#11354a",
-                           2 if marked else 1)
+                changed=region["id"] in (row.get("last_action_cue") or {}).get("indices",[])
+                canvas.pen("#ffe29b" if changed else "#f8e9bb" if marked else "#86c5d1" if adjacent else "#11354a",
+                           3 if changed else 2 if marked else 1)
                 canvas.brush(colors[region["owner"]])
                 for ring in region.get("polygons",[region["polygon"]]):
                     pts=[project(point) for point in ring]
@@ -2826,7 +3226,8 @@ class NativeArcadeTabs:
                     for i in r[from_id]["neighbors"]:
                         if i not in reachable and r[i]["owner"]==seat:
                             reachable.add(i);frontier.append(i)
-                choices=sorted(i for i in reachable if i!=source)
+                choices=sorted(i for i in reachable if i!=source and
+                      (view.get("rules")!="classic" or i in r[source]["neighbors"]))
                 current=target
             if choices:
                 next_index=(choices.index(current)+1 if current in choices else 0)%len(choices)
@@ -2844,26 +3245,36 @@ class NativeArcadeTabs:
             alloc[selected]-=1
             if not alloc[selected]: del alloc[selected]
         elif action=="clear": alloc.clear()
-        elif action=="commit" and spent==view["remaining"]:
+        elif action=="trade" and view.get("rules")=="classic" and view.get("card_sets"):
+            self._perform(self._engine().legal_action,hit["sid"],
+                          bytes((0x13,*view["card_sets"][0])))
+        elif action=="commit" and spent>0 and (spent==view["remaining"] or
+                                               (view.get("step_actions") and len(alloc)==1)):
             pairs=sorted(alloc.items())
-            data=(bytes((0x10,pairs[0][0])) if len(pairs)==1
+            data=((bytes((0x10,pairs[0][0])) if pairs[0][1]==view["remaining"]
+                   else bytes((0x12,pairs[0][0],pairs[0][1]))) if len(pairs)==1
                   else bytes((0x11,)+tuple(v for pair in pairs for v in pair)))
             self._perform(self._engine().legal_action,hit["sid"],data)
-        elif action=="attack" and source is not None and target is not None:
+        elif action in ("attack","attack-all") and source is not None and target is not None:
             if (target in r[source]["neighbors"] and r[source]["owner"]==seat
                 and r[target]["owner"]!=seat and r[source]["armies"]>1):
                 self._perform(self._engine().legal_action,hit["sid"],
-                              bytes((0x20,source,target,3,0)))
+                              bytes((0x21 if action=="attack" and view.get("step_actions")
+                                     else 0x20,source,target,
+                                     min(3,r[source]["armies"]-1) if view.get("rules")=="classic" else 3,0)))
         elif action=="attack-end":
             self._perform(self._engine().legal_action,hit["sid"],b"\x30")
         elif action in ("move-one","move-max") and source is not None and target is not None:
-            if source!=target and r[source]["owner"]==r[target]["owner"]==seat and r[source]["armies"]>1:
+            if (source!=target and r[source]["owner"]==r[target]["owner"]==seat and
+                    r[source]["armies"]>1 and
+                    (view.get("rules")!="classic" or target in r[source]["neighbors"])):
                 amount=1 if action=="move-one" else min(255,r[source]["armies"]-1)
                 self._perform(self._engine().legal_action,hit["sid"],
                               bytes((0x40,source,target,amount)))
         elif action=="turn-end":
             self._perform(self._engine().legal_action,hit["sid"],b"\x41")
         self.plugin.refresh(tab)
+        self.bridge.world_globus.refresh_focus()
 
     def _paint_wayfarer(self, canvas, row, tab):
         """Compact adventure canvas: local travel and visibly marked RF play."""
@@ -3076,115 +3487,189 @@ class NativeArcadeTabs:
         self.plugin.refresh(tab)
 
     def _paint_uno(self, canvas, row, tab):
-        """Bright native UNO table; never paint opponents' card faces."""
-        view=row["view"];data=view["uno"]
-        mine=getattr(self.plugin,"call","")
-        own=next((seat for seat in data["hands"] if seat["player"]==mine),None)
-        active=(own is not None and row.get("status")=="active"
-                and not row.get("pending_action") and not row.get("resync_pending")
-                and row.get("current_player")==mine and self._engine().tx_enabled)
-        w,actual_h=canvas.width,canvas.height
-        h=max(actual_h,560)
-        scale=max(0.05,(actual_h-105)/(h-105))
-        def sy(y):return 105+(y-105)*scale
-        def rect(x,y,width,height,**kwargs):
-            canvas.rect(x,sy(y),width,height*scale,**kwargs)
-        def text(x,y,caption,**kwargs):
-            canvas.text(x,sy(y),caption,**kwargs)
-        def font(size,**kwargs):
-            canvas.font(max(7,round(size*max(0.65,scale))),**kwargs)
-        palette={"red":"#ce344a","yellow":"#f2cd3d","green":"#218962",
-                 "blue":"#296ec9","wild":"#493d88"}
+        """UNO table with layout based on *actual* native canvas dimensions.
+
+        The old 560-pixel composition squashed all vertical coordinates on
+        short Ragtime tabs, left cards unreadable and clipped opponent labels.
+        This layout places every card/action in a real on-screen rectangle.
+        """
+        view=row["view"]
+        data=view["uno"]
+        me=getattr(self.plugin,"call","")
+        own=next((seat for seat in data["hands"] if seat["player"]==me),None)
+        can_play=(own is not None and row.get("status")=="active"
+                  and not row.get("pending_action") and not row.get("resync_pending")
+                  and row.get("current_player")==me and self._engine().tx_enabled
+                  and not row.get("_replay"))
+        w,h=canvas.width,canvas.height
+        colors={"red":"#da4651","yellow":"#eecb42","green":"#36a879",
+                "blue":"#418edd","wild":"#7057ac"}
+        ink={"yellow":"#25293b"}
+        short=h < 450
+        very_short=h < 390
+        margin=16
         rects=[]
-        canvas.brush("#102941");canvas.pen("#537eaa",2)
-        rect(14,105,w-28,h-116,radius=20)
-        canvas.text_colour("#ffdf76");font(23,bold=True)
-        text(w/2,132,"UNO!  ·  COLOR CLASH",anchor="c")
-        canvas.text_colour("#c0d4ee");font(10)
-        text(w/2,150,"MATCH COLOR OR FACE · FIRST EMPTY HAND WINS",anchor="c")
-        canvas.brush(palette[data["top"]["color"]]);canvas.pen("#fff1d3",3)
-        card_w=72;card_h=90;top_x=w/2-36;top_y=160
-        rect(top_x,top_y,card_w,card_h,radius=11)
-        canvas.text_colour("#182638" if data["top"]["color"]=="yellow" else "#fff7ea")
-        font(25,bold=True);text(w/2,top_y+card_h/2,data["top"]["face"],anchor="c")
-        canvas.text_colour("#ffe28c");font(11,bold=True)
-        text(w/2-47,198,"DECK: "+str(data["deck_count"]),anchor="c")
-        text(w/2+47,198,data["color"].upper(),anchor="c")
-        canvas.text_colour("#bcd4ef");font(11)
-        text(w/2,260,("↻ CLOCKWISE" if data["direction"]==1 else "↺ REVERSED")
-             +(" · YOUR TURN" if row.get("current_player")==mine else
-               " · WAITING FOR "+str(row.get("current_player") or "—")),anchor="c")
-        others=[seat for seat in data["hands"] if seat["player"]!=mine]
-        for index,seat in enumerate(others):
-            y=279+index*30
-            canvas.text_colour("#ffe4aa");font(10,bold=True)
-            text(30,y,seat["player"][:13]+("  · UNO!" if seat["uno"] else ""),anchor="c")
-            canvas.text_colour("#d5e1fc");font(9)
-            text(w-28,y,"▧"*min(10,seat["count"])+"  "+str(seat["count"]),anchor="c")
-        cards_start=290+max(1,len(others))*30
-        if own:
-            own_count=own["count"]
-            pages=max(1,(own_count+5)//6)
+
+        def text(x,y,value,size=11,color="#e4f0f5",*,bold=False,anchor=None):
+            canvas.font(size,bold=bold)
+            canvas.text_colour(color)
+            if anchor is None:
+                canvas.text(x,y,str(value))
+            else:
+                canvas.text(x,y,str(value),anchor=anchor)
+
+        def face(card):
+            return {"Reverse":"↺","Skip":"⊘","WILD":"★"}.get(card["face"],card["face"])
+
+        def draw_card(x,y,cw,ch,card,*,playable=False):
+            color=card["color"]
+            canvas.brush(colors.get(color,colors["wild"]))
+            canvas.pen("#ffecb0" if playable else "#415263",2 if playable else 1)
+            canvas.rect(x,y,cw,ch,radius=max(4,min(9,ch*.13)))
+            if cw>=30 and ch>=33:
+                marker="W" if color=="wild" else color[0].upper()
+                text(x+6,y+4,marker,8,ink.get(color,"#ffffff"),bold=True)
+            label=face(card)
+            size=(22 if len(label)==1 else 18 if len(label)==2 else 13)
+            size=min(size,max(10,int(cw*.51)),max(10,int(ch*.52)))
+            text(x+cw/2,y+ch*.53,label,size,ink.get(color,"#fff9eb"),bold=True,anchor="c")
+            if playable and ch>=49:
+                canvas.brush("#ffefd0");canvas.pen(None)
+                canvas.circle(x+cw-8,y+ch-8,2.5)
+
+        # Table base and a small header keep vertical room for real cards.
+        canvas.brush("#0c2437");canvas.pen("#466a88",1.5)
+        canvas.rect(12,139,max(90,w-24),max(34,h-149),radius=13)
+        text(w/2,151,"UNO  ·  COLOR CLASH",15 if w>=340 else 13,"#ffdc79",bold=True,anchor="c")
+
+        opponents=[seat for seat in data["hands"] if seat["player"]!=me]
+        opp_top=160 if very_short else 167 if short else 177
+        opp_height=23 if very_short else 35 if short else 54
+        count=len(opponents)
+        gap=6
+        opp_w=max(45,(w-2*margin-(count-1)*gap)/max(1,count))
+        for index,seat in enumerate(opponents):
+            x=margin+index*(opp_w+gap)
+            canvas.brush("#162e43");canvas.pen("#43607a",1)
+            canvas.rect(x,opp_top,opp_w,opp_height,radius=7)
+            name=_arcade_fit(seat["player"],opp_w-15,11,bold=True)
+            text(x+7,opp_top+(2 if very_short else 4),name,
+                 9 if very_short else 10,"#ffebbf",bold=True)
+            count_label=("UNO!" if seat["uno"] else "▧ "*min(3,seat["count"])+str(seat["count"])+" cards")
+            text(x+7,opp_top+(13 if very_short else 21),
+                 _arcade_fit(count_label,opp_w-14,8 if very_short else 10),
+                 8 if very_short else 10,
+                 "#ffcb77" if seat["uno"] else "#bdd2e6")
+            if opp_height>40:
+                text(x+7,opp_top+38,"HAND HIDDEN",9,"#8ca9bc")
+
+        top_y=opp_top+opp_height+(3 if very_short else 7)
+        top_h=29 if very_short else 50 if short else 89
+        center_w=43 if very_short else 49 if short else 74
+        center_x=(w-center_w)/2
+        card_y=top_y+2
+        card_h=top_h-4
+        # Discard card uses a readable face, never full words in the center.
+        draw_card(center_x,card_y,center_w,card_h,data["top"])
+        text(max(margin+5,center_x-8),top_y+1,"DISCARD",9,"#a9c2d5",bold=True,anchor="ne")
+        left_width=max(36,center_x-margin-12)
+        text(margin+7,top_y+(2 if very_short else 9),"DRAW PILE",
+             8 if very_short else 10,"#b8cedd",bold=True)
+        text(margin+7,top_y+(15 if very_short else 23),str(data["deck_count"])+" left",
+             10 if very_short else 12,"#fff1c9",bold=True)
+        color_name=data["color"].upper()
+        right_start=center_x+center_w+8
+        right_width=max(38,w-margin-right_start-5)
+        text(right_start+3,top_y+(2 if very_short else 5),"ACTIVE COLOR",
+             8 if very_short else 9,"#b8cedd",bold=True)
+        canvas.brush(colors[data["color"].lower()]);canvas.pen(None)
+        color_y=top_y+(15 if very_short else 20)
+        canvas.rect(right_start+3,color_y,min(right_width-6,7),10 if very_short else 14,radius=2)
+        text(right_start+15,color_y,_arcade_fit(color_name,max(25,right_width-18),11,bold=True),
+             9 if very_short else 11,"#fff7dc",bold=True)
+        if not short:
+            text(w/2,top_y+top_h+4,
+                 "↻ CLOCKWISE" if data["direction"]==1 else "↺ REVERSED",
+                 10,"#bfd6e6",anchor="c")
+
+        if not own:
+            text(w/2,top_y+top_h+26,"WATCHING · ALL HANDS FACE-DOWN",11,
+                 "#e1edf9",anchor="c")
+            rects=[]
+        else:
+            hand_title_y=top_y+top_h+(3 if very_short else 9 if short else 29)
+            action_h=25 if very_short else 29 if short else 34
+            action_y=h-action_h-12
+            card_y=hand_title_y+(14 if very_short else 17)
+            # Never hide the drawn hand or RF control off the bottom of the
+            # canvas, and never overlap the pager with card hitboxes.
+            height_available=max(9,action_y-card_y-7)
+            card_h=min(82,height_available)
+            max_per_page=4 if w<310 else 5 if w<350 else 6
+            count_cards=own["count"]
+            pages=max(1,(count_cards+max_per_page-1)//max_per_page)
             page=min(max(0,self.uno_pages.get(tab,0)),pages-1)
             self.uno_pages[tab]=page
-            canvas.text_colour("#ffe28a");font(12,bold=True)
-            text(w/2,cards_start,
-                 "YOUR HAND  ·  "+("UNO!" if own["uno"] else str(own_count)+" CARDS"),
-                 anchor="c")
-            show=own["cards"][page*6:(page+1)*6]
-            gap=5;cw=min(61,(w-42-(len(show)-1)*gap)/max(1,len(show)))
-            card_height=76
-            left=(w-(len(show)*cw+(len(show)-1)*gap))/2
-            y=cards_start+13
-            for position,card in enumerate(show):
-                x=left+position*(cw+gap)
-                canvas.brush(palette[card["color"]]);canvas.pen(
-                    "#fff1d3" if card["playable"] else "#5c6680",2 if card["playable"] else 1)
-                rect(x,y,cw,card_height,radius=8)
-                canvas.text_colour("#1a2640" if card["color"]=="yellow" else "#fff6e6")
-                font(14,bold=True);text(x+cw/2,y+37,card["face"],anchor="c")
-                if active and card["playable"]:
-                    action=("wild",card["card_id"]) if card["color"]=="wild" else ("play",card["card_id"])
-                    rects.append((x,y,cw,card_height,action))
-            bottom=y+card_height+12
+            items=own["cards"][page*max_per_page:(page+1)*max_per_page]
+            page_info=f"{page+1}/{pages}" if pages>1 else ""
+            hand_caption=("HAND" if w<340 else "YOUR HAND")
+            text(margin+5,hand_title_y,hand_caption+"  ·  "+
+                 ("UNO!" if own["uno"] else f"{count_cards} CARDS"),
+                 11,"#ffe6a3",bold=True)
             if pages>1:
-                canvas.text_colour("#b7d8f6");font(11,bold=True)
-                text(w/2,bottom,"HAND PAGE "+str(page+1)+"/"+str(pages),anchor="c")
+                # Paged cards, but every page selection is entirely local.
                 if page:
-                    text(30,bottom,"◀ PREV",anchor="c");rects.append((22,bottom-12,76,22,("prev",0)))
+                    text(w-143,hand_title_y,"◀",13,"#ffdf94",bold=True,anchor="c")
+                    rects.append((w-166,hand_title_y-8,43,20,("prev",0)))
+                text(w-85,hand_title_y,page_info,10,"#b9d7e9",bold=True,anchor="c")
                 if page<pages-1:
-                    text(w-28,bottom,"NEXT ▶",anchor="c");rects.append((w-100,bottom-12,82,22,("next",0)))
-            wild=self.uno_wild_choices.get(tab)
-            selected=next((c for c in own["cards"] if c["card_id"]==wild and c["color"]=="wild"),None)
-            if selected and active:
-                color_y=max(bottom+20,475)
-                canvas.text_colour("#fff5c0");font(10,bold=True)
-                text(w/2,color_y-12,"WILD  ·  CHOOSE COLOR",anchor="c")
-                choices=data["colors"];space=6;bw=min(98,(w-45-3*space)/4)
-                left=(w-(4*bw+3*space))/2
-                for ci,color in enumerate(choices):
-                    x=left+ci*(bw+space)
-                    canvas.brush(palette[color]);canvas.pen("#fff5d8",1)
-                    rect(x,color_y,bw,27,radius=6)
-                    canvas.text_colour("#13253a" if color=="yellow" else "#fff7ea")
-                    font(10,bold=True);text(x+bw/2,color_y+13,color.upper(),anchor="c")
-                    rects.append((x,color_y,bw,27,("color",ci)))
+                    text(w-32,hand_title_y,"NEXT ▶",10,"#ffdf94",bold=True,anchor="c")
+                    rects.append((w-66,hand_title_y-8,64,20,("next",0)))
+            gap=5
+            max_card_w=66
+            card_w=min(max_card_w,(w-2*margin-(len(items)-1)*gap)/max(1,len(items)))
+            start_x=(w-(len(items)*card_w+(len(items)-1)*gap))/2
+            for index,card in enumerate(items):
+                x=start_x+index*(card_w+gap)
+                clickable=bool(can_play and card["playable"] and card_h>=15)
+                draw_card(x,card_y,card_w,card_h,card,playable=clickable)
+                if clickable:
+                    cmd="wild" if card["color"]=="wild" else "play"
+                    rects.append((x,card_y,card_w,card_h,(cmd,card["card_id"])))
+            if data["phase"]=="winner":
+                text(w/2,action_y+action_h/2,
+                     str(view.get("winner") or "PLAYER")+" WINS UNO!",13,"#ffe58e",
+                     bold=True,anchor="c")
             else:
-                color_y=max(bottom+19,475)
-                if active:
-                    canvas.brush("#edbc60");canvas.pen("#fff0b6",1)
-                    rect(w/2-99,color_y,198,30,radius=8)
-                    canvas.text_colour("#14283a");font(12,bold=True)
-                    text(w/2,color_y+15,"⬇ DRAW & PASS  📡",anchor="c")
-                    rects.append((w/2-99,color_y,198,30,("draw",255)))
-        else:
-            canvas.text_colour("#d5e6fc");font(12)
-            text(w/2,367,"WATCHING · ALL HANDS FACE-DOWN",anchor="c")
-        if data["phase"]=="winner":
-            canvas.text_colour("#ffe08c");font(18,bold=True)
-            text(w/2,h-32,str(view.get("winner") or "PLAYER")+" WINS UNO!",anchor="c")
-        rects=[(x,sy(y),width,height*scale,action) for x,y,width,height,action in rects]
-        self.hitboxes[tab]=dict(kind="uno",sid=row["id"],revision=row.get("revision"),rects=rects)
+                chosen=self.uno_wild_choices.get(tab)
+                selected=next((card for card in own["cards"] if card["card_id"]==chosen
+                               and card["color"]=="wild"),None)
+                if selected and can_play:
+                    options=data["colors"]
+                    gap=4
+                    bw=(w-2*margin-3*gap)/4
+                    text(w/2,action_y-11,"CHOOSE WILD COLOR",9,"#fff1c4",bold=True,anchor="c")
+                    for ci,color in enumerate(options):
+                        x=margin+ci*(bw+gap)
+                        canvas.brush(colors[color]);canvas.pen("#ffefbe",1)
+                        canvas.rect(x,action_y,bw,action_h,radius=5)
+                        text(x+bw/2,action_y+action_h/2,color.upper(),9 if bw<75 else 10,
+                             ink.get(color,"#fff8e7"),bold=True,anchor="c")
+                        rects.append((x,action_y,bw,action_h,("color",ci)))
+                elif can_play:
+                    draw_w=min(200,max(90,w-2*margin))
+                    x=(w-draw_w)/2
+                    canvas.brush("#eed08d");canvas.pen("#fff3c9",1)
+                    canvas.rect(x,action_y,draw_w,action_h,radius=7)
+                    text(w/2,action_y+action_h/2,"⬇ DRAW & PASS  📡",12,
+                         "#102b3b",bold=True,anchor="c")
+                    rects.append((x,action_y,draw_w,action_h,("draw",255)))
+                else:
+                    text(w/2,action_y+action_h/2,
+                         "WAITING FOR "+str(row.get("current_player") or "THE NEXT PLAYER"),
+                         10,"#bfcedd",bold=True,anchor="c")
+        self.hitboxes[tab]=dict(kind="uno",sid=row["id"],
+                                revision=row.get("revision"),rects=rects)
 
     def _paint_poker(self, canvas, row, tab):
         """Paint the native felt table; show only this station's card faces."""
@@ -3325,13 +3810,60 @@ class NativeArcadeTabs:
             result=(str(view.get("winner"))+(" WINS THE MATCH!" if "hand" in data else " TAKES THE HAND!") if view.get("winner") else "SPLIT HAND · IT'S A TIE")
             canvas.text_colour("#ffe7aa");font(18,bold=True)
             label(w/2,h-34,result,anchor="c")
-        else:
+        elif "hand" not in data:
             canvas.text_colour("#c6dfd0");font(9)
-            label(w/2,h-25,"PLAY CHIPS ONLY · NO CASH OR PRIZES" if "hand" in data else "QUICK HAND OR TOURNAMENT",anchor="c")
+            label(w/2,h-25,"QUICK HAND OR TOURNAMENT",anchor="c")
         rects=[(x,sy(y),width,height*scale,action) for x,y,width,height,action in rects]
         self.hitboxes[tab]=dict(kind="poker",sid=row["id"],revision=row.get("revision"),rects=rects)
 
+    def _paint_dots(self,canvas,row,tab):
+        """Only dots and thin lines, with unclaimed edges gray until drawn."""
+        view=row.get("view") or {}
+        w,h=canvas.width,canvas.height
+        step=max(22,min(85,(w-76)/3,(h-195)/3))
+        ox=(w-3*step)/2
+        oy=max(160,(h-3*step)/2+35)
+        palette=("#667786",ARCADE["mint"],ARCADE["amber"],ARCADE["violet"],"#71b9ff")
+        available=(row["status"]=="active" and row.get("current_player")==self.plugin.call
+                   and not row.get("pending_action") and not row.get("resync_pending")
+                   and tab not in self.replays and not self._engine().observer_mode
+                   and self._engine().tx_enabled)
+        rects=[]
+        for c in view.get("cells",[]):
+            r,co=c["row"],c["col"]
+            if (r+co)%2!=1:continue
+            horizontal=r%2==0
+            owner=int(c.get("owner") or 0)
+            color=palette[owner]
+            canvas.pen(color, 5 if owner else 2.8,cap="round")
+            if horizontal:
+                x=ox+(co//2)*step
+                y=oy+(r//2)*step
+                canvas.line(x+8,y,x+step-8,y)
+                rect=(x+6,y-13,step-12,26,c.get("action"))
+            else:
+                x=ox+(co//2)*step
+                y=oy+(r//2)*step
+                canvas.line(x,y+8,x,y+step-8)
+                rect=(x-13,y+6,26,step-12,c.get("action"))
+            if available and c.get("action") is not None:
+                rects.append(rect)
+        canvas.pen(None);canvas.brush("#e0e9f3")
+        for r in range(4):
+            for c in range(4):
+                canvas.circle(ox+c*step,oy+r*step,6)
+        for i,line in enumerate(view.get("lines",[])[:4]):
+            canvas.font(11,bold=False);canvas.text_colour(ARCADE["text"])
+            canvas.text(23,136+i*14,_arcade_fit(line,max(70,w-48),11))
+        _arcade_eyebrow(canvas,24,h-24,
+            "DRAW A GRAY LINE · CLOSE A BOX TO SCORE" if available else
+            "GRAY = AVAILABLE · COLORS = DRAWN",width=w-48)
+        self.hitboxes[tab]=dict(kind="table-game",sid=row["id"],
+                                revision=row.get("revision"),rects=rects)
+
     def _paint_table_game(self, canvas, row, tab):
+        if row.get("game_id")==14:
+            return self._paint_dots(canvas,row,tab)
         if row.get("game_id")==15:
             return self._paint_uno(canvas,row,tab)
         if row.get("game_id")==16:
@@ -3742,6 +4274,12 @@ class NativeArcadeTabs:
             canvas, "game:" + str(row["id"]), "full", "OPEN FULL GAME",
             42, y + 181, min(196, canvas.width - 84), 39, sid=row["id"],
         )
+        if canvas.width >= 470:
+            self._canvas_button(
+                canvas, "game:" + str(row["id"]), "web", "OPEN IN BROWSER",
+                254, y + 181, min(196, canvas.width - 274), 39,
+                variant="secondary", sid=row["id"],
+            )
 
     def _session_for_hit(self, tab, hit):
         row = self._session(hit.get("sid"))
@@ -3754,6 +4292,117 @@ class NativeArcadeTabs:
         ):
             return None
         return row
+
+    def stage_world_region(self, tab, region, role):
+        """Explicit Globus right-click selection; no RF until a commit action.
+
+        Unlike tap-to-toggle, right-clicking the same mark must never erase
+        the selection. Role checks mirror the existing native-map selection.
+        """
+        if (role not in ("selected", "source", "target") or not tab.startswith("game:")
+                or tab not in self.opened or tab in self.replays):
+            return False
+        row = self._session(tab[5:])
+        if (not row or row.get("game_id") != 17 or row.get("status") != "active"
+                or row.get("current_player") != self.plugin.call
+                or row.get("pending_action") or row.get("resync_pending")):
+            return False
+        view = row.get("view") or {}
+        regions = view.get("regions") or ()
+        if type(region) is not int or not 0 <= region < len(regions):
+            return False
+        key = (row["id"], row.get("revision"))
+        plan = self.world_plan.get(tab)
+        if not plan or plan.get("key") != key:
+            plan = {"key": key, "selected": None, "source": None, "target": None, "alloc": {}}
+            self.world_plan[tab] = plan
+        current = regions[region]
+        seat = view["turn_seat"]
+        phase = view["phase"]
+        if role == "source":
+            if (phase not in ("attack", "fortify") or current["owner"] != seat
+                    or current["armies"] <= 1):
+                return False
+            plan["source"] = region
+            plan["target"] = None
+        elif role == "target":
+            source = plan.get("source")
+            if source is None or source == region:
+                return False
+            if phase == "attack":
+                if current["owner"] == seat or region not in regions[source]["neighbors"]:
+                    return False
+            elif phase == "fortify":
+                if current["owner"] != seat:
+                    return False
+                if view.get("rules") == "classic":
+                    if region not in regions[source]["neighbors"]:
+                        return False
+                else:
+                    reachable = {source}
+                    queue = [source]
+                    while queue:
+                        from_region = queue.pop()
+                        for neighbor in regions[from_region]["neighbors"]:
+                            if neighbor not in reachable and regions[neighbor]["owner"] == seat:
+                                reachable.add(neighbor)
+                                queue.append(neighbor)
+                    if region not in reachable:
+                        return False
+            else:
+                return False
+            plan["target"] = region
+        plan["selected"] = region
+        self.plugin.refresh(tab)
+        self.bridge.world_globus.refresh_focus()
+        return True
+
+    def select_world_region(self, tab, region):
+        """Select an existing World Conquest territory, with NO radio traffic."""
+        if not tab.startswith("game:") or tab not in self.opened or tab in self.replays:
+            return False
+        row = self._session(tab[5:])
+        if (not row or row.get("game_id") != 17 or row.get("status") != "active"
+                or row.get("current_player") != self.plugin.call
+                or row.get("pending_action") or row.get("resync_pending")):
+            return False
+        view = row.get("view") or {}
+        if type(region) is not int or not 0 <= region < len(view.get("regions", ())):
+            return False
+        key = (row["id"], row.get("revision"))
+        plan = self.world_plan.get(tab)
+        if not plan or plan.get("key") != key:
+            plan = {"key": key, "selected": None, "source": None, "target": None, "alloc": {}}
+            self.world_plan[tab] = plan
+        r = view["regions"][region]
+        if plan["selected"] == region:
+            plan["selected"] = None
+            if plan["source"] == region:
+                plan["source"] = None
+                plan["target"] = None
+            elif plan["target"] == region:
+                plan["target"] = None
+        else:
+            plan["selected"] = region
+            seat = view["turn_seat"]
+            if view["phase"] == "attack":
+                if r["owner"] == seat and r["armies"] > 1:
+                    plan["source"] = region
+                    plan["target"] = None
+                elif (plan["source"] is not None
+                      and region in view["regions"][plan["source"]]["neighbors"]
+                      and r["owner"] != seat):
+                    plan["target"] = region
+            elif view["phase"] == "fortify" and r["owner"] == seat:
+                if (plan["source"] is None or
+                        view["regions"][plan["source"]]["armies"] < 2):
+                    plan["source"] = region
+                    plan["target"] = None
+                elif plan["source"] != region:
+                    plan["target"] = region
+        self.plugin.refresh(tab)
+        self.bridge.world_globus.refresh_focus()
+        return True
 
     def pointer(self, e):
         if e.tab not in self.opened or e.tab.startswith("watch:"):
@@ -3808,36 +4457,10 @@ class NativeArcadeTabs:
                 if x <= e.x < x+w and y <= e.y < y+h:
                     self._world_action(e.tab,hit,row,action)
                     return
-            # Click the drawn territory polygon, not only the tiny army marker.
-            for region,pts in reversed(hit["polygons"]):
-                if _world_inside(pts,e.x,e.y):
-                    plan=self.world_plan[e.tab]
-                    view=row["view"]
-                    r=view["regions"][region]
-                    if plan["selected"]==region:
-                        plan["selected"]=None
-                        if plan["source"]==region:
-                            plan["source"]=None
-                            plan["target"]=None
-                        elif plan["target"]==region:
-                            plan["target"]=None
-                        self.plugin.refresh(e.tab)
-                        return
-                    plan["selected"]=region
-                    seat=view["turn_seat"]
-                    if view["phase"]=="attack":
-                        if r["owner"]==seat and r["armies"]>1:
-                            plan["source"]=region;plan["target"]=None
-                        elif (plan["source"] is not None and
-                              region in view["regions"][plan["source"]]["neighbors"] and
-                              r["owner"]!=seat):
-                            plan["target"]=region
-                    elif view["phase"]=="fortify" and r["owner"]==seat:
-                        if plan["source"] is None or view["regions"][plan["source"]]["armies"]<2:
-                            plan["source"]=region;plan["target"]=None
-                        elif plan["source"]!=region:
-                            plan["target"]=region
-                    self.plugin.refresh(e.tab)
+            # The native canvas and Globus feed the SAME local selection path.
+            for region, pts in reversed(hit["polygons"]):
+                if _world_inside(pts, e.x, e.y):
+                    self.select_world_region(e.tab, region)
                     return
         elif hit["kind"] == "wayfarer":
             for x,y,w,h,command in hit["rects"]:
@@ -3940,6 +4563,8 @@ class NativeArcadeTabs:
             self.plugin.refresh(e.tab)
 
     def closed(self, tab):
+        if tab == "arcade:geo":
+            self.bridge.geo_challenge.stop()
         # Closing a tab is not the same as reading its messages. Preserve its
         # unread count so it is still visible when the table is reopened.
         self._forget(tab)

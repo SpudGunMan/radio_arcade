@@ -2,6 +2,9 @@
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const state = { snapshot: null, selectedId: null, selectedInitialized: false, session: null, listSignature: "", sessionSignature: "", actionSignature: "", chatSignature: "", busy: false, toastTimer: null, setupShown: false, creating:false, chatVisible:null, focusMode:false, librarySignature:"", submitting:new Set(), islandSelection: null, lastTankAnimation: null, lastTankMotion: null, tankZoom: 1, tankWeapons: new Map(), tankAim: new Map(), tankCameras: new Map(), wordDrafts: new Map(), moveCueSeen:new Map(), moveCueTimer:null, unreadBySession: {}, wayfarerControls:new Map(), wayfarerDrafts:new Map(), pokerDiscards:new Map(), unoWildChoice:new Map() };
+const linkedSession = new URLSearchParams(window.location.search).get("session");
+state.requestedSession = linkedSession && /^[0-9a-f]{16}$/i.test(linkedSession)
+  ? linkedSession.toUpperCase() : null;
 const UNREAD_KEY = "radio-arcade-unread-v1";
 try { state.unreadBySession = JSON.parse(localStorage.getItem(UNREAD_KEY) || "{}"); } catch { state.unreadBySession = {}; }
 if (!state.unreadBySession || typeof state.unreadBySession !== "object" || Array.isArray(state.unreadBySession)) state.unreadBySession = {};
@@ -37,6 +40,12 @@ const GAME_PREVIEWS = {
   "tic-tac-toe": ["✕", "A quick classic for a friendly on-air rivalry."],
   nim: ["◇", "Take turns removing pieces. Plan the final move."],
   poker: ["♠", "Pick Draw, Texas Holdem or Omaha · play-chip betting · opponents face-down."],
+  "dots-and-boxes": ["▦", "Connect dots, claim boxes and earn extra turns."],
+  uno: ["🃏", "Play cards by color or number, including wilds and skips."],
+  "world-conquest": ["🌍", "Conquer territories with compact step-by-step decisions."],
+  wayfarer: ["🧭", "Explore a shared seeded world locally and sync discoveries."],
+  "pico8-cartridge": ["👾", "Launch a compatible cartridge in the full game window."],
+  "external-game": ["🕹", "Play an external game through the desktop client."],
 };
 
 function node(tag, className, text) {
@@ -98,9 +107,31 @@ function renderActivity(events) {
     activityInbox = node("section", "activity-inbox"); activityInbox.hidden = true;
     activityInbox.setAttribute("aria-label", "Notifications");
     document.body.append(activityInbox);
-    button.addEventListener("click", () => { activityInbox.hidden = !activityInbox.hidden; button.textContent = "Notifications"; });
+    button.setAttribute("aria-expanded","false");
+    button.setAttribute("aria-controls","activity-inbox");
+    activityInbox.id="activity-inbox";
+    button.addEventListener("click", () => {
+      activityInbox.hidden = !activityInbox.hidden;
+      button.setAttribute("aria-expanded",String(!activityInbox.hidden));
+      button.setAttribute("aria-label",activityInbox.hidden?"Open notifications":"Close notifications");
+      if(!activityInbox.hidden)button.textContent="Notifications";
+    });
+    document.addEventListener("keydown",event=>{
+      if(event.key==="Escape"&&!activityInbox.hidden){
+        activityInbox.hidden=true;button.setAttribute("aria-expanded","false");button.focus();
+      }
+    });
+    document.addEventListener("pointerdown",event=>{
+      if(!activityInbox.hidden&&!activityInbox.contains(event.target)&&!button.contains(event.target)){
+        activityInbox.hidden=true;button.setAttribute("aria-expanded","false");
+      }
+    });
     activityInbox.button = button;
   }
+  const currentEvents=JSON.stringify(events.map(event=>[event.id,event.title,event.body,event.session_id]));
+  if(activityInbox.dataset.signature!==currentEvents){
+  activityInbox.dataset.signature=currentEvents;
+  const previousScroll=activityInbox.scrollTop;
   activityInbox.replaceChildren();
   const enable = node("button", "button secondary", "Enable desktop notifications"); enable.type = "button";
   enable.addEventListener("click", async () => {
@@ -116,6 +147,8 @@ function renderActivity(events) {
     const entry = node("button", "activity-entry", `${event.title} · ${event.body}`); entry.type = "button";
     entry.addEventListener("click", () => openActivityTable(event.session_id));
     activityInbox.append(entry);
+  }
+  activityInbox.scrollTop=previousScroll;
   }
   const fresh = events.filter(event => !activitySeen.has(event.id));
   for (const event of fresh) {
@@ -160,13 +193,44 @@ function switchPane(pane) {
     button.classList.toggle("active", selected);
     button.setAttribute("aria-pressed", String(selected));
   }
-  window.scrollTo({ top: 0, behavior: "instant" });
+  window.scrollTo({ top: 0, behavior: "auto" });
 }
 
 function placeSessionActions() {
   // Table actions live with the board on all screen sizes.
   const actions=$("#session-actions"),banner=$("#turn-banner");
   if(actions.previousElementSibling!==banner)banner.after(actions);
+}
+
+function applyBoardDensity() {
+  const active=Boolean(state.boardFirst);
+  const arena=$(".arena-panel"),button=$("#board-first-toggle");
+  arena.classList.toggle("board-first",active);
+  button.setAttribute("aria-pressed",String(active));
+  button.textContent=active?"Show details":"Board first";
+  button.title=active?"Show the full table heading and scoreboard":"Give the game board more room";
+}
+function loadBoardDensity(callsign) {
+  if(state.boardFirstOwner===callsign)return;
+  state.boardFirstOwner=callsign;
+  try {state.boardFirst=localStorage.getItem(`radio-arcade-board-first-${callsign}`)==="1";}
+  catch{state.boardFirst=false;}
+  applyBoardDensity();
+}
+$("#board-first-toggle").addEventListener("click",()=>{
+  state.boardFirst=!state.boardFirst;
+  applyBoardDensity();
+  try{localStorage.setItem(`radio-arcade-board-first-${state.boardFirstOwner}`,state.boardFirst?"1":"0");}
+  catch{/* The layout change works even with storage disabled. */}
+});
+
+// Keep sticky mobile tab navigation aligned with a header that may wrap into
+// two rows (especially when TX is available). Avoid hard-coded top offsets.
+if("ResizeObserver" in window){
+  const topbar=$(".topbar");
+  new ResizeObserver(()=>{
+    document.documentElement.style.setProperty("--mobile-topbar-height",`${Math.ceil(topbar.getBoundingClientRect().height)}px`);
+  }).observe(topbar);
 }
 
 function applyWorkspace(){
@@ -197,7 +261,77 @@ function updateTableSetup() {
     : "Direct table · Enter a callsign for an invitation, or invite a station after creating the table.";
 }
 
+function renderGossipCountdown(gossip={}) {
+  const root=$("#score-gossip-warning"), label=$("#score-gossip-countdown");
+  if(!root||!label)return;
+  const counting=gossip.status==="countdown";
+  root.hidden=!counting;
+  if(counting)label.textContent=`Score gossip in ${Math.max(0,Number(gossip.seconds_remaining)||0)}s`;
+}
+
+function renderGlobalTx(snapshot) {
+  renderGossipCountdown(snapshot.score_gossip);
+
+  const label=$("#global-tx-label"), progress=$("#global-tx-progress");
+  if(!label||!progress)return;
+  const last=snapshot.last_transmission;
+  const awaiting=(snapshot.sessions||[]).find(s=>s.has_pending_action);
+  const recent=last && Date.now()/1000-(last.completed||last.started)<7;
+  let mode="idle",message="RF idle";
+  if(snapshot.transport==="practice")message="Local · no RF";
+  else if(!snapshot.tx_enabled)message="TX paused";
+  else if(snapshot.transmitting&&last){mode="busy";message="Submitting · "+last.kind;}
+  else if(awaiting){mode="awaiting";message="Awaiting confirmation · "+awaiting.game;}
+  else if(recent&&last){mode="sent";message="Submitted · "+last.kind;}
+  label.textContent=message;
+  progress.dataset.mode=mode;
+  progress.setAttribute("aria-valuetext",message);
+  if(mode==="sent")progress.setAttribute("aria-valuenow","100");
+  else progress.removeAttribute("aria-valuenow");
+}
+
+function renderLeaderboard(scores=[]) {
+  const root=$("#leaderboard-body");if(!root)return;
+  const signature=JSON.stringify([scores,(state.snapshot?.catalog||[]).map(g=>[g.game_id,g.name,g.key])]);
+  if(root.dataset.signature===signature)return;
+  root.dataset.signature=signature;
+  const scroll=root.scrollTop;
+  root.replaceChildren();
+  if(!scores.length){root.append(node("p","","No witnessed or heard scores yet. Complete a game or hear a score postcard."));return;}
+  const names=new Map((state.snapshot?.catalog||[]).map(g=>[g.game_id,g]));
+  for(const [index,score] of scores.entries()){
+    const game=names.get(score.game_id)||(score.game_id===19
+      ? {name:"Globus Geography",key:"globus-geography"}
+      : {name:"Game #"+score.game_id,key:""});
+    const row=node("div","leaderboard-row");
+    const icon=score.game_id===19?"🌐":(GAME_PREVIEWS[game.key]||["✦"])[0];
+    const isBest=score.scoring_version===2;
+    const metrics=score.metrics||{};
+    const description=isBest&&score.game_id===19&&metrics.result==="solo"
+      ? `Solo · ${metrics.difficulty||metrics.mode||"Geography"} · ${metrics.rounds||10} locations · avg ${metrics.avg_km??"—"} km · ${metrics.avg_seconds??"—"} s`
+      : isBest?metrics.turns?
+      `${metrics.result} · ${metrics.turns} moves/rounds · pace +${metrics.pace} · skill +${metrics.technique} · ${metrics.detail}`:
+      "Best match · breakdown available only to the original witness":
+      "Legacy career XP · not directly comparable with best-match results";
+    row.title=description;
+    row.append(node("span","leaderboard-rank",String(index+1)),node("span","leaderboard-icon",icon),
+               node("span","leaderboard-owner",score.player),node("span","leaderboard-game",game.name),
+               node("strong","leaderboard-score",Number(score.score).toLocaleString()+
+                    (isBest?" / 1k":"")),
+               node("span","leaderboard-source",(isBest?"Best":"Legacy")+" · "+
+                    (score.source==="witnessed"?"Witnessed":"Heard claim")));
+    if(isBest&&(metrics.turns||score.game_id===19)){
+      const detail=node("small","leaderboard-detail",description);
+      row.append(detail);
+    }
+    root.append(row);
+  }
+  root.scrollTop=scroll;
+}
+
 function setConnection(snapshot) {
+  loadBoardDensity(snapshot.callsign||"station");
+  renderGlobalTx(snapshot);
   const status = $("#connection-status");
   status.classList.toggle("offline", !snapshot.ready || !snapshot.connected);
   const label = status.lastElementChild;
@@ -223,8 +357,8 @@ function setConnection(snapshot) {
   const recentTx = lastTx && Date.now() / 1000 - (lastTx.completed || lastTx.started) < 6;
   activity.classList.toggle("active", Boolean(snapshot.transmitting));
   activity.textContent = snapshot.transmitting && lastTx
-    ? `SENDING · ${lastTx.kind} to ${lastTx.destination} · ${lastTx.reason}`
-    : recentTx && lastTx ? `TX SENT · ${lastTx.kind} to ${lastTx.destination} · ${lastTx.reason}` : "";
+    ? `SUBMITTING · ${lastTx.kind} to ${lastTx.destination} · ${lastTx.reason}`
+    : recentTx && lastTx ? `SUBMITTED · ${lastTx.kind} to ${lastTx.destination} · ${lastTx.reason}` : "";
   activity.title = activity.textContent;
 }
 
@@ -323,6 +457,10 @@ function renderSessionList(sessions) {
   if (!state.selectedInitialized && state.snapshot?.callsign) {
     state.selectedInitialized = true;
     try { state.selectedId = localStorage.getItem(`radio-arcade-selected-${state.snapshot.callsign}`) || null; } catch { /* Keep the in-memory selection. */ }
+    if (state.requestedSession && sessions.some(row => row.id === state.requestedSession)) {
+      state.selectedId = state.requestedSession;
+      state.requestedSession = null;
+    }
   }
   $("#session-count").textContent = sessions.length;
   $("#mobile-table-count").textContent = sessions.length;
@@ -462,16 +600,18 @@ function addActionInput(parent, placeholder, id) {
 
 function renderSessionActions(session) {
   const actions = $("#session-actions");
+  const wasOpen=Boolean(actions.querySelector(".table-action-menu")?.open);
   actions.replaceChildren();
   const menu=node("details","table-action-menu"),summary=node("summary","button secondary","Table ⋯");
   menu.append(summary);const more=node("div","table-action-content");menu.append(more);
   const command = (name, extra = {}) => sendCommand(name, { session_id: session.id, ...extra });
   const owner = session.coordinator === state.snapshot.callsign;
-  const definition=state.snapshot.catalog.find(g=>g.game_id===session.game_id);
+  const definition=state.snapshot.catalog.find(g=>g.game_id===session.game_id) ||
+    (session.view?.kind ? {key:session.view.kind,name:session.game,game_id:session.game_id} : null);
   if(definition)addButton(more,"How to play",()=>showGuide(definition));
   addButton(more,"Move history",()=>showMoveHistory(session));
   addButton(more,"Visual replay",()=>showReplay(session));
-  if(session.last_opponent_cue && session.view?.kind!=="scorched-earth")
+  if(session.last_action_cue && session.view?.kind!=="scorched-earth")
     addButton(more,"Replay last move",()=>animateLastOpponentMove(session));
   if (session.status === "active" && !isObserver() && (isPractice() || session.players.includes(state.snapshot.callsign))) {
     const forfeit = addButton(more, "Forfeit game…", () => {
@@ -534,6 +674,7 @@ function renderSessionActions(session) {
     command("delete_game");
   });
   actions.append(menu);
+  menu.open=wasOpen;
 }
 
 function requestSessionSync(session) {
@@ -710,6 +851,16 @@ function renderBattleship(session, view, host) {
     rules.append(summary,node("p","","Carrier: one 50% fighter intercept roll. Battleship: one adjacent double shot. Cruiser: one free move; other moves cost one of three supplies. Destroyer: silently disarms one mine. Submarine: one row sonar scan. Patrol boat: carries one optional hidden mine. One-cell inflatable decoy is optional."));
     wrapper.append(rules);
   }
+  // Base ocean squares must use explicit grid coordinates. Otherwise the
+  // browser auto-placement algorithm treats the ship sprites and hit/mine
+  // overlays as occupied grid tracks, skips those spots for auto-placed
+  // water cells, and grows the ocean into an 11th/12th row after placement.
+  const placeWaterCell = (cell, index) => {
+    cell.dataset.oceanCell=index;
+    cell.style.gridRow=String(Math.floor(index/10)+1);
+    cell.style.gridColumn=String(index%10+1);
+    return cell;
+  };
   const drawFleet = (grid, fleets) => {
     fleets.forEach((cells, index) => {
       if(!cells || !cells.length)return;
@@ -734,7 +885,7 @@ function renderBattleship(session, view, host) {
     }
     const grid=node("div","battleship-grid");
     grid.dataset.moveBoard="incoming";
-    for(let i=0;i<100;i++){const b=node("span",`battleship-cell ${ownCells.has(i)?"bs-ship":""}`);b.dataset.moveCell=i;grid.append(b);}
+    for(let i=0;i<100;i++){const b=placeWaterCell(node("span",`battleship-cell ${ownCells.has(i)?"bs-ship":""}`),i);b.dataset.moveCell=i;grid.append(b);}
     drawFleet(grid, session.private_fleet || []);
     if (!sea) {
       for (const [cell, value] of (view.incoming_shots || []).entries()) {
@@ -809,7 +960,7 @@ function renderBattleship(session, view, host) {
       persist();
     }
     for(let i=0;i<100;i++){
-      const b=node("button","battleship-cell");b.type="button";
+      const b=placeWaterCell(node("button","battleship-cell"),i);b.type="button";
       b.title=String.fromCharCode(65+i%10)+(1+Math.floor(i/10));b.setAttribute("aria-label",b.title);
       b.addEventListener("pointerenter",()=>paintPreview(i));b.addEventListener("focus",()=>paintPreview(i));
       b.addEventListener("pointerleave",()=>paintPreview(null));b.addEventListener("blur",()=>paintPreview(null));
@@ -855,20 +1006,71 @@ function renderBattleship(session, view, host) {
     const ships = sea ? (draft.ships || []) : draft;
     draft.ships = ships;
     if (sea) { draft.minePlaced = Boolean(draft.minePlaced); draft.decoyPlaced = Boolean(draft.decoyPlaced); }
-    let vertical = false;
+    let vertical = Boolean(draft.vertical);
     const size = fleetSizes[ships.length];
-    const rotate = node("button", "button secondary", "Orientation: horizontal · rotate"); rotate.type = "button";
-    rotate.addEventListener("click", () => { vertical = !vertical; rotate.textContent = `Orientation: ${vertical ? "vertical" : "horizontal"} · rotate`; });
+    const available=canTransmit() && session.status==="active" && !session.has_pending_action && !recoveryNeeded(session);
+    const persistDraft=()=>{ draft.vertical=vertical;localStorage.setItem(draftKey,JSON.stringify(draft)); };
+    const rotate = node("button", "button secondary", ""); rotate.type = "button";
+    rotate.classList.add("bs-rotate");
+    rotate.textContent=`Orientation: ${vertical ? "vertical" : "horizontal"} · R`;
+    rotate.disabled=!available;
+    rotate.addEventListener("click", () => {
+      vertical = !vertical;rotate.textContent=`Orientation: ${vertical ? "vertical" : "horizontal"} · R`;
+      persistDraft();
+    });
+    const undo=node("button","button secondary bs-undo","↶ Undo last");undo.type="button";
+    undo.disabled=!available||(!ships.length&&!draft.minePlaced&&!draft.decoyPlaced);
+    undo.addEventListener("click",()=>{
+      if(draft.decoyPlaced){draft.decoyPlaced=false;delete draft.decoy;}
+      else if(draft.minePlaced){draft.minePlaced=false;delete draft.mine;}
+      else if(ships.length)ships.pop();
+      persistDraft();renderGame(session);
+    });
+    const reset=node("button","button secondary bs-reset","Clear placement");reset.type="button";
+    reset.disabled=!available||!ships.length;
+    reset.addEventListener("click",()=>{
+      if(!window.confirm("Clear your local fleet placement and start over? No radio transmission will be sent."))return;
+      localStorage.removeItem(draftKey);renderGame(session);
+    });
     const stage = ships.length < fleetSizes.length ? `Place ${shipNames[ships.length]} ${ships.length+1} of ${fleetSizes.length} · length ${size}` : sea && !draft.minePlaced ? "Place the hidden mine on your patrol boat (optional)" : sea && !draft.decoyPlaced ? "Place the one-cell inflatable decoy in open water (optional)" : "Fleet ready";
-    wrapper.append(node("p", "", stage));
-    if (ships.length < fleetSizes.length) wrapper.append(rotate);
-    if (sea && ships.length === fleetSizes.length && !draft.minePlaced) { const skip=node("button","button secondary","Skip mine");skip.type="button";skip.addEventListener("click",()=>{draft.minePlaced=true;localStorage.setItem(draftKey,JSON.stringify(draft));renderGame(session);});wrapper.append(skip); }
-    if (sea && ships.length === fleetSizes.length && draft.minePlaced && !draft.decoyPlaced) { const skip=node("button","button secondary","Skip decoy");skip.type="button";skip.addEventListener("click",async()=>{draft.decoyPlaced=true;localStorage.setItem(draftKey,JSON.stringify(draft));try{await request("/api/command",{method:"POST",body:JSON.stringify({command:"place_battleship_fleet",session_id:session.id,ships,mines:draft.mine==null?[]:[draft.mine],decoys:[]})});localStorage.removeItem(draftKey);await refresh();}catch(error){notify(error.message);renderGame(session);}});wrapper.append(skip); }
-    const grid = node("div", "battleship-grid");
+    wrapper.append(node("p", "bs-placement-prompt", stage));
+    const setupControls=node("div","bs-tactical-controls bs-setup-controls");
+    if(ships.length<fleetSizes.length)setupControls.append(rotate);
+    setupControls.append(undo,reset);
+    wrapper.append(setupControls);
+    if(!available)wrapper.append(node("p","turn-meta","Waiting for the current radio transaction; deployment is paused."));
+    else wrapper.append(node("p","turn-meta","Select a square to place the next vessel. Green = valid · red = blocked · press R to rotate. Undo and clear are local only."));
+    wrapper.addEventListener("keydown",event=>{
+      if(event.key.toLowerCase()==="r"&&!rotate.disabled&&ships.length<fleetSizes.length){
+        event.preventDefault();rotate.click();
+      }
+    });
+    if (sea && ships.length === fleetSizes.length && !draft.minePlaced) { const skip=node("button","button secondary","Skip mine");skip.type="button";skip.disabled=!available;skip.addEventListener("click",()=>{draft.minePlaced=true;localStorage.setItem(draftKey,JSON.stringify(draft));renderGame(session);});wrapper.append(skip); }
+    if (sea && ships.length === fleetSizes.length && draft.minePlaced && !draft.decoyPlaced) { const skip=node("button","button secondary","Skip decoy");skip.type="button";skip.disabled=!available;skip.addEventListener("click",async()=>{draft.decoyPlaced=true;localStorage.setItem(draftKey,JSON.stringify(draft));try{await request("/api/command",{method:"POST",body:JSON.stringify({command:"place_battleship_fleet",session_id:session.id,ships,mines:draft.mine==null?[]:[draft.mine],decoys:[]})});localStorage.removeItem(draftKey);await refresh();}catch(error){notify(error.message);renderGame(session);}});wrapper.append(skip); }
+    const grid = node("div", "battleship-grid bs-placement-grid");
+    const allWater=[];
+    function highlight(cell){
+      allWater.forEach(square=>square.classList.remove("bs-preview-valid","bs-preview-invalid"));
+      if(cell===null||ships.length>=fleetSizes.length||!available)return;
+      const row=Math.floor(cell/10),col=cell%10;
+      const coordinates=Array.from({length:size},(_,j)=>[row+(vertical?j:0),col+(vertical?0:j)]);
+      const inBounds=coordinates.every(([r,c])=>r<10&&c<10);
+      const candidate=coordinates.filter(([r,c])=>r<10&&c<10).map(([r,c])=>r*10+c);
+      const good=inBounds&&!candidate.some(i=>ships.some(ship=>ship.includes(i)));
+      for(const i of candidate)allWater[i]?.classList.add(good?"bs-preview-valid":"bs-preview-invalid");
+    }
     for (let i=0;i<100;i++) {
       const shipCells = ships.flat(), isShip = shipCells.includes(i);
-      const button = node("button", `battleship-cell${isShip ? " bs-ship" : ""}`); button.type="button";
+      const button = placeWaterCell(node("button", `battleship-cell${isShip ? " bs-ship" : ""}`),i); button.type="button";
+      button.title=`${String.fromCharCode(65+i%10)}${Math.floor(i/10)+1}`;
+      button.setAttribute("aria-label",button.title+(isShip?" · deployed ship":" · empty water"));
+      button.disabled=!available;
+      button.addEventListener("pointerenter",()=>highlight(i));
+      button.addEventListener("pointerleave",()=>highlight(null));
+      button.addEventListener("focus",()=>highlight(i));
+      button.addEventListener("blur",()=>highlight(null));
       button.addEventListener("click", async () => {
+        if(!available)return;
         if (ships.length < fleetSizes.length) {
           const row=Math.floor(i/10), col=i%10;
           const cells=Array.from({length:size},(_,j)=>vertical?(row+j)*10+col:row*10+col+j);
@@ -886,7 +1088,7 @@ function renderBattleship(session, view, host) {
           try { await request("/api/command",{method:"POST",body:JSON.stringify({command:"place_battleship_fleet",session_id:session.id,ships,mines:sea&&draft.mine!=null?[draft.mine]:[],decoys:sea&&draft.decoy!=null?[draft.decoy]:[]})}); localStorage.removeItem(draftKey); await refresh(); }
           catch(error){notify(error.message);}
         } else renderGame(session);
-      }); grid.append(button);
+      }); allWater.push(button);grid.append(button);
     }
     drawFleet(grid, ships);
     if (sea && draft.mine != null) { const token=node("span","bs-token bs-mine","✹"); token.style.gridArea=`${Math.floor(draft.mine/10)+1} / ${draft.mine%10+1}`; grid.append(token); }
@@ -932,7 +1134,7 @@ function renderBattleship(session, view, host) {
     }
     const grid=node("div","battleship-grid");
     grid.dataset.moveBoard="enemy";
-    view.shots.forEach((value,index)=>{const row=Math.floor(index/10),col=index%10; const b=node("button",`battleship-cell bs-${value}`,value===1?"○":value===2?"✕":value>=3?`S${value-2}`:"");b.type="button";b.dataset.moveCell=index;b.title=`${String.fromCharCode(65+col)}${row+1}: ${value===1?"miss":value===2?"hit":value>=3?"sunk":"uncalled"}`;b.setAttribute("aria-label",b.title);b.disabled=!canAct(session)||(!sea&&(view.phase!=="call"||session.current_player!==state.snapshot?.callsign))||value!==0||(sea&&(seaMode==="sonar"||(seaMode==="double"&&(col>8||view.shots[index+1]!==0))));b.addEventListener("click",()=>submitAction([sea&&seaMode==="double"?100+row*9+col:index]));grid.append(b);if(sea)seaGridButtons.push(b);});
+    view.shots.forEach((value,index)=>{const row=Math.floor(index/10),col=index%10; const b=placeWaterCell(node("button",`battleship-cell bs-${value}`,value===1?"○":value===2?"✕":value>=3?`S${value-2}`:""),index);b.type="button";b.dataset.moveCell=index;b.title=`${String.fromCharCode(65+col)}${row+1}: ${value===1?"miss":value===2?"hit":value>=3?"sunk":"uncalled"}`;b.setAttribute("aria-label",b.title);b.disabled=!canAct(session)||(!sea&&(view.phase!=="call"||session.current_player!==state.snapshot?.callsign))||value!==0||(sea&&(seaMode==="sonar"||(seaMode==="double"&&(col>8||view.shots[index+1]!==0))));b.addEventListener("click",()=>submitAction([sea&&seaMode==="double"?100+row*9+col:index]));grid.append(b);if(sea)seaGridButtons.push(b);});
     const revealed=session.revealed_enemy_ships||[];
     if(revealed.length){
       const fleets=Array.from({length:fleetSizes.length},()=>[]);
@@ -1995,7 +2197,7 @@ function renderWorldConquest(session, view, host) {
       const adjacent=plan.source!==null&&view.regions[plan.source].neighbors.includes(region.id);
       const group=svgElement("g", {
         class:"world-territory"+(selected?" is-selected":"")+(adjacent?" is-adjacent":""),
-        role:"button",tabindex:"0","aria-label":region.name+", "+region.armies+" armies"
+        "data-world-region":region.id,role:"button",tabindex:"0","aria-label":region.name+", "+region.armies+" armies"
       });
       for(const ring of (region.polygons||[region.polygon])){
         group.append(svgElement("polygon",{
@@ -2014,7 +2216,7 @@ function renderWorldConquest(session, view, host) {
     for (const region of view.regions) {
       const [x,y]=project([region.lon,region.lat]);
       const highlight=region.id===plan.source||region.id===plan.target||region.id===plan.selected;
-      const group=svgElement("g",{class:"world-army-badge",role:"button",tabindex:"0"});
+      const group=svgElement("g",{class:"world-army-badge","data-world-badge":region.id,role:"button",tabindex:"0"});
       const select=()=>chooseRegion(region);
       group.addEventListener("click",select);
       group.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();select();}});
@@ -2056,6 +2258,18 @@ function renderWorldConquest(session, view, host) {
       node("p","world-turn-meta",view.finished?"🏆 "+view.winner+" WINS THE WORLD":view.turn+" has the turn"));
     tools.append(head);
     const actions=node("div","world-actions-grid");tools.append(actions);
+    if(view.rules==="classic"){
+      const cards=node("div","world-card-line","♣ Risk cards: "+
+        (view.hand_cards.length?view.hand_cards.map(c=>c<42?view.regions[c].name:"Wild").join(" · "):"none"));
+      tools.append(cards);
+      if(view.phase==="reinforce"&&view.card_sets.length){
+        const cardSet=view.card_sets[0];
+        actions.append(pill("♣ Trade three cards 📡",()=>submitAction([0x13,...cardSet]),true));
+      }
+      if(view.phase==="reinforce"&&view.hand_cards.length>=5){
+        tools.append(node("p","world-hint","Trade a card set before committing reinforcements."));
+      }
+    }
     const help=node("p","world-action-help");
     let phaseHint="";
     if(view.phase==="reinforce") {
@@ -2071,28 +2285,41 @@ function renderWorldConquest(session, view, host) {
         actions.append(pill("＋  Add the rest",()=>addCount(selected.id,view.remaining-spent),spent<view.remaining));
         actions.append(pill("−  Remove 1",()=>addCount(selected.id,-1),(plan.allocations[selected.id]||0)>0));
       }
-      actions.append(pill("↗  Commit reinforcements",()=>{
+      const staged=Object.entries(plan.allocations).map(([t,count])=>[Number(t),count]).sort((a,b)=>a[0]-b[0]);
+      const partial=Boolean(view.step_actions&&staged.length===1&&spent<view.remaining);
+      actions.append(pill(partial?"📡  Place these armies now":"📡  Commit reinforcements",()=>{
         const entries=Object.entries(plan.allocations).map(([t,count])=>[Number(t),count]).sort((a,b)=>a[0]-b[0]);
-        submitAction(entries.length===1?[0x10,entries[0][0]]:
+        submitAction(entries.length===1?
+          (entries[0][1]===view.remaining?[0x10,entries[0][0]]:
+           [0x12,entries[0][0],entries[0][1]]):
           [0x11,...entries.flatMap(([t,count])=>[t,count])]);
-      },spent===view.remaining,true));
+      },spent>0&&(spent===view.remaining||partial),true));
       if(spent)actions.append(pill("Clear draft",()=>{plan.allocations={};draw();},true));
-      phaseHint="Choose your territories to stage armies. All assignments send together as one radio move.";
+      phaseHint=view.step_actions?
+        "Stage locally, then commit one territory now or all reinforcements together. Each 📡 sends RF.":
+        "Choose your territories to stage armies. All assignments send together as one radio move.";
     } else if(view.phase==="attack") {
       const diceLabel=node("label","world-dice-label","⚄  ATTACK DICE");
       const dice=node("select","world-select");
       for(let i=1;i<=3;i++){const o=node("option","",i+" dice");o.value=String(i);dice.append(o);}
-      dice.value="3";dice.disabled=!can;diceLabel.append(dice);
+      const maxDice=view.rules==="classic"&&plan.source!==null?
+        Math.max(1,Math.min(3,view.regions[plan.source].armies-1)):3;
+      dice.value=String(maxDice);dice.disabled=!can;diceLabel.append(dice);
       actions.append(diceLabel);
       const valid=plan.source!==null&&plan.target!==null&&view.regions[plan.source].neighbors.includes(plan.target)
         &&owned(view.regions[plan.source])&&!owned(view.regions[plan.target])&&view.regions[plan.source].armies>1;
-      actions.append(pill("⚔  Attack this border ↗",()=>{
-        submitAction([0x20,plan.source,plan.target,Number(dice.value),0]);
+      actions.append(pill(view.step_actions?"⚄  Roll once 📡":"⚔  Attack this border 📡",()=>{
+        submitAction([view.step_actions?0x21:0x20,plan.source,plan.target,
+          Math.min(Number(dice.value),maxDice),0]);
       },valid,true));
+      if(view.step_actions)actions.append(pill("⚔  Fight to finish 📡",()=>{
+        submitAction([0x20,plan.source,plan.target,Math.min(Number(dice.value),maxDice),0]);
+      },valid));
       actions.append(pill("End attacks ↗",()=>submitAction([0x30])));
       phaseHint=plan.source!==null&&plan.target!==null
         ?view.regions[plan.source].name+"  →  "+view.regions[plan.target].name
-        :"Choose a friendly army (2+) and then an adjacent opponent.";
+        :(view.step_actions?"Choose your border. Roll once to inspect the result before deciding again.":
+          "Choose a friendly army (2+) and then an adjacent opponent.");
     } else if(view.phase==="fortify") {
       const amountLabel=node("label","world-dice-label","♟  ARMIES TO MOVE");
       const amount=node("input","world-count");amount.type="number";amount.min="1";
@@ -2100,7 +2327,8 @@ function renderWorldConquest(session, view, host) {
       amount.value="1";amountLabel.append(amount);actions.append(amountLabel);
       const valid=plan.source!==null&&plan.target!==null&&plan.source!==plan.target&&
         owned(view.regions[plan.source])&&owned(view.regions[plan.target])&&
-        view.regions[plan.source].armies>1;
+        view.regions[plan.source].armies>1&&
+        (view.rules!=="classic"||view.regions[plan.source].neighbors.includes(plan.target));
       actions.append(pill("♟  Fortify ↗",()=>{
         const count=Number(amount.value);
         if(!Number.isInteger(count)||count<1||count>Number(amount.max)){notify("Choose a valid army count.");return;}
@@ -2661,10 +2889,107 @@ function renderPoker(session,view,block){
     result.append(node("strong","",view.winner?"🏆 "+view.winner+(data.hand!==undefined?" wins the match!":" takes the hand!"):"🤝 It's a tie."));
     if(own)result.append(node("span","","Your cards stay visible; opponents stay face-down."));
     table.append(result);
-  }else{
-    table.append(node("p","poker-footnote",data.hand!==undefined?"Play chips only · no cash or prizes":"Quick hand · or choose a tournament above"));
+  }else if(data.hand===undefined){
+    table.append(node("p","poker-footnote","Quick hand · or choose a tournament above"));
   }
   block.append(table);
+}
+
+function renderDotsAndBoxes(session,view,host){
+  // The old generic 7x7 button matrix looked like 49 separate boxes. This
+  // game only has 16 dots and 24 selectable lines; box ownership is already
+  // summarized by the scoreboard and need not be drawn inside every square.
+  const board=node("div","dots-board");
+  board.setAttribute("role","group");
+  board.setAttribute("aria-label","Dots and Boxes: select an available gray line between dots");
+  const active=canAct(session);
+  const colors=["gray","mint","amber","violet","blue"];
+  for(const cell of view.cells||[]){
+    const row=cell.row,col=cell.col;
+    let item;
+    if(row%2===0&&col%2===0){
+      item=node("span","dots-point");
+      item.setAttribute("aria-hidden","true");
+    }else if((row+col)%2===1){
+      const horizontal=row%2===0;
+      const edge=horizontal?(row/2*3+(col-1)/2):(12+(row-1)/2*4+col/2);
+      const occupied=Number(cell.owner)||0;
+      item=node("button",`dots-edge ${horizontal?"dots-horizontal":"dots-vertical"} dots-owner-${occupied}`);
+      item.type="button";
+      item.dataset.moveEdge=String(edge);
+      item.disabled=!active||!cell.action;
+      const start=horizontal?`row ${row/2+1}, columns ${(col+1)/2}–${(col+3)/2}`:
+        `column ${col/2+1}, rows ${(row+1)/2}–${(row+3)/2}`;
+      const owner=occupied?`drawn by ${session.players?.[occupied-1]||"another player"}`:
+        active?"available; click to draw":"available; wait for your turn";
+      item.setAttribute("aria-label",`${horizontal?"Horizontal":"Vertical"} line ${start}; ${owner}`);
+      if(cell.action)item.addEventListener("click",()=>submitAction(cell.action));
+      item.title=item.getAttribute("aria-label");
+    }else continue; // Box interiors remain clear, without numbers or buttons.
+    item.style.gridRow=String(row+1);
+    item.style.gridColumn=String(col+1);
+    board.append(item);
+  }
+  const note=node("p","dots-help",active?
+    "Choose a gray line. Close a square to earn a point and another turn.":
+    "Gray lines are available; colored lines are claimed. Scores are above the board.");
+  host.append(board,note);
+}
+
+// Shared dice widget: independent of the game and of RF framing. Games only
+// supply the standard dice_history record from the confirmed engine state.
+function renderDiceHistory(session){
+  const events=session.dice_history||[];
+  if(!events.length)return null;
+  const panel=node("section","dice-results");
+  panel.setAttribute("aria-label","Confirmed dice results");
+  panel.append(node("div","dice-results-heading","⚄  LAST CONFIRMED DICE ROLL  ·  "+events[0].actor));
+  const renderEvent=(event,container)=>{
+    container.append(node("div","dice-event-title",event.title+" · revision "+event.revision));
+    if(event.total_rounds>event.rounds.length)
+      container.append(node("small","dice-omitted","… "+(event.total_rounds-event.rounds.length)+" earlier rounds · last "+event.rounds.length+" shown"));
+    event.rounds.forEach((round,index)=>{
+      const row=node("div","dice-round");
+      const pairs=node("div","dice-pools");
+      round.groups.forEach((group,j)=>{
+        const pool=node("div","dice-pool");
+        pool.append(node("span","dice-label",group.label));
+        group.values.forEach((number,i)=>{
+          const tile=node("span","dice-face "+(j===0?"dice-attacker":"dice-defender"),String(number));
+          tile.setAttribute("aria-label",group.label+" rolled "+number+" on a "+group.sides+"-sided die");
+          pool.append(tile);
+        });
+        pairs.append(pool);
+      });
+      row.append(pairs);
+      const results=round.comparisons.map(c=>c.left+(c.winner==="attacker"?" > ":" ≤ ")+c.right).join("  ·  ");
+      row.append(node("span","dice-comparison",results+"   ·   lost "+
+        round.losses.attacker+" attacker / "+round.losses.defender+" defender"));
+      container.append(row);
+    });
+    container.append(node("div","dice-summary",event.summary));
+  };
+  const latest=events[0];
+  // A big Fight All action may contain many RNG rounds; show the final result
+  // immediately, while older rounds and previous moves remain opt-in.
+  const primary={...latest,rounds:latest.rounds.slice(-1)};
+  renderEvent(primary,panel);
+  const hidden=latest.rounds.length>1||events.length>1;
+  if(hidden){
+    const more=node("details","dice-more");
+    more.append(node("summary","","View full dice history · "+latest.total_rounds+" latest battle rounds"+
+                     (events.length>1?" · "+(events.length-1)+" earlier battles":"")));
+    if(latest.rounds.length>1){
+      const older=node("div","dice-older");
+      renderEvent({...latest,rounds:latest.rounds.slice(0,-1)},older);
+      more.append(older);
+    }
+    events.slice(1).forEach(event=>{
+      const other=node("div","dice-older");renderEvent(event,other);more.append(other);
+    });
+    panel.append(more);
+  }
+  return panel;
 }
 
 function renderGame(session) {
@@ -2686,11 +3011,14 @@ function renderGame(session) {
   }
   const block = node("div", "game-block");
   block.append(renderScoreStrip(session, view));
+  const dice=renderDiceHistory(session);
+  if(dice)block.append(dice);
   switch (view.kind) {
     case "signal-siege": renderSignalSiege(session, view, block); break;
     case "hexxagon": renderHexxagon(session, view, block); break;
     case "world-conquest": renderWorldConquest(session, view, block); break;
     case "table-game": {
+      if(session.game_id===14){renderDotsAndBoxes(session,view,block);break;}
       if(session.game_id===18){renderWayfarer(session,view,block);break;}
       if(session.game_id===15){renderUno(session,view,block);break;}
       if(session.game_id===16){renderPoker(session,view,block);break;}
@@ -2746,7 +3074,7 @@ function renderChat(messages) {
 }
 
 function animateLastOpponentMove(session, {automatic=false}={}){
-  const cue=session.last_opponent_cue;
+  const cue=session.last_action_cue;
   if(!cue||session.id!==state.selectedId||cue.kind==="scorched-earth")return;
   const key=session.id+":"+cue.revision;
   if(automatic && state.moveCueSeen.get(session.id)===key)return;
@@ -2754,6 +3082,7 @@ function animateLastOpponentMove(session, {automatic=false}={}){
   const root=$("#arena-body");
   if(!root||!root.isConnected)return;
   root.querySelectorAll(".move-wave,.move-popover").forEach(el=>el.remove());
+  root.querySelectorAll(".move-cue-target,.world-move-changed").forEach(el=>el.classList.remove("move-cue-target","world-move-changed"));
   const index=cue.indices?.[Math.floor(cue.indices.length/2)];
   const board=cue.board;
   let target;
@@ -2762,6 +3091,8 @@ function animateLastOpponentMove(session, {automatic=false}={}){
     target=root.querySelector(`[data-move-board="${board}"] [data-move-cell="${index}"]`);
   else target=root.querySelector(`[data-move-cell="${index}"]`);
   const fallback=root.querySelector(".game-block")||root;
+  const changed=cue.kind==="world-conquest" ? (cue.indices||[]).map(i=>root.querySelector(`[data-world-region="${i}"]`)).filter(Boolean) : [];
+  changed.forEach(el=>el.classList.add("world-move-changed"));
   target=target||fallback;
   target.classList.add("move-cue-target");
   const wave=node("span","move-wave"+(cue.outcome==="hit"||cue.outcome==="sunk"?" move-wave-hit":cue.outcome==="miss"?" move-wave-miss":""));
@@ -2770,17 +3101,47 @@ function animateLastOpponentMove(session, {automatic=false}={}){
   const label=cue.kind==="battleship-classic"||cue.kind==="sea-warfare"?
     cue.actor+" · "+({"miss":"MISS · white splash","hit":"HIT · red splash","sunk":"SUNK · red splash","incoming":"Incoming shot"}[cue.outcome]||cue.description):
     cue.actor+" · "+cue.description;
-  const pop=node("div","move-popover",label);
+  const effect=cue.effect||{};
+  const extras=[];
+  function mark(el,cls){if(el){el.classList.add(cls);extras.push(()=>el.classList.remove(cls));}}
+  if(cue.kind==="poker"){
+    const cards=root.querySelectorAll(".poker-community-cards .poker-card");
+    (effect.reveal||[]).forEach(i=>mark(cards[i],"action-card-reveal"));
+    if(effect.chips||effect.award)mark(root.querySelector(".poker-status"),"action-chip-pulse");
+    if(effect.award)mark(root.querySelector(".poker-result"),"action-celebrate");
+  }else if(cue.kind==="uno"){
+    if(effect.discard)mark(root.querySelector(".uno-upcard"),"action-card-reveal");
+    if(effect.draw)mark(root.querySelector(".uno-deck"),"action-chip-pulse");
+    if(effect.color)mark(root.querySelector(".uno-active-color"),"action-celebrate");
+  }else if(cue.kind==="world-conquest"){
+    for(const change of effect.changes||[]){
+      const badge=root.querySelector(`[data-world-badge="${change.region}"]`);
+      if(!badge)continue;
+      const circle=badge.querySelector("circle");
+      if(!circle)continue;
+      const delta=svgElement("text",{x:Number(circle.getAttribute("cx"))+12,y:Number(circle.getAttribute("cy"))-12,class:"world-army-delta","pointer-events":"none"});
+      delta.textContent=change.captured?"CAPTURE":(change.delta>0?"+":"")+change.delta;
+      badge.append(delta);extras.push(()=>delta.remove());
+    }
+    if(effect.route){
+      const points=effect.route.map(i=>root.querySelector(`[data-world-badge="${i}"] circle`));
+      if(points.every(Boolean)){
+        const line=svgElement("line",{x1:points[0].getAttribute("cx"),y1:points[0].getAttribute("cy"),x2:points[1].getAttribute("cx"),y2:points[1].getAttribute("cy"),class:"world-action-route","pointer-events":"none"});
+        points[0].closest("svg").append(line);extras.push(()=>line.remove());
+      }
+    }
+  }
+  const pop=node("div","move-popover"+(["award","uno","captured","discovery"].includes(cue.outcome)?" action-celebrate":""),label);
+  if(cue.details?.length)pop.append(node("div","move-cue-detail",cue.details.join(" · ")));
   pop.setAttribute("role","status");
   fallback.prepend(pop);
   // Prompt stays visible briefly after the board ripple, but never captures input.
-  const stop=()=>{wave.remove();pop.remove();target.classList.remove("move-cue-target");};
-  if(state.moveCueTimer)clearTimeout(state.moveCueTimer);
-  state.moveCueTimer=setTimeout(stop,1800);
+  const stop=()=>{wave.remove();pop.remove();target.classList.remove("move-cue-target");changed.forEach(el=>el.classList.remove("world-move-changed"));extras.forEach(clean=>clean());};
+  state.moveCueTimer=setTimeout(stop,2600);
 }
 function syncReplayMoveButton(session){
   const old=$("#replay-move-button");
-  const cue=session?.last_opponent_cue;
+  const cue=session?.last_action_cue;
   if(!cue||session.view?.kind==="scorched-earth"){old?.remove();return;}
   let button=old;
   if(!button){button=node("button","button secondary","↻ Replay last move");button.id="replay-move-button";button.type="button";
@@ -2795,7 +3156,7 @@ function renderSession(session, messages) {
   observeCompletion(session);
   state.session = session;
   const signature = JSON.stringify([session.id, session.status, session.revision, session.sequence,
-    session.current_player, session.view, session.has_pending_action, session.invited, session.error, session.last_move,
+    session.current_player, session.view, session.has_pending_action, session.invited, session.error, session.last_move, session.last_action_cue,
     session.sync_at, session.sync_requested_at, syncPending(session)]);
   $("#arena-title").textContent = session.game;
   const localPractice = state.snapshot?.transport === "practice";
@@ -2806,6 +3167,7 @@ function renderSession(session, messages) {
     `TABLE ${session.id.slice(-8)} · ${session.players.length} STATIONS${last}`;
   $("#arena-subtitle").textContent = subtitle;
   $("#arena-subtitle").title = subtitle;
+  $("#board-first-toggle").hidden = false;
   const revision = $("#arena-revision"); revision.hidden = false; revision.textContent = `REV ${session.revision}`;
   setTurnBanner(session);
   syncReplayMoveButton(session);
@@ -2829,18 +3191,21 @@ function renderSession(session, messages) {
   if (gameSignature !== state.sessionSignature) {
     state.sessionSignature = gameSignature;
     renderGame(session);
-    if(session.last_opponent_cue && session.view?.kind!=="scorched-earth")
+    if(session.last_action_cue && session.view?.kind!=="scorched-earth")
       animateLastOpponentMove(session,{automatic:true});
   }
 }
 
 async function refresh() {
-  if (state.busy) return;
+  // A table click can race the regular 1.25 s poll. Replay it immediately
+  // after the in-flight request rather than leaving the old table visible.
+  if (state.busy) {state.refreshQueued=true;return;}
   state.busy = true;
   try {
     const snapshot = await request("/api/state");
     state.snapshot = snapshot;
     renderActivity(snapshot.notifications || []);
+    renderLeaderboard(snapshot.leaderboard || []);
     setConnection(snapshot);
     populateGames(snapshot.catalog || []);
     $("#match-open").hidden = snapshot.transport !== "broadcast" || snapshot.observer_mode;
@@ -2869,7 +3234,7 @@ async function refresh() {
       $("#arena-title").textContent = "Game library";
       $("#arena-subtitle").textContent = "Choose a table or start a new match to take your seat.";
       $("#arena-game-tag").textContent = "READY WHEN YOU ARE";
-      $("#arena-revision").hidden = true; $("#turn-banner").hidden = true;
+      $("#arena-revision").hidden = true; $("#board-first-toggle").hidden=true; $("#turn-banner").hidden = true;
       $("#replay-move-button")?.remove();
       const libraryKey=JSON.stringify([snapshot.catalog,snapshot.transport,snapshot.ready,snapshot.tx_enabled,snapshot.observer_mode,snapshot.callsign]);
       if(state.librarySignature!==libraryKey||!$("#arena-body .game-library")){
@@ -2886,7 +3251,13 @@ async function refresh() {
     $("#connection-status").classList.add("offline");
     $("#connection-status").lastElementChild.textContent = "Web service offline";
     if (!state.snapshot) notify(error.message);
-  } finally { state.busy = false; }
+  } finally {
+    state.busy = false;
+    if (state.refreshQueued) {
+      state.refreshQueued=false;
+      queueMicrotask(refresh);
+    }
+  }
 }
 
 function openInfo(title){
@@ -3079,10 +3450,13 @@ function closeDialog(id){const dialog=$("#"+id);if(dialog.open)dialog.close();}
 async function chooseGame(game){
   if(!canTransmit()||state.creating)return;
   closeDialog("library-dialog");$("#game-select").value=game.key;updateGamePreview();
-  if(isPractice()&&game.key!=="poker"){await createTable(game.key,"",false);return;}
+  if(isPractice()&&game.key!=="poker"&&game.key!=="world-conquest"){
+    await createTable(game.key,"",false);return;
+  }
   const form=$("#create-form");form.dataset.game=game.key;form.elements.mode.value="direct";
   form.elements.mode.querySelector('[value="hosted"]').disabled=state.snapshot.transport!=="broadcast";
   form.elements.poker_variant.value="draw";form.elements.poker_hands.value="5";
+  form.elements.world_rules.value="quick";
   form.elements.peer.value="";
   $("#create-heading").textContent="New "+game.name+" table";
   $("#create-description").textContent=(GAME_PREVIEWS[game.key]||["",""])[1];
@@ -3090,10 +3464,11 @@ async function chooseGame(game){
 }
 function updateCreateDialog(){
   const form=$("#create-form"),hosted=form.elements.mode.value==="hosted",peer=form.elements.peer.value.trim();
-  const poker=form.dataset.game==="poker",practice=isPractice();
+  const poker=form.dataset.game==="poker",world=form.dataset.game==="world-conquest",practice=isPractice();
   $("#create-peer-label").hidden=hosted||practice;
   form.elements.peer.disabled=hosted||practice;
   form.elements.mode.parentElement.hidden=practice;
+  $("#create-world-rules-label").hidden=!world;
   $("#create-poker-variant-label").hidden=!poker;
   $("#create-poker-hands-label").hidden=!poker;
   form.elements.poker_hands.querySelector('[value="1"]').disabled=form.elements.poker_variant.value!=="draw";
@@ -3112,7 +3487,8 @@ async function createTable(game,peer,hosted,options=null){
 $("#create-form").addEventListener("submit",async event=>{
   event.preventDefault();const f=event.currentTarget,hosted=f.elements.mode.value==="hosted",peer=hosted?"":f.elements.peer.value.trim().toUpperCase();
   if(peer&&(peer===state.snapshot.callsign||! /^[A-Z0-9/-]{1,15}$/.test(peer))){$("#create-error").textContent="Enter a different, valid station callsign.";$("#create-error").hidden=false;return;}
-  const options=f.dataset.game==="poker"?{variant:f.elements.poker_variant.value,hands:Number(f.elements.poker_hands.value)}:null;
+  const options=f.dataset.game==="poker"?{variant:f.elements.poker_variant.value,hands:Number(f.elements.poker_hands.value)}:
+    f.dataset.game==="world-conquest"?{rules:f.elements.world_rules.value}:null;
   $("#create-submit").disabled=true;try{await createTable(f.dataset.game,peer,hosted,options);}finally{$("#create-submit").disabled=false;}
 });
 $("#create-form").elements.mode.addEventListener("change",updateCreateDialog);
@@ -3294,3 +3670,17 @@ function updateChatCount() {
 
 refresh();
 setInterval(refresh, 1250);
+
+// The score board is informational and never broadcasts when merely opened.
+document.querySelector("#score-gossip-cancel")?.addEventListener("click",async()=>{
+  try {
+    const outcome=await request("/api/leaderboard/gossip/cancel",{method:"POST",body:"{}"});
+    notify(outcome.cancelled?"Score gossip cancelled for this turn":"No score gossip is scheduled");
+    $("#score-gossip-warning").hidden=true;
+    await refresh();
+  }catch(error){notify(error.message);}
+});
+document.querySelector("#leaderboard-open")?.addEventListener("click",()=>{
+  renderLeaderboard(state.snapshot?.leaderboard||[]);
+  document.querySelector("#leaderboard-dialog")?.showModal();
+});

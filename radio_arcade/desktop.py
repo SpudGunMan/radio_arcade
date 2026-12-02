@@ -62,6 +62,9 @@ GAME_GLYPHS = {
     "external-game": "🕹",
     "wayfarer": "⌁",
     "poker": "♠",
+    "dots-and-boxes": "▦",
+    "uno": "🃏",
+    "world-conquest": "🌍",
 }
 
 
@@ -484,6 +487,13 @@ class CreateTableDialog(QDialog):
         intro.setWordWrap(True); intro.setObjectName("muted"); box.addWidget(intro)
         self.poker_variant = None
         self.poker_hands = None
+        self.world_rules = None
+        if game.key == "world-conquest":
+            box.addWidget(QLabel("World Conquest rules"))
+            self.world_rules=QComboBox()
+            self.world_rules.addItem("Quick Conquest · original compact rules", "quick")
+            self.world_rules.addItem("Classic seeded · Risk cards, occupation, army budgets", "classic")
+            box.addWidget(self.world_rules)
         if game.key == "poker":
             box.addWidget(QLabel("Poker variant"))
             self.poker_variant = QComboBox()
@@ -529,12 +539,14 @@ class CreateTableDialog(QDialog):
 
     @property
     def options(self):
+        if self.world_rules is not None:return {"rules":self.world_rules.currentData()}
         if self.poker_variant is None:return None
         return {"variant":self.poker_variant.currentData(),"hands":self.poker_hands.currentData()}
 
     def _update(self):
         hosted = self.mode.currentData() == "hosted"
-        self.peer_label.setVisible(not hosted); self.peer_input.setVisible(not hosted)
+        self.peer_label.setVisible(not hosted and self.settings.transport!="practice")
+        self.peer_input.setVisible(not hosted and self.settings.transport!="practice")
         self.error.hide()
         if hosted:
             self.hint.setText("Announce this game to listening stations. You choose when to start and act as host.")
@@ -867,8 +879,9 @@ class SettingsDialog(QDialog):
             self.ai_difficulty.addItem(label,value)
         self.ai_difficulty.setObjectName("aiDifficulty")
         self.ai_difficulty.setCurrentIndex(max(0,self.ai_difficulty.findData(settings.ai_difficulty)))
-        self.experimental_games = QCheckBox("Experimental games")
-        self.experimental_games.setToolTip("Show the Signal Siege prototype when creating a table or calling CQ")
+        self.experimental_games = QCheckBox("Developer prototype access")
+        self.experimental_games.setToolTip(
+            "Allow direct API tests of shelved games. Signal Siege remains hidden from normal game and CQ choices.")
         self.experimental_games.setChecked(settings.experimental_games)
         self.observer = QCheckBox("Receive-only observer")
         self.observer.setToolTip("Manual snapshot requests still transmit")
@@ -993,6 +1006,10 @@ class ArcadeWindow(QMainWindow):
         self.engine: ArcadeService | None = None
         self.unsubscribe = None
         self._ui_settings = QSettings("Radio Arcade", "Radio Arcade")
+        # Independent of window-size breakpoints: the operator can force the
+        # short Active Table header even on a large display. Stored locally.
+        self._table_info_compact = self._ui_settings.value(
+            f"compactTableInfo/{settings.callsign}", False, type=bool)
         self.selected_id: str | None = self._ui_settings.value(f"selectedTable/{settings.callsign}") or None
         self._table_list_initialized = False
         self._chat_visible = settings.transport != "practice"
@@ -1079,10 +1096,59 @@ class ArcadeWindow(QMainWindow):
         self.focus_toggle.setToolTip("Hide sidebars and focus on the game")
         self.focus_toggle.toggled.connect(self._toggle_focus)
         top_layout.addWidget(self.chat_toggle); top_layout.addWidget(self.focus_toggle)
+        # The web header has a Scores shortcut. Give the native UI equivalent
+        # one-click access even in Focus mode and on compact Table/Chat tabs.
+        self.global_scores_button = QPushButton("🏆 Scores")
+        self.global_scores_button.setObjectName("globalScoresButton")
+        self.global_scores_button.setToolTip("Heard-on-air Arcade Points leaderboard")
+        self.global_scores_button.clicked.connect(self._show_arcade_scores)
+        top_layout.addWidget(self.global_scores_button)
         self.settings_button = QPushButton("⚙  Settings"); self.settings_button.setObjectName("settingsButton")
         self.settings_button.clicked.connect(self._edit_settings)
         top_layout.addWidget(self.settings_button)
         layout.addWidget(top_frame)
+        # Always visible across lobby/game/focus views. Never show a fictional
+        # RF percentage: Data2G may queue the handed-off packet for later TX.
+        self.tx_phase_label = QLabel("RF idle")
+        self.tx_phase_label.setMinimumWidth(145)
+        self.tx_phase_label.setObjectName("txPhaseLabel")
+        self.tx_phase_label.setToolTip("Radio transmission state; this is not a measured on-air percentage")
+        self.tx_phase_progress = QProgressBar()
+        self.tx_phase_progress.setObjectName("txPhaseProgress")
+        self.tx_phase_progress.setTextVisible(False)
+        self.tx_phase_progress.setRange(0,100)
+        self.tx_phase_progress.setValue(0)
+        self.tx_phase_progress.setAccessibleName("Radio transmit and confirmation state")
+        # The former 7px unstyled bar disappeared against the dark background
+        # at its zero (idle) value. Always draw a visible track, not just the
+        # moving/finished chunk. Unknown RF duration stays indeterminate.
+        self.tx_phase_progress.setFixedHeight(13)
+        self.tx_phase_progress.setMinimumWidth(80)
+        self.tx_phase_progress.setStyleSheet("""
+            QProgressBar#txPhaseProgress {
+                border: 1px solid #486b83; border-radius: 6px;
+                background: #183043;
+            }
+            QProgressBar#txPhaseProgress::chunk {
+                background: #21cba6; border-radius: 5px;
+            }
+        """)
+        tx_strip = QHBoxLayout()
+        tx_strip.setContentsMargins(4,0,4,0)
+        tx_strip.addWidget(self.tx_phase_label)
+        tx_strip.addWidget(self.tx_phase_progress,1)
+        self.gossip_countdown_label=QLabel("")
+        self.gossip_countdown_label.setObjectName("muted")
+        self.gossip_countdown_label.hide()
+        tx_strip.addWidget(self.gossip_countdown_label)
+        self.gossip_cancel_button=QPushButton("Cancel gossip")
+        self.gossip_cancel_button.setToolTip("Cancel the planned score postcard for this turn; sends no radio data")
+        self.gossip_cancel_button.clicked.connect(self._cancel_score_gossip)
+        self.gossip_cancel_button.hide()
+        tx_strip.addWidget(self.gossip_cancel_button)
+        self._gossip_ui_timer=QTimer(self)
+        self._gossip_ui_timer.timeout.connect(self._refresh_tx_phase)
+        layout.addLayout(tx_strip)
 
         splitter = QSplitter(Qt.Orientation.Horizontal); splitter.setChildrenCollapsible(False)
         self.desktop_splitter = splitter
@@ -1098,6 +1164,9 @@ class ArcadeWindow(QMainWindow):
         left_layout.addWidget(self.library_button)
         self.history_button=QPushButton("Match history");self.history_button.setObjectName("historyButton")
         self.history_button.clicked.connect(self._show_history);left_layout.addWidget(self.history_button)
+        self.high_scores_button=QPushButton("🏆 Heard high scores")
+        self.high_scores_button.clicked.connect(self._show_arcade_scores)
+        left_layout.addWidget(self.high_scores_button)
         self.session_list = QListWidget(); self.session_list.setObjectName("sessionList")
         self.session_list.currentItemChanged.connect(self._select_item)
         self.session_list.setMinimumHeight(70)
@@ -1250,6 +1319,15 @@ class ArcadeWindow(QMainWindow):
         self.game_heading.setWordWrap(True); self.game_heading.setMinimumWidth(0)
         self.game_subtitle = QLabel("Start a game or accept an invitation to take a seat."); self.game_subtitle.setObjectName("muted")
         heading_row = QHBoxLayout(); heading_row.addWidget(self.game_heading, 1)
+        self.table_info_toggle = QPushButton("▾ Details" if self._table_info_compact else "▴ Compact")
+        self.table_info_toggle.setObjectName("tableInfoToggle")
+        self.table_info_toggle.setCheckable(True)
+        self.table_info_toggle.setChecked(self._table_info_compact)
+        self.table_info_toggle.setAccessibleName("Compact Active Table information")
+        self.table_info_toggle.setToolTip(
+            "Switch between the full table header and the compact scoreboard without resizing")
+        self.table_info_toggle.toggled.connect(self._set_table_info_compact)
+        heading_row.addWidget(self.table_info_toggle)
         self.result_button = QPushButton("View match result"); self.result_button.clicked.connect(self._view_result)
         self.result_button.hide(); heading_row.addWidget(self.result_button)
         self.table_menu_button = QPushButton("Table ⋯")
@@ -1422,6 +1500,9 @@ class ArcadeWindow(QMainWindow):
         self.status_label.setVisible(not compact)
         self.tx_activity.setVisible(not compact)
         self.settings_button.setText("⚙" if compact else "⚙  Settings")
+        self.global_scores_button.setText("🏆" if compact else "🏆 Scores")
+        self.global_scores_button.setToolTip("Heard-on-air Arcade Points leaderboard")
+        self.global_scores_button.setMaximumHeight(28 if compact else 16777215)
         self.settings_button.setToolTip("Station settings")
         self.footer_label.setVisible(not compact)
         self.mode_label.setVisible(not compact)
@@ -1435,12 +1516,19 @@ class ArcadeWindow(QMainWindow):
                 header.setVisible(not compact)
         self.session_list.setMinimumHeight(50 if compact else 70)
         self.session_list.setVisible(not compact or self.session_list.count() > 0)
-        has_score = bool(self.scoreboard_compact.text())
-        short = self.height() < 800
-        tight = self.height() < 500
-        self.scoreboard_compact.setVisible((compact or short) and has_score and not tight)
-        self.scoreboard_host.setVisible(not compact and not short and has_score)
         self._update_vertical_density()
+
+    def _set_table_info_compact(self, enabled: bool):
+        """Manually force the vertical short-table breakpoint, never a game action."""
+        self._table_info_compact = bool(enabled)
+        self._ui_settings.setValue(
+            f"compactTableInfo/{self.settings.callsign}", self._table_info_compact)
+        self.table_info_toggle.setText("▾ Details" if enabled else "▴ Compact")
+        self._update_vertical_density()
+        # Board widgets can size to their new viewport on the next Qt layout.
+        QTimer.singleShot(0, self._fit_naval_grid_cells)
+        QTimer.singleShot(0, self._fit_sea_layout)
+        QTimer.singleShot(0, self._fit_scorched_layout)
 
     def _update_vertical_density(self):
         """Give the game surface first claim on height as the window shrinks."""
@@ -1450,6 +1538,7 @@ class ArcadeWindow(QMainWindow):
         short = self.height() < 800
         tight = self.height() < 500
         dense = compact or short
+        table_dense = dense or self._table_info_compact
 
         # Collapse the chrome first. The board remains a real viewport even in
         # a short window; oversized game content can scroll inside it.
@@ -1460,24 +1549,24 @@ class ArcadeWindow(QMainWindow):
         self.tx_activity.setVisible(not compact and self.settings.transport != "practice")
         self.footer_label.setVisible(not dense)
         self.mode_label.setVisible(not dense)
-        self.game_subtitle.setVisible(not dense and (not compact or self.width() >= 520))
+        self.game_subtitle.setVisible(not table_dense and (not compact or self.width() >= 520))
         self.game_heading.setStyleSheet(
             "font-size:16px; font-weight:750;" if tight else
-            "font-size:20px; font-weight:750;" if dense else ""
+            "font-size:20px; font-weight:750;" if table_dense else ""
         )
         for pane, headers in zip(self.panes, self.card_headers):
             for header in headers:
-                header.setVisible(not dense)
-        center_margins = (4, 4, 4, 4) if tight else (8, 8, 8, 8) if dense else (18, 18, 18, 18)
+                header.setVisible(not (table_dense if pane is self.panes[1] else dense))
+        center_margins = (4, 4, 4, 4) if tight else (8, 8, 8, 8) if table_dense else (18, 18, 18, 18)
         self.panes[1].layout().setContentsMargins(*center_margins)
-        self.panes[1].layout().setSpacing(3 if dense else 13)
-        self.board_scroll.setMinimumHeight(155 if dense else 220)
+        self.panes[1].layout().setSpacing(3 if table_dense else 13)
+        self.board_scroll.setMinimumHeight(155 if table_dense else 220)
         self._fit_naval_grid_cells()
         self._apply_workspace_visibility()
 
         has_score = bool(self.scoreboard_compact.text())
-        self.scoreboard_host.setVisible(has_score and not compact and not short)
-        self.scoreboard_compact.setVisible(has_score and (compact or short))
+        self.scoreboard_host.setVisible(has_score and not table_dense)
+        self.scoreboard_compact.setVisible(has_score and table_dense)
 
     def _apply_workspace_visibility(self):
         compact = self.layout_stack.currentWidget() is self.compact_tabs
@@ -1512,7 +1601,8 @@ class ArcadeWindow(QMainWindow):
 
     def _library_catalog(self):
         catalog = self.engine.catalog() if self.engine else builtin_registry(load_plugins=False).catalog()
-        return [g for g in catalog if "desktop" in g.clients and self.settings.can_offer_game(g.key)]
+        return [g for g in catalog if "desktop" in g.clients
+                and g.key != "signal-siege" and self.settings.can_offer_game(g.key)]
 
     def _library_select(self, key):
         index = self.game_choice.findData(key)
@@ -1522,10 +1612,10 @@ class ArcadeWindow(QMainWindow):
             QMessageBox.information(self, "Station unavailable", "Connect your station in Settings or choose local practice.")
             return
         self.game_choice.setCurrentIndex(index)
-        if self.settings.transport == "practice":
+        if self.settings.transport == "practice" and key!="world-conquest":
             self._create_table(key, None, False)
             return
-        if not self.settings.tx_enabled:
+        if not self.settings.tx_enabled and self.settings.transport!="practice":
             QMessageBox.information(self, "TX paused", "Enable TX before creating a radio table.")
             return
         game = next((g for g in self._library_catalog() if g.key == key), None)
@@ -1550,6 +1640,81 @@ class ArcadeWindow(QMainWindow):
             session=self.engine.session(self.selected_id)
             game=self.engine.registry.by_id(session["game_id"])
             show_guide(self,game.key,game.name)
+
+    def _show_arcade_scores(self):
+        dialog,_,body=themed_scroll_dialog(self,"Heard high scores",690,640)
+        body.addWidget(info_label("🏆  ARCADE POINTS · COMMUNITY SCORES","gameTitle"))
+        body.addWidget(info_label("Best single-match performance (0–1,000). "
+                                  "Win, fewer turns, and game objectives earn points. "
+                                  "Old cumulative career totals are marked Legacy. "
+                                  "Heard claims are not authenticated.","muted"))
+        scores=self.engine.arcade_leaderboard() if self.engine else []
+        if not scores:
+            body.addWidget(info_label("No scores yet · finish a match or hear a score postcard.","muted"))
+        for pos,score in enumerate(scores,1):
+            try:
+                game=self.engine.registry.by_id(score["game_id"])
+                title=game.name
+                glyph=GAME_GLYPHS.get(game.key,"✦")
+            except (KeyError,ValueError):
+                title="Globus Geography" if score['game_id']==19 else f"Game #{score['game_id']}"
+                glyph="🌐" if score['game_id']==19 else "✦"
+            version=score.get("scoring_version",1)
+            metrics=score.get("metrics") or {}
+            note=(f" · {metrics['result']} · {metrics['turns']} rounds/moves · "
+                  f"pace {metrics['pace']} + skill {metrics['technique']}"
+                  if version==2 and metrics.get("turns") else
+                  f" · {metrics.get('difficulty','Solo')} · {metrics.get('rounds',10)} locations · "
+                  f"avg {metrics.get('avg_km','—')} km" if version==2 and score['game_id']==19 else "")
+            body.addWidget(info_label(f"{pos:02d}  {glyph}  {score['player']} · {title}  "
+                                      f"{score['score']:,} {'/ 1,000 Best' if version==2 else 'Legacy career'} "
+                                      +("· Witnessed" if score["source"]=="witnessed" else "· Heard claim")
+                                      +note))
+        if (self.engine and not self.settings.observer_mode and
+                self.settings.transport=="broadcast" and self.settings.tx_enabled):
+            gossip=QPushButton("📡 Share one score postcard (RF)")
+            gossip.clicked.connect(lambda: (
+                self._run(self.engine.send_score_gossip,lambda sent: self.footer_label.setText(
+                    "One score postcard submitted to Data2G" if sent else "Nothing to share")),dialog.accept()))
+            body.addWidget(gossip)
+        body.addStretch(1)
+        dialog.exec()
+
+    def _cancel_score_gossip(self):
+        if self.engine:
+            self.engine.cancel_score_gossip()
+        self._refresh_tx_phase()
+
+    def _refresh_tx_phase(self):
+        if not hasattr(self,"tx_phase_progress"):
+            return
+        if self.settings.transport=="practice":
+            label="Local · no RF";mode="idle"
+        elif not self.settings.tx_enabled and not getattr(self,"ragtime_managed_tx",False):
+            label="TX paused";mode="idle"
+        elif getattr(self,"_tx_in_handoff",False):
+            label="Submitting to modem";mode="busy"
+        elif self.engine and any(row.get("has_pending_action") for row in self.engine.sessions()):
+            label="Awaiting move confirmation";mode="busy"
+        elif time.monotonic()-getattr(self,"_tx_last_handoff",-1e6)<3:
+            label="Submitted to modem";mode="sent"
+        else:
+            label="RF idle";mode="idle"
+        self.tx_phase_label.setText(label)
+        if mode=="busy":self.tx_phase_progress.setRange(0,0)
+        else:
+            self.tx_phase_progress.setRange(0,100)
+            self.tx_phase_progress.setValue(100 if mode=="sent" else 0)
+        self.tx_phase_progress.setToolTip(label+" · Not a measured on-air percentage")
+        gossip=self.engine.score_gossip_status() if self.engine else {"status":"idle"}
+        counting=gossip["status"]=="countdown"
+        self.gossip_countdown_label.setVisible(counting)
+        self.gossip_cancel_button.setVisible(counting)
+        if counting:
+            self.gossip_countdown_label.setText(f"Score gossip in {gossip['seconds_remaining']}s")
+            if not self._gossip_ui_timer.isActive():self._gossip_ui_timer.start(1000)
+        else:
+            self._gossip_ui_timer.stop()
 
     def _show_history(self):
         dialog,_,body=themed_scroll_dialog(self,"Match history",680,650)
@@ -1590,7 +1755,7 @@ class ArcadeWindow(QMainWindow):
         if not self.engine or not self.selected_id:
             return
         if cue is None:
-            cue=self.engine.session(self.selected_id).get("last_opponent_cue")
+            cue=self.engine.session(self.selected_id).get("last_action_cue")
         if not cue:
             return
         key=(self.selected_id,cue["revision"])
@@ -1607,13 +1772,19 @@ class ArcadeWindow(QMainWindow):
         elif kind=="open-word-tiles":name=f"wordCell{index}"
         elif kind=="hexxagon":name=f"hexCell{index}"
         elif kind=="nim":name=f"pileRow{index}"
+        elif kind=="uno":name="unoUpcard"
+        elif kind=="poker":name="pokerTable"
+        elif kind=="world-conquest":name="worldMapView"
         else:name=""
         target=self.board_host.findChild(QWidget,name) if name else None
         if target and target.isVisible():
             self.board_scroll.ensureWidgetVisible(target,60,60)
         else:target=None
         if self._last_move_ripple is not None:
-            self._last_move_ripple.close()
+            from shiboken6 import isValid
+            if isValid(self._last_move_ripple):
+                self._last_move_ripple.close()
+                self._last_move_ripple.deleteLater()
         actor=cue["actor"]
         outcome=cue["outcome"]
         if kind in ("battleship-classic","sea-warfare"):
@@ -1622,6 +1793,8 @@ class ArcadeWindow(QMainWindow):
                  "SUNK · red splash" if outcome=="sunk" else "Incoming shot")
         else:
             text=f"{actor}: {cue['description']}"
+        if cue.get("details"):
+            text += " · " + " · ".join(cue["details"])
         self._last_move_ripple=MoveRipple(self.board_scroll.viewport(),target,text,outcome)
 
     def _show_replay(self):
@@ -2280,7 +2453,8 @@ class ArcadeWindow(QMainWindow):
         current = self.game_choice.currentData()
         self.game_choice.clear()
         for game in catalog:
-            if "desktop" not in game.clients or not self.settings.can_offer_game(game.key):
+            if ("desktop" not in game.clients or game.key == "signal-siege"
+                    or not self.settings.can_offer_game(game.key)):
                 continue
             self.game_choice.addItem(f"{game.name} · {player_count_label(game)}", game.key)
         index = self.game_choice.findData(current)
@@ -2290,7 +2464,8 @@ class ArcadeWindow(QMainWindow):
         self.cq_choice.clear()
         self.cq_choice.addItem("Any game", None)
         for game in catalog:
-            if "desktop" in game.clients and game.max_players >= 2 and self.settings.can_offer_game(game.key):
+            if ("desktop" in game.clients and game.key != "signal-siege"
+                    and game.max_players >= 2 and self.settings.can_offer_game(game.key)):
                 self.cq_choice.addItem(game.name, game.key)
         index = self.cq_choice.findData(selected_cq_game)
         if index >= 0: self.cq_choice.setCurrentIndex(index)
@@ -2487,10 +2662,16 @@ class ArcadeWindow(QMainWindow):
             if self.settings.sound_enabled:
                 QApplication.beep()
         if event.name == "transmitting":
+            self._tx_in_handoff=True
+            self._refresh_tx_phase()
             self.tx_activity.setText(f"TX · {event.data.get('kind')} → {event.data.get('destination')} · {event.data.get('reason')}")
             message = self.tx_activity.text()
             QTimer.singleShot(6000, lambda: self.tx_activity.clear() if self.tx_activity.text() == message else None)
         elif event.name == "transmission_complete":
+            self._tx_in_handoff=False
+            self._tx_last_handoff=time.monotonic()
+            self._refresh_tx_phase()
+            QTimer.singleShot(3100,self._refresh_tx_phase)
             if self.tx_activity.text() == f"TX · {event.data.get('kind')} → {event.data.get('destination')} · {event.data.get('reason')}":
                 self.tx_activity.clear()
         elif event.name == "tx_state":
@@ -2527,6 +2708,7 @@ class ArcadeWindow(QMainWindow):
             self.footer_label.setText(f"Unsupported game ID {event.data['game_id']} from {event.data['sender']}")
         if event.name == "session_updated" and event.data.get("committed"):
             self._action_errors.pop(event.session, None)
+        self._refresh_tx_phase()
         if event.name in ("session_updated", "invitation", "delivery", "session_deleted", "chat_message", "transport_send_error"):
             self._refresh_sessions()
             if event.session and event.session == self.selected_id:
@@ -2538,7 +2720,9 @@ class ArcadeWindow(QMainWindow):
         selected = self.selected_id
         scroll_position = self.session_list.verticalScrollBar().value()
         self.session_list.blockSignals(True); self.session_list.clear()
-        supported = {game.game_id for game in self.engine.catalog() if "desktop" in game.clients}
+        # Browse only offered games, but retain shelved games in existing tables.
+        supported = {game.game_id for game in self.engine.registry.catalog()
+                     if "desktop" in game.clients}
         all_sessions = [s for s in self.engine.sessions()
                         if s["game_id"] in supported and not s.get("archived")]
         query = self.session_search.text().strip().casefold()
@@ -2678,12 +2862,15 @@ class ArcadeWindow(QMainWindow):
         compact = self.layout_stack.currentWidget() is self.compact_tabs
         short = self.height() < 800
         tight = self.height() < 500
-        self.scoreboard_host.setVisible(score_visible and not compact and not short)
-        self.scoreboard_compact.setVisible(score_visible and (compact or short))
+        table_dense = compact or short or self._table_info_compact
+        self.scoreboard_host.setVisible(score_visible and not table_dense)
+        self.scoreboard_compact.setVisible(score_visible and table_dense)
         if score_visible:
             data = scoreboard(session)
             self.scoreboard_compact.setText("  ·  ".join(
-                f"{entry['player']}: {entry['value']} {entry['unit']}" for entry in data["entries"]))
+                f"{entry['player']}: {entry['value']} {entry['unit']}"
+                + (f" / {entry['detail']}" if entry.get("detail") else "")
+                for entry in data["entries"]))
         else:
             self.scoreboard_compact.clear()
         self.result_button.setVisible(bool(session and session["status"] == "finished"))
@@ -2701,7 +2888,7 @@ class ArcadeWindow(QMainWindow):
         self.archive_menu_action.setVisible(bool(session and session["status"] in ("finished","cancelled") and not session.get("archived")))
         self.again_menu_action.setVisible(bool(session and session["status"]=="finished" and not self.settings.observer_mode))
         self.again_menu_action.setEnabled(self.settings.transport=="practice" or self.settings.tx_enabled)
-        cue = session.get("last_opponent_cue") if session else None
+        cue = session.get("last_action_cue") if session else None
         can_replay=bool(cue and session["view"] and session["view"].get("kind")!="scorched-earth")
         self.replay_move_button.setVisible(can_replay)
         self.animate_menu_action.setVisible(can_replay)
@@ -2814,8 +3001,13 @@ class ArcadeWindow(QMainWindow):
             player_lines.append(f"◌ {p:<7}  ·  invited")
         self.players_label.setText("\n".join(player_lines) if player_lines else "No stations yet")
         if state:
+            # All dice-driven games use the same compact Qt result strip.
+            # It is inserted before the game surface so the last confirmed
+            # result remains visible above World Conquest's tall map.
+            if session.get("dice_history"):
+                self.board_layout.addWidget(self._dice_results_widget(session))
             self._render_state(session)
-            cue=session.get("last_opponent_cue")
+            cue=session.get("last_action_cue")
             if cue and state.get("kind")!="scorched-earth":
                 QTimer.singleShot(0, lambda sid=sid, cue=cue: self._animate_last_move(cue=cue,force=False)
                                   if self.selected_id == sid else None)
@@ -2831,6 +3023,40 @@ class ArcadeWindow(QMainWindow):
                 self._completion_timer.start(1100)
             else:
                 self._view_result()
+
+    def _dice_results_widget(self, session):
+        from .dice_events import describe_dice
+        events=session.get("dice_history") or []
+        latest=events[0]
+        panel=QFrame();panel.setObjectName("diceResultsPanel")
+        panel.setStyleSheet("""QFrame#diceResultsPanel {background:#152b3b;
+          border:1px solid #496d81;border-radius:9px} QLabel {color:#ebf3f9} """)
+        column=QVBoxLayout(panel);column.setContentsMargins(12,7,12,7);column.setSpacing(5)
+        headline=QLabel("⚄  LAST CONFIRMED DICE · "+latest["actor"])
+        headline.setObjectName("diceResultsTitle")
+        headline.setStyleSheet("font-size:12px;font-weight:800;color:#f2d28b")
+        column.addWidget(headline)
+        event=dict(latest,rounds=latest["rounds"][-1:])
+        summary=QLabel(describe_dice(event))
+        summary.setObjectName("diceResultsText")
+        summary.setWordWrap(True)
+        summary.setTextFormat(Qt.TextFormat.PlainText)
+        summary.setStyleSheet("font-size:12px;color:#dcebe9")
+        column.addWidget(summary)
+        if len(events)>1 or latest["total_rounds"]>1:
+            history=QPushButton("⚄  View all dice rolls")
+            history.setObjectName("diceHistoryButton")
+            def show_history():
+                dialog,_,body=themed_scroll_dialog(self,"Confirmed dice history",700,540)
+                for record in events:
+                    text=QLabel(describe_dice(record))
+                    text.setTextFormat(Qt.TextFormat.PlainText)
+                    text.setWordWrap(True)
+                    body.addWidget(text)
+                dialog.exec()
+            history.clicked.connect(show_history)
+            column.addWidget(history)
+        return panel
 
     def _render_lobby_summary(self, session):
         host = QWidget(); layout = QVBoxLayout(host); layout.setContentsMargins(18, 12, 18, 12); layout.setSpacing(12)
@@ -3489,10 +3715,70 @@ class ArcadeWindow(QMainWindow):
             if own:
                 box.addWidget(QLabel("Your hand: "+self.engine.registry.by_id(16).hand_name(
                     [card["card_id"] for card in own["cards"]])))
-        else:
-            footer=QLabel("Play chips only · no cash or prizes" if "hand" in poker else "Quick hand · or choose a tournament above")
+        elif "hand" not in poker:
+            footer=QLabel("Quick hand · or choose a tournament above")
             footer.setObjectName("pokerMuted");footer.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(footer)
         self.board_layout.addWidget(table)
+
+    def _render_dots(self, session: dict, view: dict):
+        """Purpose-built dots and lines; never draw a button for empty boxes."""
+        host=QWidget()
+        host.setObjectName("dotsBoardHost")
+        layout=QVBoxLayout(host)
+        layout.setContentsMargins(6,12,6,12)
+        layout.setSpacing(12)
+        board=QWidget()
+        board.setObjectName("dotsBoard")
+        grid=QGridLayout(board)
+        grid.setContentsMargins(0,0,0,0)
+        grid.setSpacing(0)
+        colors=("#6b7c8d","#22deb1","#ffb85c","#c4a5ff","#71b9ff")
+        # Allow a full 4x4 board in the compact desktop viewport too.
+        dot_size=24
+        available_width=max(195,self.board_scroll.viewport().width()-36)
+        edge_size=max(33,min(66,int((available_width-4*dot_size)/3)))
+        allowed=(not self.settings.observer_mode and session["status"]=="active"
+                 and not session.get("pending_action") and not session.get("resync_pending")
+                 and (self.settings.transport=="practice" or
+                      (self.settings.tx_enabled and session["current_player"]==self.settings.callsign)))
+        for cell in view.get("cells",[]):
+            r,c=cell["row"],cell["col"]
+            if r%2==0 and c%2==0:
+                point=QLabel("●")
+                point.setObjectName("dotsPoint")
+                point.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                point.setFixedSize(24,24)
+                point.setStyleSheet("color:#e0e9f3;background:transparent;border:0;font-size:13px")
+                grid.addWidget(point,r,c)
+            elif (r+c)%2==1:
+                horizontal=r%2==0
+                edge=(r//2*3+c//2) if horizontal else (12+r//2*4+c//2)
+                owner=int(cell.get("owner") or 0)
+                line=QPushButton(("━━━━" if edge_size>=50 else "━━") if horizontal else "┃")
+                line.setObjectName("dotsEdge")
+                line.setProperty("edgeId",edge)
+                line.setProperty("edgeOwner",owner)
+                line.setFixedSize(edge_size,dot_size) if horizontal else line.setFixedSize(dot_size,edge_size)
+                line.setEnabled(bool(allowed and cell.get("action") is not None))
+                line.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+                line.setAccessibleName(("Horizontal" if horizontal else "Vertical")+
+                                       f" edge {edge+1}, "+("available" if not owner else "drawn"))
+                line.setStyleSheet(f"""QPushButton{{background:transparent;border:none;
+                    color:{colors[owner]};font-size:{15 if horizontal else 28}px;padding:0}}
+                    QPushButton:disabled{{color:{colors[owner]}}}
+                    QPushButton:enabled:hover,QPushButton:enabled:focus{{color:#def8ef}}""")
+                if cell.get("action") is not None:
+                    line.clicked.connect(lambda checked=False,a=bytes(cell["action"]):self._submit_action(a))
+                grid.addWidget(line,r,c)
+        layout.addWidget(board,0,Qt.AlignmentFlag.AlignHCenter)
+        hint=QLabel("Select a gray line. Close a square to score and take another turn."
+                    if allowed else "Gray lines are free; colored lines have been claimed.")
+        hint.setObjectName("dotsHelp")
+        hint.setWordWrap(True)
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hint.setStyleSheet("color:#afc4d0;font-size:12px")
+        layout.addWidget(hint)
+        self.board_layout.addWidget(host)
 
     def _render_state(self, session: dict):
         view = session["view"]
@@ -3503,6 +3789,8 @@ class ArcadeWindow(QMainWindow):
             self._render_world_conquest(session, view)
         elif view["kind"] == "table-game" and session["game_id"] == 18 and view.get("version") == 3:
             self._render_wayfarer_adventure(session, view)
+        elif view["kind"] == "table-game" and session["game_id"] == 14:
+            self._render_dots(session,view)
         elif view["kind"] == "table-game" and session["game_id"] == 15:
             self._render_uno(session, view)
         elif view["kind"] == "table-game" and session["game_id"] == 16:
@@ -5161,9 +5449,10 @@ class ArcadeWindow(QMainWindow):
                 selected=r["id"] in (plan["selected"],plan["source"],plan["target"])
                 adjacent=(plan["source"] is not None and
                           r["id"] in regions[plan["source"]]["neighbors"])
-                stroke=QPen(QColor("#fbe9bd" if selected else
+                changed=r["id"] in (session.get("last_action_cue") or {}).get("indices",[])
+                stroke=QPen(QColor("#ffe29b" if changed else "#fbe9bd" if selected else
                                    "#8ce0e5" if adjacent else "#102b40"),
-                            2.3 if selected else 1.65 if adjacent else 1.2)
+                            3.5 if changed else 2.3 if selected else 1.65 if adjacent else 1.2)
                 for ring in r.get("polygons",[r["polygon"]]):
                     points=QPolygonF([project(point) for point in ring])
                     item=scene.addPolygon(points,stroke,QBrush(QColor(palette[r["owner"]])))
@@ -5193,14 +5482,30 @@ class ArcadeWindow(QMainWindow):
                 if child.widget(): child.widget().deleteLater()
             phase=view["phase"]
             if phase=="reinforce":
+                if view.get("rules")=="classic":
+                    held=view.get("hand_cards",[])
+                    if held:
+                        label=QLabel("RISK CARDS · "+", ".join(
+                            str(c+1) if c<42 else "Wild" for c in held))
+                        label.setObjectName("worldSubtitle");label.setWordWrap(True);place(label)
+                    if view.get("card_sets"):
+                        cards=view["card_sets"][0]
+                        make_button("♣ TRADE SET 📡",lambda c=cards:self._submit_action(bytes((0x13,*c))),primary=True)
+                    elif len(held)>=5:
+                        label=QLabel("Five cards: trade a set to place armies")
+                        label.setObjectName("worldSubtitle");place(label)
                 rid=plan["selected"]
                 friendly=rid is not None and regions[rid]["owner"]==view["turn_seat"]
                 def commit():
                     pairs=sorted(plan["alloc"].items())
-                    data=bytes((0x10,pairs[0][0])) if len(pairs)==1 else bytes(
-                        (0x11,)+tuple(v for pair in pairs for v in pair))
+                    data=(bytes((0x10,pairs[0][0])) if pairs[0][1]==view["remaining"]
+                          else bytes((0x12,pairs[0][0],pairs[0][1]))) if len(pairs)==1 else bytes(
+                              (0x11,)+tuple(v for pair in pairs for v in pair))
                     self._submit_action(data)
-                make_button("↗ COMMIT ARMIES",commit,spend()==view["remaining"],primary=True)
+                partial=(view.get("step_actions") and len(plan["alloc"])==1
+                         and 0<spend()<view["remaining"])
+                make_button("📡 PLACE NOW" if partial else "↗ COMMIT ARMIES 📡",
+                            commit,spend()>0 and (partial or spend()==view["remaining"]),primary=True)
                 make_button("＋ ALL REMAINING",lambda:add_reinforcement(rid,view["remaining"]-spend()),
                             friendly and spend()<view["remaining"])
                 make_button("＋ 1 ARMY",lambda:add_reinforcement(rid,1),friendly and spend()<view["remaining"])
@@ -5213,9 +5518,17 @@ class ArcadeWindow(QMainWindow):
                 status=("%s → %s" %(regions[src]["name"],regions[dst]["name"])
                         if src is not None and dst is not None
                         else "Pick a friendly source, then enemy neighbor")
-                dice=QSpinBox();dice.setRange(1,3);dice.setValue(3)
-                make_button("⚔ ATTACK ↗",lambda:self._submit_action(
-                    bytes((0x20,src,dst,dice.value(),0))),valid_border(),primary=True)
+                dice=QSpinBox()
+                max_dice=(min(3,regions[src]["armies"]-1) if src is not None and
+                          view.get("rules")=="classic" else 3)
+                dice.setRange(1,max(1,max_dice));dice.setValue(max(1,max_dice))
+                make_button("⚄ ROLL ONCE 📡" if view.get("step_actions") else "⚔ ATTACK 📡",
+                            lambda:self._submit_action(bytes(
+                                (0x21 if view.get("step_actions") else 0x20,src,dst,dice.value(),0))),
+                            valid_border(),primary=True)
+                if view.get("step_actions"):
+                    make_button("⚔ FIGHT TO FINISH 📡",lambda:self._submit_action(
+                        bytes((0x20,src,dst,dice.value(),0))),valid_border())
                 make_button("END ATTACKS ↗",lambda:self._submit_action(bytes((0x30,))))
                 place(dice)
                 status_label=QLabel(status);status_label.setWordWrap(True)
@@ -5226,7 +5539,8 @@ class ArcadeWindow(QMainWindow):
                 qty.setRange(1,min(255,regions[src]["armies"]-1)
                              if src is not None and regions[src]["armies"]>1 else 1)
                 valid=src is not None and dst is not None and src!=dst and (
-                    regions[src]["owner"]==view["turn_seat"]==regions[dst]["owner"])
+                    regions[src]["owner"]==view["turn_seat"]==regions[dst]["owner"]) and (
+                    view.get("rules")!="classic" or dst in regions[src]["neighbors"])
                 make_button("♟ FORTIFY ↗",lambda:self._submit_action(
                     bytes((0x40,src,dst,qty.value()))),valid,primary=True)
                 make_button("END TURN ↗",lambda:self._submit_action(bytes((0x41,))))

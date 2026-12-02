@@ -35,6 +35,26 @@ WORD_PREMIUM_STYLES = {
 }
 
 
+def dots_ascii_board(view: dict) -> Text:
+    """A clean terminal board: four dot rows, gray/claimed line segments only."""
+    points={(cell["row"],cell["col"]):cell for cell in view.get("cells", [])}
+    palette=("#667786","#22deb1","#ffb85c","#c4a5ff","#71b9ff")
+    rows=[]
+    for r in range(7):
+        line=Text()
+        for c in range(7):
+            if r%2==0 and c%2==0:
+                line.append("●",style="bold #e0e9f3")
+            elif (r+c)%2==1:
+                cell=points.get((r,c),{})
+                owner=int(cell.get("owner") or 0)
+                line.append("───" if r%2==0 else "│",style=palette[owner])
+            else:
+                line.append("   ")
+        rows.append(line)
+    return Text("\n").join(rows)
+
+
 def word_preview(view: dict, start: str, direction: str, word: str) -> tuple[dict[int, str], str]:
     """Preview glyphs only; the game still validates the actual submitted move."""
     match = re.fullmatch(r"([A-Oa-o])(1[0-5]|[1-9])", start.strip())
@@ -494,6 +514,9 @@ class ArcadeTUI(App):
                                  value="draw",allow_blank=False,id="poker-variant")
                     yield Select((("5 hands",5),("10 hands",10),("Unlimited",0),("Quick Draw hand",1)),
                                  value=5,allow_blank=False,id="poker-hands")
+                    yield Select((("Quick Conquest · legacy", "quick"),
+                                  ("Classic seeded Risk", "classic")),
+                                 value="quick",allow_blank=False,id="world-rules")
                     yield Select((("Direct invitation", "direct"), ("Hosted broadcast table", "hosted")),
                                  value="direct", allow_blank=False, id="table-mode")
                     yield Input(placeholder="Opponent callsign", id="peer-input")
@@ -677,7 +700,9 @@ class ArcadeTUI(App):
     async def _refresh_sessions_locked(self):
         if not self.engine or not self.is_mounted: return
         listing = self.query_one("#session-list", ListView)
-        supported = {game.game_id for game in self.engine.catalog() if "tui" in game.clients}
+        # Historical sessions remain playable after a game is shelved.
+        supported = {game.game_id for game in self.engine.registry.catalog()
+                     if "tui" in game.clients}
         sessions = [session for session in self.engine.sessions() if session["game_id"] in supported]
         signature = tuple((s["id"], s["game"], tuple(s["players"]), s["status"],
                            s.get("current_player")) for s in sessions)
@@ -778,7 +803,9 @@ class ArcadeTUI(App):
         if session.get("error"): line = f"MOVE REJECTED · {session['error']}"
         if session.get("last_move"):
             last = session["last_move"]
-            self.query_one("#last-move", Static).update(f"LAST MOVE  ·  {last['actor']}\n{last['description']}")
+            cue = session.get("last_action_cue") or {}
+            details = " · ".join(cue.get("details", [])) if cue.get("revision") == session["revision"] else ""
+            self.query_one("#last-move", Static).update(f"LAST MOVE  ·  {last['actor']}\n{last['description']}" + ("\n"+details if details else ""))
         else:
             self.query_one("#last-move", Static).update("NO RECENT MOVE")
         self.query_one("#turn-line", Static).update(line)
@@ -810,7 +837,33 @@ class ArcadeTUI(App):
         controls.display = bool(state and state.get("kind") == "word-tiles")
         await board.remove_children()
         if state:
-            if state["kind"] == "table-game" and session.get("game_id") == 15:
+            if session.get("last_dice"):
+                from .dice_events import describe_dice
+                await board.mount(Static(describe_dice(session["last_dice"]),
+                                         classes="dice-results"))
+            if state["kind"] == "table-game" and session.get("game_id") == 14:
+                enabled=(not self.settings.observer_mode and session["status"]=="active"
+                         and session["current_player"]==self.settings.callsign
+                         and not session.get("pending_action") and not session.get("resync_pending")
+                         and (self.settings.transport=="practice" or self.settings.tx_enabled))
+                await board.mount(Static(dots_ascii_board(state),classes="dots-board"))
+                available=[c for c in state.get("cells",[]) if c.get("action")]
+                choices=[]
+                for cell in available:
+                    r,c=cell["row"],cell["col"]
+                    label=("Row %d, dots %d–%d" % (r//2+1,(c+1)//2,(c+3)//2)
+                           if r%2==0 else
+                           "Column %d, dots %d–%d" % (c//2+1,(r+1)//2,(r+3)//2))
+                    choices.append((label,cell["action"][0]))
+                await board.mount(Static("Gray = free · colors = drawn · finish a box for another turn",
+                                         classes="muted"))
+                if choices:
+                    await board.mount(Horizontal(
+                        Select(choices,allow_blank=False,value=choices[0][1],
+                               id="dots-edge",disabled=not enabled),
+                        Button("Draw selected line",id="dots-draw",disabled=not enabled),
+                        classes="dots-controls"))
+            elif state["kind"] == "table-game" and session.get("game_id") == 15:
                 uno=state["uno"]
                 me=self.settings.callsign
                 own=next((hand for hand in uno["hands"] if hand["player"]==me),None)
@@ -928,8 +981,8 @@ class ArcadeTUI(App):
                         classes="poker-result"))
                     if own:
                         await board.mount(Static("Your hand: "+own["hand_name"],classes="poker-meta"))
-                else:
-                    await board.mount(Static("Play chips only · no cash or prizes" if "hand" in poker else "Quick hand · or choose a tournament above",classes="poker-meta"))
+                elif "hand" not in poker:
+                    await board.mount(Static("Quick hand · or choose a tournament above",classes="poker-meta"))
             elif state["kind"] == "world-conquest":
                 await self._show_world_conquest_board(board,session,state,sid)
             elif state["kind"] == "grid":
@@ -1288,6 +1341,7 @@ class ArcadeTUI(App):
         visible=game=="poker"
         self.query_one("#poker-variant",Select).display=visible
         self.query_one("#poker-hands",Select).display=visible
+        self.query_one("#world-rules",Select).display=game=="world-conquest"
 
     @on(Select.Changed, "#game-select")
     def _poker_game_selected(self, event):
@@ -1301,8 +1355,9 @@ class ArcadeTUI(App):
         hosted = self.query_one("#table-mode", Select).value == "hosted"
         options=({"variant":self.query_one("#poker-variant",Select).value,
                   "hands":self.query_one("#poker-hands",Select).value}
-                 if game=="poker" else None)
-        if options and options["variant"]!="draw" and options["hands"]==1:
+                 if game=="poker" else {"rules":self.query_one("#world-rules",Select).value}
+                 if game=="world-conquest" else None)
+        if game=="poker" and options and options["variant"]!="draw" and options["hands"]==1:
             self.notify("Quick hands are only available for Draw",severity="warning");return
         self._run_action(partial(self.engine.create_game, str(game), None if hosted else peer,
                                  hosted=hosted,options=options), select_session=True)
@@ -1658,6 +1713,13 @@ class ArcadeTUI(App):
             f"ROUND {view['round']}   ·   {phase.upper()}   ·   {view['turn']} TO PLAY",
             classes="world-tui-phase"))
         if phase=="reinforce":
+            if view.get("rules")=="classic":
+                await board.mount(Static("♣ CARDS: "+
+                   (", ".join(str(c+1) if c<42 else "Wild" for c in view["hand_cards"]) or "none"),
+                   classes="world-tui-muted"))
+                if view.get("card_sets"):
+                    await board.mount(Button("♣ Trade three cards 📡",id="world-trade",
+                                   classes="world-action",disabled=not can))
             owned=[r for r in regions if r["owner"]==seat]
             if plan["selected"] not in [r["id"] for r in owned]:
                 plan["selected"]=owned[0]["id"] if owned else None
@@ -1671,8 +1733,11 @@ class ArcadeTUI(App):
                 classes="world-tui-summary"))
             selected=plan["selected"]
             await board.mount(Horizontal(
-                Button("↗ Commit armies",id="world-commit",classes="world-action",
-                       variant="success",disabled=not can or spent!=view["remaining"]),
+                Button("📡 Place now" if 0<spent<view["remaining"] and view.get("step_actions")
+                       else "↗ Commit armies",id="world-commit",classes="world-action",
+                       variant="success",disabled=not can or not spent or
+                       (spent!=view["remaining"] and not (
+                           view.get("step_actions") and len(plan["alloc"])==1))),
                 Button("＋ All remaining",id="world-add-rest",classes="world-action",
                        disabled=not can or spent>=view["remaining"] or selected is None),
                 classes="world-tui-actions"))
@@ -1708,7 +1773,8 @@ class ArcadeTUI(App):
                     for i in regions[from_id]["neighbors"]:
                         if i not in connected and regions[i]["owner"]==seat:
                             connected.add(i);frontier.append(i)
-                destinations=[regions[i] for i in sorted(connected) if i!=source]
+                destinations=[regions[i] for i in sorted(connected) if i!=source and
+                              (view.get("rules")!="classic" or i in regions[source]["neighbors"])]
             if plan["target"] not in [r["id"] for r in destinations]:
                 plan["target"]=destinations[0]["id"] if destinations else None
             if destinations:
@@ -1723,10 +1789,15 @@ class ArcadeTUI(App):
                 await board.mount(Horizontal(
                     Select(((f"{count} dice",count) for count in (1,2,3)),value=3,
                            allow_blank=False,id="world-dice"),
-                    Button("⚔ Attack border ↗",id="world-attack",variant="success",
-                           classes="world-action",disabled=not ready),
+                    Button("⚄ Roll once 📡" if view.get("step_actions") else "⚔ Attack border ↗",
+                           id="world-attack",variant="success",classes="world-action",disabled=not ready),
                     Button("End attacks ↗",id="world-attack-end",classes="world-action",
                            disabled=not can),classes="world-tui-actions"))
+                if view.get("step_actions"):
+                    await board.mount(Horizontal(
+                        Button("⚔ Fight to finish 📡",id="world-attack-all",
+                               classes="world-action",disabled=not ready),
+                        classes="world-tui-actions"))
             else:
                 await board.mount(Horizontal(
                     Input("1",placeholder="Armies to move",id="world-count"),
@@ -1799,19 +1870,26 @@ class ArcadeTUI(App):
             await self._show_session(sid)
             return
         action=None
-        if cmd=="commit" and spent==view["remaining"] and plan["alloc"]:
+        if cmd=="trade" and view.get("rules")=="classic" and view.get("card_sets"):
+            action=bytes((0x13,*view["card_sets"][0]))
+        elif cmd=="commit" and plan["alloc"] and (spent==view["remaining"] or
+                (view.get("step_actions") and len(plan["alloc"])==1)):
             pairs=sorted(plan["alloc"].items())
-            action=(bytes((0x10,pairs[0][0])) if len(pairs)==1
+            action=((bytes((0x10,pairs[0][0])) if pairs[0][1]==view["remaining"]
+                    else bytes((0x12,pairs[0][0],pairs[0][1]))) if len(pairs)==1
                     else bytes((0x11,)+tuple(v for pair in pairs for v in pair)))
         elif cmd=="attack-end" and view["phase"]=="attack":
             action=bytes((0x30,))
         elif cmd=="turn-end" and view["phase"]=="fortify":
             action=bytes((0x41,))
-        elif cmd=="attack" and view["phase"]=="attack":
+        elif cmd in ("attack","attack-all") and view["phase"]=="attack":
             src,dst=plan["source"],plan["target"]
             if src is not None and dst is not None and dst in regions[src]["neighbors"]:
                 dice=int(self.query_one("#world-dice",Select).value)
-                action=bytes((0x20,src,dst,dice,0))
+                if view.get("rules")=="classic":
+                    dice=min(dice,regions[src]["armies"]-1)
+                action=bytes((0x21 if cmd=="attack" and view.get("step_actions")
+                              else 0x20,src,dst,dice,0))
         elif cmd=="fortify" and view["phase"]=="fortify":
             src,dst=plan["source"],plan["target"]
             try:qty=int(self.query_one("#world-count",Input).value)
@@ -1977,6 +2055,23 @@ class ArcadeTUI(App):
                 self._run_action(partial(self.engine.legal_action, self.selected_id, action))
         except ValueError as exc:
             self.notify(str(exc), severity="error")
+
+    @on(Button.Pressed,"#dots-draw")
+    def _dots_draw(self):
+        if not self.engine or not self.selected_id:return
+        session=self.engine.session(self.selected_id)
+        if (session.get("game_id")!=14 or session.get("status")!="active"
+                or session.get("current_player")!=self.settings.callsign
+                or session.get("pending_action") or session.get("resync_pending")
+                or self.settings.observer_mode
+                or (self.settings.transport!="practice" and not self.settings.tx_enabled)):
+            return
+        try:choice=int(self.query_one("#dots-edge",Select).value)
+        except (TypeError,ValueError):return
+        legal={cell["action"][0] for cell in (session.get("view") or {}).get("cells",[])
+               if cell.get("action")}
+        if choice in legal:
+            self._run_action(partial(self.engine.legal_action,self.selected_id,bytes([choice])))
 
     @on(Button.Pressed, "#plugin-submit")
     def _plugin_submit(self):
