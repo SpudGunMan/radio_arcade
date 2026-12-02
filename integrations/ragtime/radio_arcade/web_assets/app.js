@@ -1934,6 +1934,47 @@ function renderWorldConquest(session, view, host) {
     if (!plan.allocations[t]) delete plan.allocations[t];
     draw();
   }
+  function chooseRegion(region) {
+    // A second click (or Enter on the selected territory) removes the
+    // highlight without changing staged reinforcements or transmitting RF.
+    if (plan.selected === region.id) {
+      plan.selected = null;
+      if (plan.source === region.id) {
+        plan.source = null;
+        plan.target = null; // A destination needs a source.
+      } else if (plan.target === region.id) {
+        plan.target = null;
+      }
+      draw();
+      return;
+    }
+    plan.selected = region.id;
+    if (can) {
+      if (view.phase === "reinforce" && owned(region)) {
+        if (Object.values(plan.allocations).reduce((a,b)=>a+b,0)<view.remaining) {
+          addCount(region.id, 1);
+          return;
+        }
+      } else if (view.phase === "attack") {
+        if (owned(region) && region.armies>1) {
+          plan.source=region.id;
+          plan.target=null;
+        } else if (plan.source!==null
+                   && view.regions[plan.source].neighbors.includes(region.id)
+                   && !owned(region)) {
+          plan.target=region.id;
+        }
+      } else if (view.phase === "fortify" && owned(region)) {
+        if (plan.source===null || view.regions[plan.source].armies<2) {
+          plan.source=region.id;
+          plan.target=null;
+        } else if (region.id!==plan.source) {
+          plan.target=region.id;
+        }
+      }
+    }
+    draw();
+  }
   function draw() {
     mapWrap.replaceChildren(); tools.replaceChildren();
     const zoom=Math.max(1,Math.min(4,plan.zoom||1));
@@ -1964,22 +2005,7 @@ function renderWorldConquest(session, view, host) {
           "stroke-width":selected?2.5:1.2
         }));
       }
-      const inspect=()=>{
-        plan.selected=region.id;
-        if (can) {
-          if (view.phase==="reinforce" && owned(region)) {
-            if (Object.values(plan.allocations).reduce((a,b)=>a+b,0)<view.remaining) addCount(region.id,1);
-          } else if (view.phase==="attack") {
-            if (owned(region) && region.armies>1) {plan.source=region.id;plan.target=null;}
-            else if (plan.source!==null && view.regions[plan.source].neighbors.includes(region.id) && !owned(region)) plan.target=region.id;
-          } else if (view.phase==="fortify" && owned(region)) {
-            if (plan.source===null || view.regions[plan.source].armies<2) plan.source=region.id;
-            else if (plan.source===region.id) plan.source=null;
-            else plan.target=region.id;
-          }
-        }
-        draw();
-      };
+      const inspect=()=>chooseRegion(region);
       group.addEventListener("click",inspect);
       group.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();inspect();}});
       const title=svgElement("title");title.textContent=region.name+" · "+region.armies+" armies";group.append(title);
@@ -1989,20 +2015,7 @@ function renderWorldConquest(session, view, host) {
       const [x,y]=project([region.lon,region.lat]);
       const highlight=region.id===plan.source||region.id===plan.target||region.id===plan.selected;
       const group=svgElement("g",{class:"world-army-badge",role:"button",tabindex:"0"});
-      const select=()=>{plan.selected=region.id;
-        if(can){
-          if(view.phase==="reinforce"&&owned(region)) {
-            if (Object.values(plan.allocations).reduce((a,b)=>a+b,0)<view.remaining){addCount(region.id,1);return;}
-          } else if(view.phase==="attack") {
-            if(owned(region)&&region.armies>1){plan.source=region.id;plan.target=null;}
-            else if(plan.source!==null&&view.regions[plan.source].neighbors.includes(region.id)&&!owned(region))plan.target=region.id;
-          } else if(view.phase==="fortify"&&owned(region)){
-            if(plan.source===null||view.regions[plan.source].armies<2){plan.source=region.id;plan.target=null;}
-            else plan.target=region.id;
-          }
-        }
-        draw();
-      };
+      const select=()=>chooseRegion(region);
       group.addEventListener("click",select);
       group.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();select();}});
       group.setAttribute("aria-label",region.name+", "+region.armies+" armies");

@@ -3530,6 +3530,15 @@ class NativeArcadeTabs:
                     plan=self.world_plan[e.tab]
                     view=row["view"]
                     r=view["regions"][region]
+                    if plan["selected"]==region:
+                        plan["selected"]=None
+                        if plan["source"]==region:
+                            plan["source"]=None
+                            plan["target"]=None
+                        elif plan["target"]==region:
+                            plan["target"]=None
+                        self.plugin.refresh(e.tab)
+                        return
                     plan["selected"]=region
                     seat=view["turn_seat"]
                     if view["phase"]=="attack":

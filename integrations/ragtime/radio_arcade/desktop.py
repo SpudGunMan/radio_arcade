@@ -4803,6 +4803,15 @@ class ArcadeWindow(QMainWindow):
             return QPointF((lon+180)*2.5,(86-lat)*2.4)
 
         def choose(region_id):
+            if plan["selected"] == region_id:
+                plan["selected"] = None
+                if plan["source"] == region_id:
+                    plan["source"] = None
+                    plan["target"] = None
+                elif plan["target"] == region_id:
+                    plan["target"] = None
+                redraw()
+                return
             plan["selected"] = region_id
             r = regions[region_id]; seat = view["turn_seat"]
             if permitted:

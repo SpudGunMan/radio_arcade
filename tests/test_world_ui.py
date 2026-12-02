@@ -51,6 +51,25 @@ const own=view.regions.find(x=>x.owner===view.turn_seat);
 let target=groups.find(g=>g.attrs['aria-label'].startsWith(own.name+','));
 target.events.click();
 all=visit(host);
+if(state.worldPlan.selected!==own.id)throw Error('First click did not select');
+const allocated=state.worldPlan.allocations[own.id];
+const current=all.find(g=>g.attrs['aria-label']?.startsWith(own.name+',')&&String(g.attrs.class||'').startsWith('world-territory'));
+current.events.click();
+if(state.worldPlan.selected!==null)throw Error('Second click did not deselect');
+if(state.worldPlan.allocations[own.id]!==allocated)throw Error('Deselect changed draft');
+all=visit(host);
+const badge=all.find(g=>g.attrs.class==='world-army-badge'&&g.attrs['aria-label']?.startsWith(own.name+','));
+badge.events.click();
+if(state.worldPlan.selected!==own.id)throw Error('Badge did not select');
+all=visit(host);
+const badgeAgain=all.find(g=>g.attrs.class==='world-army-badge'&&g.attrs['aria-label']?.startsWith(own.name+','));
+const beforeBadge=state.worldPlan.allocations[own.id];
+badgeAgain.events.click();
+if(state.worldPlan.selected!==null)throw Error('Badge did not deselect');
+if(state.worldPlan.allocations[own.id]!==beforeBadge)throw Error('Badge deselect modified draft');
+all=visit(host);
+all.find(g=>g.attrs['aria-label']?.startsWith(own.name+',')&&String(g.attrs.class||'').startsWith('world-territory')).events.click();
+all=visit(host);
 if(sent.length)throw Error('Local region inspection transmitted RF');
 const add=all.find(x=>x.tag==='button'&&x.textContent.includes('Add the rest'));
 if(!add||add.disabled)throw Error('Could not allocate reinforcements');
@@ -170,6 +189,21 @@ class DesktopMapTests(unittest.TestCase):
                 parts=[item for item in board.scene().items()
                        if isinstance(item,QGraphicsPolygonItem)]
                 self.assertGreater(len(parts),100)
+                from PySide6.QtCore import QPointF, Qt, QEvent
+                from PySide6.QtGui import QMouseEvent
+                region=next(r for r in game.view_model(state,("AG7SU","N0AAA"))["regions"]
+                            if r["owner"]==0 and -130<r["lon"]<135)
+                point=QPointF((region["lon"]+180)*2.5,(86-region["lat"])*2.4)
+                tap=board.mapFromScene(point)
+                def click():
+                    event=QMouseEvent(QEvent.Type.MouseButtonPress,QPointF(tap),
+                        Qt.MouseButton.LeftButton,Qt.MouseButton.LeftButton,
+                        Qt.KeyboardModifier.NoModifier)
+                    board.mousePressEvent(event)
+                click()
+                self.assertEqual(stub._world_plan["selected"],region["id"])
+                click()
+                self.assertIsNone(stub._world_plan["selected"])
                 fit_scale=board.transform().m11()
                 board.zoom_map(1.5)
                 self.assertGreater(board.transform().m11(),fit_scale*1.1)

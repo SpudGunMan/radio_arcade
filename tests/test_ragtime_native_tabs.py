@@ -157,6 +157,34 @@ class NativeTabTests(unittest.TestCase):
                 self.aa.engine.legal_action(sid,bytes((0x30,)))
                 pump(self.a,self.b)
 
+    def test_world_conquest_clicking_selected_polygon_unselects(self):
+        sid=self._invite("world-conquest")
+        self._accept(sid)
+        tab="game:"+sid
+        width,height=760,640
+        self.a.paint(tab,width=width,height=height)
+        view=self.aa.engine.session(sid)["view"]
+        region=view["regions"][11]  # Brazil is a large, clickable land polygon.
+        controls=5
+        rows=(controls+2)//3
+        map_top=131+max(48,rows*39+34)+25
+        scale=min((width-28)/900,(height-map_top-43)/355)
+        x0=(width-900*scale)/2
+        x=x0+(region["lon"]+180)*2.5*scale
+        y=map_top+(86-region["lat"])*2.4*scale
+        self.a.pointer(tab,"down",x,y)
+        self.a.pointer(tab,"up",x,y)
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.tabs.world_plan[tab]["selected"],11)
+        self.a.paint(tab,width=width,height=height)
+        self.a.pointer(tab,"down",x,y)
+        self.a.pointer(tab,"up",x,y)
+        pump(self.a,self.b)
+        self.assertIsNone(self.aa.tabs.world_plan[tab]["selected"])
+        self.assertEqual(self.aa.engine.session(sid)["revision"],0)
+        self.assertEqual(self.ab.engine.session(sid)["revision"],0)
+        self.assertEqual(self.a.errors,[])
+
     def test_world_conquest_tiny_tab_can_play_without_visible_map(self):
         sid=self._invite("world-conquest")
         self._accept(sid)

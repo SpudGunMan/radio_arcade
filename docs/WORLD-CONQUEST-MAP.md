@@ -49,6 +49,10 @@ None of these dependencies is required to play.
   attack and fortify drafts are local until the explicit RF action. A
   plain-text game view works without requiring a vector map.
 
+Clicking the already selected territory (or its army marker) deselects it.
+Staged reinforcement assignments stay intact; removing an attack/fortify
+source also clears the now-invalid destination.
+
 Selecting a region, assigning reinforcement totals, setting a source/target
 and choosing dice do *not* transmit. Only final game actions enter the
 existing Radio Arcade move/RF queue. An arrow ↗ marks these operations.
