@@ -102,11 +102,20 @@ class NativeTabTests(unittest.TestCase):
         self.pb.stop()
         pump(self.a, self.b)
 
-    def _invite(self, game="tic-tac-toe"):
+    def _invite(self, game="tic-tac-toe", *, poker_hands="1"):
         self.a.control("arcade", "actions", "new")
         pump(self.a, self.b)
+        self.assertEqual(self.aa.tabs.lobby_view, "games")
+        self.assertEqual(self.a.asks, [])
+        self.a.control("arcade", "game-picker", game, "change")
+        pump(self.a, self.b)
+        self.a.control("arcade", "invite-game")
+        pump(self.a, self.b)
         self.assertEqual(len(self.a.asks), 1)
-        self.a.answer_ask({"peer": "K7ABC", "game": game})
+        values={"peer":"K7ABC"}
+        if game=="poker":
+            values.update(poker_variant="draw",poker_hands=poker_hands)
+        self.a.answer_ask(values)
         pump(self.a, self.b)
         sid = self.ab.engine.sessions()[0]["id"]
         self.assertIn("game:" + sid, self.a.tabs)
@@ -510,7 +519,7 @@ class NativeTabTests(unittest.TestCase):
                 self.assertEqual(row["state"],self.ab.engine.session(sid)["state"])
 
     def test_poker_tournament_native_bets_and_two_station_convergence(self):
-        sid=self._invite("poker");self._accept(sid);tab="game:"+sid
+        sid=self._invite("poker",poker_hands="5");self._accept(sid);tab="game:"+sid
         def click(fake,arcade,action,width=700,height=560):
             fake.paint(tab,width=width,height=height)
             rect=next(r for r in arcade.tabs.hitboxes[tab]["rects"] if r[4]==action)
@@ -520,8 +529,10 @@ class NativeTabTests(unittest.TestCase):
             fake.pointer(tab,"up",x+w/2,y+h/2)
             pump(self.a,self.b)
             self.assertEqual(self.aa.engine.session(sid)["state"],self.ab.engine.session(sid)["state"])
-        click(self.a,self.aa,("option",32),width=360,height=360)
+        # The new game picker configures five tournament hands before inviting;
+        # there is no longer a separate in-game 'start tournament' action.
         self.assertEqual(len(self.aa.engine.session(sid)["state"]),77)
+        self.assertEqual(self.aa.engine.session(sid)["view"]["poker"]["phase"],"prebet")
         click(self.a,self.aa,("option",51),width=360,height=360)
         click(self.b,self.ab,("option",48),width=360,height=360)
         click(self.a,self.aa,("stand",0))
@@ -987,13 +998,22 @@ class NativeTabTests(unittest.TestCase):
         self.assertIn("game:" + sid, self.b.tabs)
         self.assertEqual(self.b.errors, [])
 
-    def test_new_game_form_explains_inviting_and_never_promises_solo_play(self):
+    def test_new_game_uses_compact_dropdown_and_peer_only_invitation_form(self):
         self.a.control("arcade", "actions", "new")
         pump(self.a, self.b)
-        form = self.a.asks[-1]
-        self.assertEqual(form.params["ok"], "Start or invite")
+        self.assertEqual(self.aa.tabs.lobby_view, "games")
+        self.assertEqual(self.a.asks, [])  # no form with dozens of radio buttons
+        picker=self.a.find_control("arcade", "game-picker")
+        self.assertEqual(picker["kind"],"choice")
+        self.assertEqual({o["value"] for o in picker["options"]},
+                         {g.key for g in self.aa.tabs._catalog()})
+        self.a.control("arcade", "invite-game")
+        pump(self.a, self.b)
+        form=self.a.asks[-1]
+        self.assertEqual(form.params["ok"], "Send invitation")
         self.assertEqual(form.field("peer")["label"], "Friend's callsign")
-        self.assertIn("accept from chat", form.text)
+        self.assertIsNone(form.field("game"))
+        self.assertIn("from chat",form.text)
         self.a.answer_ask(None)
         pump(self.a, self.b)
         self.assertFalse(self.a.sent)
@@ -1217,13 +1237,77 @@ class NativeTabTests(unittest.TestCase):
         pump(self.a,self.b)
         self.assertEqual(len(self.a.asks),1)  # Wayfarer invite can be configured
         self.assertEqual(len(self.a.sent),before)
-        self.a.answer_ask(None)
+        self.a.cancel_ask()
+        pump(self.a,self.b)
         self._canvas_click(self.a,self.aa.tabs,"arcade","library-back",width=900,height=620)
         self.assertEqual(self.aa.tabs.lobby_view,"tables")
         self.a.control("arcade","actions","games")
         pump(self.a,self.b)
         self.assertEqual(self.aa.tabs.lobby_view,"games")
         self.assertEqual(len(self.a.sent),before)
+
+    def test_more_games_link_is_clickable_in_short_tabs_and_exposes_every_game(self):
+        """No dead callout when preview cards fill the remaining canvas height."""
+        catalog={g.key for g in self.aa.tabs._catalog()}
+        before=(len(self.a.sent),len(self.b.sent))
+        for width,height in ((900,560),(530,520),(360,460)):
+            with self.subTest(width=width,height=height):
+                self.aa.tabs.lobby_view="tables"
+                self.aa.tabs._layout("arcade",self.aa.tabs._lobby_layout())
+                pump(self.a,self.b)
+                self.a.paint("arcade",width=width,height=height)
+                more=next((hit for hit in self.aa.tabs.action_hitboxes["arcade"]
+                           if hit["id"]=="library"),None)
+                self.assertIsNotNone(more)
+                x,y,w,h=more["rect"]
+                self.assertLessEqual(y+h,height)
+                self.a.pointer("arcade","down",x+w/2,y+h/2)
+                self.a.pointer("arcade","up",x+w/2,y+h/2)
+                pump(self.a,self.b)
+                self.assertEqual(self.aa.tabs.lobby_view,"games")
+                table=self.a.find_control("arcade","games")
+                picker=self.a.find_control("arcade","game-picker")
+                self.assertEqual(table["kind"],"table")
+                self.assertEqual(picker["kind"],"choice")
+                self.assertEqual({r["id"] for r in table["rows"]},catalog)
+                self.assertEqual({o["value"] for o in picker["options"]},catalog)
+                self.assertEqual(self.a.asks,[])
+                self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+
+    def test_game_library_rows_and_dropdown_launch_selected_game_without_radio_list(self):
+        self.a.control("arcade","actions","new")
+        pump(self.a,self.b)
+        catalog={g.key for g in self.aa.tabs._catalog()}
+        picker=self.a.find_control("arcade","game-picker")
+        self.assertEqual({o["value"] for o in picker["options"]},catalog)
+        before=(len(self.a.sent),len(self.b.sent))
+        # This once vanished into the other 'games' branch of the dispatcher.
+        self.a.control("arcade","games","world-conquest","select")
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.tabs.selected_game,"world-conquest")
+        self.assertEqual(self.a.find_control("arcade","game-picker")["value"],"world-conquest")
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+        self.a.control("arcade","invite-game")
+        pump(self.a,self.b)
+        self.assertEqual(len(self.a.asks),1)
+        question=self.a.asks[-1]
+        self.assertIsNone(question.field("game"))
+        self.assertIsNotNone(question.field("world_rules"))
+        self.a.cancel_ask()
+        pump(self.a,self.b)
+        # The combobox changes game without opening a dialog or sending RF.
+        self.a.control("arcade","game-picker","poker","change")
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.tabs.selected_game,"poker")
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+        self.a.control("arcade","invite-game")
+        pump(self.a,self.b)
+        self.assertIsNone(self.a.asks[-1].field("game"))
+        self.assertIsNotNone(self.a.asks[-1].field("poker_variant"))
+        self.a.answer_ask({"peer":"K7ABC","poker_variant":"holdem","poker_hands":"5"})
+        pump(self.a,self.b)
+        self.assertEqual(self.ab.engine.sessions()[0]["game_id"],16)
+        self.assertNotEqual((len(self.a.sent),len(self.b.sent)),before)
 
     def test_lobby_counters_open_matching_game_lists_without_transmitting(self):
         first = self._invite()
@@ -1641,7 +1725,12 @@ class NativeTabTests(unittest.TestCase):
         # Enter activates it, while Tab now cycles into the new stat filters.
         self.a.key("arcade", "Enter")
         pump(self.a, self.b)
-        self.assertEqual(len(self.a.asks), 1)
+        self.assertEqual(self.aa.tabs.lobby_view,"games")
+        self.assertEqual(self.a.asks,[])  # navigation never sends or pops a radio list
+        self.assertIsNotNone(self.a.find_control("arcade","game-picker"))
+        self.a.control("arcade","invite-game")
+        pump(self.a,self.b)
+        self.assertEqual(len(self.a.asks),1)
         self.a.cancel_ask()
         pump(self.a, self.b)
         self.assertEqual(len(self.a.sent), before)
@@ -1841,6 +1930,9 @@ class NativeTabTests(unittest.TestCase):
 
     def test_cancel_new_game_form_does_not_transmit(self):
         self.a.control("arcade", "actions", "new")
+        pump(self.a, self.b)
+        self.assertEqual(self.a.asks, [])
+        self.a.control("arcade", "invite-game")
         pump(self.a, self.b)
         self.a.cancel_ask()
         pump(self.a, self.b)

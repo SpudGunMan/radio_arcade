@@ -1065,7 +1065,18 @@ class NativeArcadeTabs:
                 for g in catalog
             ]
             side += [
-                ui.label("GAME LIBRARY"),
+                ui.label("GAME LIBRARY · %d GAMES" % len(catalog)),
+                ui.choice(
+                    "game-picker",
+                    [ui.option(g.key, g.name) for g in catalog],
+                    value=self.selected_game,
+                    tip="Choose any installed game from the dropdown; no radio transmission yet",
+                ),
+                ui.button(
+                    "invite-game",
+                    "Start / invite · %s" % (selected_game.name if selected_game else "game"),
+                    enabled=selected_game is not None,
+                ),
                 ui.table(
                     "games",
                     ["Game", "Players", "Interface"],
@@ -1076,9 +1087,6 @@ class NativeArcadeTabs:
                     GAME_COPY.get(
                         self.selected_game, "Play over Ragtime with another station."
                     )
-                ),
-                ui.button(
-                    "invite-game", "Invite station", enabled=selected_game is not None
                 ),
             ]
         else:
@@ -1167,28 +1175,22 @@ class NativeArcadeTabs:
         catalog = self._catalog()
         if not catalog:
             return self._error("No games are currently available")
-        options = [
-            ui.option(
-                g.key,
-                g.name + (" · play in Ragtime" if g.key in NATIVE_GAMES else " · full app"),
-            )
-            for g in catalog
-        ]
+        if game_key is None:
+            # The game selector is a native dropdown in the library tab,
+            # never a form with a radio button for every installed game.
+            self._open_game_library()
+            return
         key = game_key if game_key in {g.key for g in catalog} else self.selected_game
         info = self._game_info(key)
         can_solo = bool(info and info.min_players == 1)
-        picking_game = game_key is None
         fields = [
             ui.text_field(
                 "peer",
                 "Friend's callsign (optional for solo)"
-                if can_solo and not picking_game
-                else "Friend's callsign",
+                if can_solo else "Friend's callsign",
                 max=10,
             )
         ]
-        if game_key is None:
-            fields.insert(0, ui.choice_field("game", options, value=key, label="Game"))
         if key=="world-conquest":
             fields.append(ui.choice_field("world_rules",[
                 ui.option("quick","Quick Conquest · original"),
@@ -1202,22 +1204,15 @@ class NativeArcadeTabs:
                 ui.choice_field("poker_hands",[ui.option("5","5 hands"),ui.option("10","10 hands"),
                                               ui.option("0","Unlimited"),ui.option("1","Quick hand · Draw only")],
                                 value="5",label="Match length")]
-        text = (
-            "Choose a game and enter your friend's callsign. Ragtime delivers "
-            "the invitation, and your friend can accept from chat."
-            if picking_game
-            else "Send a %s invitation over Ragtime. Your friend can accept it "
-            "from chat without leaving Ragtime." % info.name
-        )
-        if can_solo and not picking_game:
+        text = ("Send a %s invitation over Ragtime. Your friend can accept it "
+                "from chat without leaving Ragtime." % info.name)
+        if can_solo:
             text += " Leave the callsign blank to play locally."
-        elif picking_game and any(g.min_players == 1 for g in catalog):
-            text += " Games with a solo mode can start without a callsign."
         self.plugin.ask(
             "Start a game",
             fields=fields,
             text=text,
-            ok="Start or invite" if picking_game or can_solo else "Send invitation",
+            ok="Start or invite" if can_solo else "Send invitation",
             tab=LOBBY,
             on_answer=lambda values: self._created(values, key if game_key else None),
         )
@@ -1245,6 +1240,11 @@ class NativeArcadeTabs:
             else:
                 raise ValueError("Enter the callsign of the friend you want to invite")
             self.selected = sid
+            # The picker is a transient step, not the default lobby. Once a
+            # match is created, return to Your Tables for easy navigation.
+            self.lobby_view = "tables"
+            self._layout(LOBBY, self._lobby_layout())
+            self.plugin.refresh(LOBBY)
             self.show_game(sid)
             self.changed(sid)
         except (ValueError, KeyError, OSError, RuntimeError) as exc:
@@ -1875,9 +1875,16 @@ class NativeArcadeTabs:
             return
         if tab == LOBBY:
             if control == "new":
-                self._create()
+                self._open_game_library()
             elif control == "find":
                 self._find_players()
+            elif control == "games" and value in {g.key for g in self._catalog()}:
+                self.selected_game = str(value)
+                if what == "open":
+                    self._create(self.selected_game)
+                else:
+                    self._layout(LOBBY, self._lobby_layout())
+                    self.plugin.refresh(LOBBY)
             elif control == "games":
                 self._open_game_library()
             elif control == "geo-launch":
@@ -1925,12 +1932,10 @@ class NativeArcadeTabs:
                 self.lobby_view = value
                 self._layout(LOBBY, self._lobby_layout())
                 self.plugin.refresh(LOBBY)
-            elif control == "games":
-                self.selected_game = str(value or self.selected_game)
-                if what == "open":
-                    self._create(self.selected_game)
-                else:
-                    self._layout(LOBBY, self._lobby_layout())
+            elif control == "game-picker" and value in {g.key for g in self._catalog()}:
+                self.selected_game = str(value)
+                self._layout(LOBBY, self._lobby_layout())
+                self.plugin.refresh(LOBBY)
             elif control == "sessions":
                 self.selected = str(value) if value else None
                 if what == "open" and self.selected:
@@ -2126,7 +2131,7 @@ class NativeArcadeTabs:
             if command.startswith("filter:"):
                 return self._select_lobby_filter(command.split(":", 1)[1])
             if command == "new":
-                self._create()
+                self._open_game_library()
             elif command == "find":
                 self._find_players()
             elif command == "library":
@@ -2421,7 +2426,9 @@ class NativeArcadeTabs:
         card_w = max(100, (w - 2 * left - gap_x * (game_cols - 1)) / game_cols)
         top = section_y + 51
         # Leave some space for a context card if there is enough real estate.
-        max_rows = max(0, int((h - top - 16 + gap_y) // (card_h + gap_y)))
+        needs_library_button = len(catalog) > min(6, game_cols)
+        reserved = 43 if needs_library_button else 0
+        max_rows = max(0, int((h - top - 16 - reserved + gap_y) // (card_h + gap_y)))
         visible = catalog[: min(6, game_cols * max_rows)]
         self.home_hitboxes[LOBBY] = []
         self.home_session_hitboxes = []
@@ -2466,12 +2473,13 @@ class NativeArcadeTabs:
 
         used_rows = (len(visible) + game_cols - 1) // game_cols
         note_y = top + used_rows * (card_h + gap_y) + 2
-        if len(catalog) > len(visible) and note_y + 32 < h:
-            # This is a button, not an unclickable eyebrow. The library also
-            # has a native table and choice control for keyboard users.
+        if len(catalog) > len(visible):
+            # Keep an actual hitbox and visible button even on short windows;
+            # the native dropdown/table provide the complete list without
+            # attempting to scroll a non-scrolling canvas.
             self._canvas_button(
                 canvas, LOBBY, "library",
-                "BROWSE ALL %d GAMES  ·  %d MORE →" % (len(catalog), len(catalog)-len(visible)),
+                "VIEW ALL %d GAMES  ·  %d MORE ›" % (len(catalog), len(catalog)-len(visible)),
                 24, note_y, min(310, max(100, w-48)), 30, variant="secondary",
             )
         if not catalog and top + 28 < h:
@@ -2691,7 +2699,7 @@ class NativeArcadeTabs:
         page=self.library_page
         canvas.font(20,bold=True);canvas.text_colour(ARCADE["text"])
         canvas.text(left,y,"ALL GAMES  ·  %d AVAILABLE"%len(catalog))
-        _arcade_eyebrow(canvas,left,y+30,"SELECT A CARD TO INVITE · FULL APP GAMES OPEN OUTSIDE RAGTIME",
+        _arcade_eyebrow(canvas,left,y+30,"SELECT A GAME FROM THE DROPDOWN AT RIGHT OR PICK A CARD",
                         ARCADE["violet"],width=w-48)
         self._canvas_button(canvas,LOBBY,"library-back","← ARCADE",left,y+43,110,30,variant="secondary")
         card_w=max(90,(w-left*2-(cols-1)*gap)/cols)
