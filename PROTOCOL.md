@@ -105,6 +105,19 @@ serialization and command ordering, but actual Data2G version support,
 bandwidth/window timing, and RF reception remain to be tested with radios.
 No automated test should key a transmitter.
 
+## Radio Arcade CQ startup behavior in Ragtime
+
+A CQ is a broadcast; Hands are optional responses to an opened Hands
+window. On a new Ragtime connection, host Hands capability may not be
+confirmed until Data2G emits a decoded-burst `REF`. If the host refuses
+a requested Hands window with `hands_unavailable`, Radio Arcade sends one
+ordinary v6 `CQ_REQUEST` broadcast instead. Other stations may respond
+with directed invitations. A subsequent operator-requested CQ can open
+the usual Hands window after Ragtime detects the capability. The plugin
+never transmits a startup probe. It does **not** implement a CQ cancel
+button or an expiry timer for host-accepted transmissions, because the
+Ragtime SDK cannot withdraw those packets.
+
 ## Ragtime-only compact Hands CQ
 
 Ragtime App 1 sends a versioned **3-byte** short CQ by default:

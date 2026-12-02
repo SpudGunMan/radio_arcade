@@ -10,6 +10,8 @@ import unittest
 
 from radio_arcade.cq_status import cq_status
 from radio_arcade.ragtime_integration import RagtimeArcade
+from radio_arcade.wire import Kind, decode
+from radio_arcade.compact_cq import encode_compact_cq
 
 try:
     from ragtime_plugin import FakeRagtime, Plugin, pump
@@ -33,25 +35,74 @@ class PendingCqTests(unittest.TestCase):
         self.plugin.stop()
         pump(self.host)
 
-    def test_missing_host_hands_stops_without_repeated_cq_and_can_retry_explicitly(self):
+    def test_no_ref_one_plain_broadcast_then_hands_after_ref(self):
         self.host.hands_here = False
-        self.assertTrue(self.bridge.transport.supports_hands)  # manifest permission ≠ host availability
+        self.assertTrue(self.bridge.transport.supports_hands)  # permission ≠ capability
+        self.assertEqual(self.host.sent, [])   # opening plugin must not key RF
         self.bridge.engine.call_cq("tic-tac-toe")
         pump(self.host)
         self.assertFalse(self.bridge.transport._pending_cq)
         self.assertIsNone(self.bridge.transport._cq_retry_timer)
-        self.assertEqual(self.host.sent, [])
-        self.assertIn("NOT TRANSMITTED", self.bridge.tabs.cq_feedback)
-        self.assertIn("needs a REF", self.bridge.tabs.cq_feedback)
+        self.assertEqual(len(self.host.sent), 1)
+        plain = self.host.sent[0]
+        self.assertIsNone(plain.hands)  # no Hands window can open without REF
+        self.assertEqual(decode(plain.data).kind, Kind.CQ_REQUEST)
+        self.assertEqual(decode(plain.data).game, 1)
+        self.assertIn("Normal CQ transmitted", self.bridge.tabs.cq_feedback)
         self.host.advance(180)
         pump(self.host)
-        self.assertEqual(self.host.sent, [])
-        # Once the modem supports Hands, only a new operator request goes out.
+        self.assertEqual(len(self.host.sent), 1) # no automatic duplicate
+        # After a received REF, a second *operator-requested* CQ has Hands.
         self.host.hands_here = True
         self.bridge.engine.call_cq("tic-tac-toe")
         pump(self.host)
-        self.assertEqual(len(self.host.sent), 1)
+        self.assertEqual(len(self.host.sent), 2)
+        self.assertEqual(self.host.sent[-1].data, encode_compact_cq(1))
+        self.assertIsNotNone(self.host.sent[-1].hands)
         self.assertIn("transmitted", self.bridge.tabs.cq_feedback)
+
+    def test_no_ref_cq_heard_and_answered_by_peer_invitation(self):
+        from ragtime_plugin import pair
+        with tempfile.TemporaryDirectory() as second_dir:
+            remote_host = FakeRagtime(call="K7ABC", app=1, hands=True, hands_here=False)
+            remote_plugin = Plugin(app=1, name="Radio Arcade", version="0.3.1", max_data=240)
+            remote = RagtimeArcade(remote_plugin, data_dir=second_dir, enable_web=False)
+            remote_host.attach(remote_plugin)
+            pair(self.host, remote_host)
+            pump(self.host, remote_host)
+            self.assertEqual(self.host.sent, [])
+            self.assertEqual(remote_host.sent, [])
+            self.host.hands_here = False
+            self.bridge.engine.call_cq("tic-tac-toe")
+            pump(self.host, remote_host)
+            heard = remote.engine.cq_requests()
+            self.assertEqual(heard[0]["callsign"], "AG7SU")
+            self.assertEqual(heard[0]["game_id"], 1)
+            self.assertFalse(remote_host.raised)
+            sid = remote.engine.answer_cq("AG7SU", "tic-tac-toe")
+            pump(self.host, remote_host)
+            self.assertEqual(self.bridge.engine.session(sid)["status"], "invited")
+            remote_plugin.stop()
+            pump(self.host, remote_host)
+
+    def test_plain_fallback_stays_queued_when_ragtime_holds_transmission(self):
+        self.host.hands_here = False
+        self.host.hold("receive_only", "broadcast")
+        pump(self.host)
+        self.bridge.engine.call_cq("tic-tac-toe")
+        pump(self.host)
+        self.assertEqual(len(self.host.sent), 1)
+        self.assertEqual(self.host.sent[0].state, "queued")
+        self.assertIn("not yet on air", self.bridge.tabs.cq_feedback)
+        self.assertIn("receive only", self.bridge.tabs.cq_feedback)
+        self.host.advance(180)
+        pump(self.host)
+        # No claim that an artificial 2-minute timer canceled host queue.
+        self.assertEqual(self.host.sent[0].state, "queued")
+        self.host.release("broadcast")
+        pump(self.host)
+        self.assertEqual(self.host.sent[0].state, "transmitted")
+        self.assertIn("Normal CQ transmitted", self.bridge.tabs.cq_feedback)
 
     def test_queue_hold_reports_actual_reason_and_does_not_claim_transmission(self):
         self.host.held["broadcast"] = "receive_only"

@@ -9,6 +9,26 @@ def cq_status(event: str, details: dict | None = None) -> str | None:
         return "CQ transmitted · listening for Hands."
     if event == "rollcall_response":
         return "Hand heard from " + str(data.get("callsign") or "a station")
+    if event == "rollcall_plain":
+        outcome = data.get("outcome")
+        if outcome == "pending":
+            return ("Hands not detected yet · a normal broadcast CQ is requested. "
+                    "Stations can answer with directed game invitations.")
+        if outcome == "queued":
+            why, after = data.get("why"), data.get("after_s")
+            if why == "budget":
+                wait = (" · about %ds" % int(after)
+                        if isinstance(after, (int, float)) and after > 0 else "")
+                return "Normal CQ not yet on air · Ragtime airtime budget" + wait
+            if why == "held":
+                return ("Normal CQ not yet on air · Ragtime held: " +
+                        str(data.get("held") or "station hold").replace("_", " "))
+            return "Normal CQ queued by Ragtime · not yet transmitted"
+        if outcome == "on_air":
+            return ("Normal CQ transmitted · no Hands window. "
+                    "Interested stations can send game invitations.")
+        if outcome == "failed":
+            return "Normal CQ was not transmitted · Ragtime refused the broadcast."
     if event == "rollcall_queued":
         why = data.get("why")
         after = data.get("after_s")
@@ -34,6 +54,8 @@ def cq_status(event: str, details: dict | None = None) -> str | None:
         outcome = str(data.get("outcome") or "done")
         if outcome == "done":
             return "Hand window complete · select a player."
+        if outcome == "fallback_no_ref":
+            return "Hands not detected yet · falling back to normal CQ broadcast."
         if outcome == "hands_unavailable":
             return ("CQ NOT TRANSMITTED · Ragtime has not detected Data2G Hands "
                     "capability yet. It needs a REF from a decoded burst; "

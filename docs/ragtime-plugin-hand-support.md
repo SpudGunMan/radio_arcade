@@ -91,14 +91,23 @@ currently demonstrably supporting Hands. Ragtime intentionally requires a
 REF from a decoded burst before it marks a Data2G host as Hands-capable,
 because there is no explicit capability-query command. This means a capable
 host may initially appear unavailable until some burst has been received.
-In that case the `hands_unavailable` pre-transmission rejection tells the
-operator to listen for a REF and retry CQ; the CQ
-is **stopped without any RF**, instead of retrying every five seconds forever.
-Other retryable pre-transmission refusals are identified and retried locally
-for at most two minutes; no duplicate RF CQ is transmitted. Accepted sends
-queued inside Ragtime show their actual channel/budget/hold reason instead of
-an undifferentiated 'pending'. The active window ends on Ragtime's Hands
-completion callback, not an Arcade timer.
+In that case the `hands_unavailable` pre-transmission rejection
+**does not leave the CQ spinning**. The original Hands request was rejected
+before RF. Radio Arcade submits **exactly one ordinary broadcast
+`CQ_REQUEST`** without a Hands window, so a peer can reply with a
+directed game invitation. When a later decoded burst provides the missing
+`REF`, the next *operator-requested* CQ uses the normal compact
+broadcast-plus-Hands sequence. The plugin does not transmit on startup or
+use a dummy probe.
+
+**There is no Cancel CQ control and no new expiration timer.** Ragtime's
+published SDK does not permit withdrawal of accepted Outbox records.
+The existing locally bounded retry behavior for *rejected* CQ requests
+remains; it cannot be interpreted as cancellation of anything accepted
+into Ragtime. Accepted sends continue to report their actual
+channel/budget/hold reason rather than an undifferentiated 'pending'.
+The active Hands window ends on Ragtime's completion callback, not an
+Arcade timer.
 Permanent refusals are displayed. Results expire after
 15 minutes, and a directed invite requires operator confirmation.
 

@@ -871,6 +871,8 @@ class ArcadeService:
                 if r in self._rounds or data.get("game_id") is not None:
                     self._rounds[r] = (data.get("game_id", self._rounds.get(r, (None,))[0]), time.monotonic())
             self._emit("rollcall_on_air", round=r)
+        elif kind=="plain":
+            self._emit("rollcall_plain", **data)
         elif kind=="end":
             if getattr(self.transport, "host_managed_hands", False):
                 with self._lock:

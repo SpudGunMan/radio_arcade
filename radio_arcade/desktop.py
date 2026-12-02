@@ -2430,7 +2430,7 @@ class ArcadeWindow(QMainWindow):
         if message is not None:
             self._match_feedback = message
         if event.name in ("cq_request","rollcall_response","rollcall_finished",
-                          "rollcall_waiting","rollcall_queued","rollcall_on_air","match_availability"):
+                          "rollcall_waiting","rollcall_queued","rollcall_on_air","rollcall_plain","match_availability"):
             self._refresh_cq()
         if event.name == "cq_request":
             self._notification_cq = True

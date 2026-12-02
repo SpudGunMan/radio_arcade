@@ -251,7 +251,25 @@ class RagtimeTransport:
         # A rejected send has not transmitted. Missing host Hands capability
         # is not channel congestion; five-second retries never fix it.
         reason = outgoing.reason or "unavailable"
-        if reason in ("hands_unavailable", "no_hands", "bad_hands"):
+        if reason == "hands_unavailable":
+            # Hands answer a CQ; they are not the CQ itself. Ragtime
+            # refuses to open the Hands response window before a decoded
+            # REF. Only after the operator explicitly calls CQ, fall back
+            # to exactly one normal public CQ that needs no Hands window.
+            # Peers answer that CQ using directed game invitations.
+            fallback = encode(Packet(packet.game, Kind.CQ_REQUEST, 0, 0, 0,
+                                     self.plugin.call, "*"))
+            self._end_pending_cq("fallback_no_ref")
+            self._finish()
+            try:
+                self.send(fallback)
+            except (OSError, ValueError, RuntimeError) as exc:
+                self.plugin.log("Radio Arcade normal CQ fallback failed:", exc)
+                self._hand_handler("plain", {"outcome": "failed", "reason": str(exc)})
+                return
+            self._hand_handler("plain", {"outcome": "pending"})
+            return
+        if reason in ("no_hands", "bad_hands"):
             self._end_pending_cq(reason)
             self._finish()
             return
@@ -342,7 +360,8 @@ class RagtimeTransport:
             else:
                 short = (compact_game_packet(packet)
                          if (self.compact_game_frames and self._path == "broadcast"
-                             and isinstance(packet, Packet) and self._to == (
+                             and isinstance(packet, Packet) and packet.kind != Kind.CQ_REQUEST
+                             and self._to == (
                                  None if packet.destination == "*" else packet.destination))
                          else None)
                 candidate = short if short is not None and len(short) <= self.plugin.room(self._path, self._notice) else self._active
@@ -389,6 +408,8 @@ class RagtimeTransport:
         except Exception as exc:
             self.plugin.log("Radio Arcade Ragtime send refused:", exc)
             self._fail_roll("refused")
+            if isinstance(pkt, Packet) and pkt.kind == Kind.CQ_REQUEST:
+                self._hand_handler("plain", {"outcome": "failed", "reason": str(exc)})
             self._finish()
 
     def _fail_roll(self, outcome):
@@ -438,15 +459,23 @@ class RagtimeTransport:
             self.plugin.log("Radio Arcade send rejected:", outgoing.reason,
                             "retry:", outgoing.retry)
             self._fail_roll(outgoing.reason or "lost")
+            if isinstance(decode(self._active), Packet) and decode(self._active).kind == Kind.CQ_REQUEST:
+                self._hand_handler("plain", {"outcome": "failed", "reason": outgoing.reason})
             self._finish()
         elif outgoing.state == "queued":
             pkt = decode(self._active)
+            if isinstance(pkt, Packet) and pkt.kind == Kind.CQ_REQUEST:
+                self._hand_handler("plain", {"outcome": "queued",
+                    "why": outgoing.why, "held": outgoing.held,
+                    "after_s": outgoing.after_s})
             if isinstance(pkt, Packet) and pkt.kind == Kind.ROLL_CALL:
                 self._hand_handler("queued", {"round": pkt.sequence,
                     "why": outgoing.why, "held": outgoing.held,
                     "after_s": outgoing.after_s})
         elif outgoing.gone:
             pkt = decode(self._active)
+            if isinstance(pkt, Packet) and pkt.kind == Kind.CQ_REQUEST:
+                self._hand_handler("plain", {"outcome": "on_air"})
             if isinstance(pkt, Packet) and pkt.kind == Kind.ROLL_CALL:
                 self._hand_handler("started", {"round": pkt.sequence, "game_id": pkt.game})
                 return  # wait for the host's hands.end before draining the queue
@@ -900,7 +929,7 @@ class RagtimeArcade:
             "invitation",
             "session_updated",
             "cq_request",
-            "rollcall_started", "rollcall_queued", "rollcall_waiting", "rollcall_on_air", "rollcall_response", "rollcall_finished", "match_availability",
+            "rollcall_started", "rollcall_queued", "rollcall_waiting", "rollcall_on_air", "rollcall_response", "rollcall_finished", "rollcall_plain", "match_availability",
             "chat_message",
         ):
             return

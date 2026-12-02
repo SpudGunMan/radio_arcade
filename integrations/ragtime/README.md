@@ -323,3 +323,19 @@ For keyboard-only use, the same commands remain in Ragtime's native **Actions**,
   its local JSON API has no authentication, so do not tunnel or publish its port.
 - Radio Arcade packets are readable over the air. No secrets or hidden hands.
 - Installation and RF use are opt-in. No radio keying occurs in local unit tests.
+
+
+### Cold-start CQ without REF (0.3.1)
+
+Hands are responses to a broadcast CQ. Ragtime requires a `REF` from a
+decoded burst before it confirms Hands capability. When an operator's CQ
+is rejected with `hands_unavailable`, Radio Arcade makes **one plain
+broadcast CQ** instead. Peers can reply via directed game invitation.
+Once Hands is detected, the next requested CQ uses the three-byte compact
+CQ and the normal Hands response window. Nothing is transmitted just from
+opening Ragtime or the Arcade tab.
+
+There is **no Cancel CQ control or new timeout/expiry feature**. Ragtime's
+plugin SDK cannot withdraw an accepted outgoing packet, so such controls
+would be misleading. Queued broadcasts report Ragtime's actual state.
+See `docs/ragtime-plugin-hand-support.md`.
