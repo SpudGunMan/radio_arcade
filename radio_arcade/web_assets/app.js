@@ -1,7 +1,7 @@
 "use strict";
 
 const $ = (selector, root = document) => root.querySelector(selector);
-const state = { snapshot: null, selectedId: null, selectedInitialized: false, session: null, listSignature: "", sessionSignature: "", actionSignature: "", chatSignature: "", busy: false, toastTimer: null, setupShown: false, creating:false, chatVisible:null, focusMode:false, librarySignature:"", submitting:new Set(), islandSelection: null, lastTankAnimation: null, lastTankMotion: null, tankZoom: 1, tankWeapons: new Map(), tankAim: new Map(), tankCameras: new Map(), wordDrafts: new Map(), moveCueSeen:new Map(), moveCueTimer:null, unreadBySession: {} };
+const state = { snapshot: null, selectedId: null, selectedInitialized: false, session: null, listSignature: "", sessionSignature: "", actionSignature: "", chatSignature: "", busy: false, toastTimer: null, setupShown: false, creating:false, chatVisible:null, focusMode:false, librarySignature:"", submitting:new Set(), islandSelection: null, lastTankAnimation: null, lastTankMotion: null, tankZoom: 1, tankWeapons: new Map(), tankAim: new Map(), tankCameras: new Map(), wordDrafts: new Map(), moveCueSeen:new Map(), moveCueTimer:null, unreadBySession: {}, wayfarerControls:new Map(), wayfarerDrafts:new Map() };
 const UNREAD_KEY = "radio-arcade-unread-v1";
 try { state.unreadBySession = JSON.parse(localStorage.getItem(UNREAD_KEY) || "{}"); } catch { state.unreadBySession = {}; }
 if (!state.unreadBySession || typeof state.unreadBySession !== "object" || Array.isArray(state.unreadBySession)) state.unreadBySession = {};
@@ -2144,10 +2144,17 @@ function renderWayfarer(session, view, block) {
       "◈  "+view.pending_count+" shared discover"+(view.pending_count===1?"y":"ies")+" in satchel"));
     if(session.pending_action)score.append(node("span","wf-pending","⏳ Awaiting radio confirmation"));
     scene.append(score);
-    const compile=(value)=>compileWayfarer(value||"look",64);
+    const compile=(value)=>{
+      // Camp is a v3-only local command handled by the shared Python
+      // engine, not a movement byte. 10 is a UI-only sentinel.
+      if((value||"").trim().toLowerCase()==="camp")return [10];
+      return compileWayfarer(value||"look",64);
+    };
     const preview=(value)=>{
       const steps=compile(value);
-      const result=previewWayfarerDraft(view,steps);
+      const result=steps.length===1&&steps[0]===10?
+        {summary:"Make camp · share discoveries in your satchel",newEvents:0}:
+        previewWayfarerDraft(view,steps);
       return {steps,result};
     };
     // The server owns the actual batching threshold, coordinator state,
@@ -2178,9 +2185,14 @@ function renderWayfarer(session, view, block) {
         button.title="Cannot verify radio cost; retry after a refresh";
       });
     };
-    const play=async(command)=>{
+    const play=async(command,fromText=false)=>{
       if(!editable)return;
-      await sendCommand("play_wayfarer",{session_id:session.id,text:command});
+      // Preserve drafts through polling/re-render. A submitted command is
+      // cleared before the server refresh, but failed sends are restored.
+      if(fromText)state.wayfarerDrafts.delete(session.id);
+      const result=await sendCommand("play_wayfarer",{session_id:session.id,text:command});
+      if(!result&&fromText)state.wayfarerDrafts.set(session.id,command);
+      return result;
     };
     const main=node("div","wf-main");
     const compass=node("div","wf-compass");
@@ -2249,13 +2261,21 @@ function renderWayfarer(session, view, block) {
       " · Confirmed: "+(view.journal?.confirmed||0)));
     encounters.append(notes);
     main.append(compass,encounters);
-    scene.append(main);
+    // Text entry is the primary flow. Standard <details> gives keyboard
+    // accessible, closed-by-default quick controls without another toggle API.
+    const shortcuts=node("details","wf-optional-controls");
+    shortcuts.open=state.wayfarerControls.get(session.id)===true;
+    shortcuts.addEventListener("toggle",()=>{
+      state.wayfarerControls.set(session.id,shortcuts.open);
+    });
+    shortcuts.append(node("summary","","🧭 Show compass & actions (optional)"),main);
 
     const route=node("div","wf-route");
     const routeHead=node("div","wf-route-heading","✦  PLAN AN EXPEDITION");
     const routeRow=node("div","wf-route-row");
     const input=node("input","wf-command");
-    input.type="text";input.placeholder="east 3, search, south 2, take sigil …";
+    input.type="text";input.placeholder="east 3, search, south 2, take sigil, camp …";
+    input.value=state.wayfarerDrafts.get(session.id)||"";
     input.setAttribute("aria-label","Plan a Wayfarer expedition");
     input.disabled=!editable;
     const go=node("button","button primary wf-go","▶  Set out");
@@ -2269,7 +2289,9 @@ function renderWayfarer(session, view, block) {
         go.textContent="▶  Set out";
         hint.textContent=(steps.length?result.summary:"Travel or search to begin")+
           " · Discoveries accumulate locally until the batch is ready";
-        if(!steps.length){go.disabled=true;return;}
+        const localWord=["look","l","inventory","i","inspect","examine","journal","map","read"]
+          .includes(input.value.trim().toLowerCase());
+        if(!steps.length&&!localWord){go.disabled=true;return;}
         if(!canRadio||!steps.some(code=>code>=4)){
           go.disabled=!editable;
           return;
@@ -2291,14 +2313,17 @@ function renderWayfarer(session, view, block) {
         },140);
       }catch(err){go.disabled=true;hint.textContent=err.message;}
     };
-    input.addEventListener("input",update);
+    input.addEventListener("input",()=>{
+      state.wayfarerDrafts.set(session.id,input.value);
+      update();
+    });
     input.addEventListener("keydown",(ev)=>{
       if(ev.key==="Enter"&&!go.disabled){ev.preventDefault();go.click();}
     });
-    go.onclick=()=>play(input.value);
+    go.onclick=()=>play(input.value,true);
     routeRow.append(input,go);
     route.append(routeHead,routeRow,hint);
-    scene.append(route);
+    scene.append(route,shortcuts);
     const footer=node("p","wf-rf-legend",
       "📡 Only the action that sends the batch carries this icon. Other discoveries queue locally.");
     scene.append(footer);

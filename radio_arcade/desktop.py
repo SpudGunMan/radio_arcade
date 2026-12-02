@@ -3073,10 +3073,14 @@ class ArcadeWindow(QMainWindow):
                     partial(self.engine.play_wayfarer, sid, "camp")))
                 verbs.addWidget(camp)
         row.addLayout(verbs, 1)
-        column.addLayout(row)
 
+        command_drafts = getattr(self, "_wayfarer_command_drafts", None)
+        if command_drafts is None:
+            command_drafts = {}
+            self._wayfarer_command_drafts = command_drafts
         command = QLineEdit()
-        command.setPlaceholderText("Plan a journey: east 3, search, south 2, take sigil …")
+        command.setPlaceholderText("Type an expedition: east 3, search, south 2, take sigil, camp …")
+        command.setText(command_drafts.get(sid, ""))
         command.setEnabled(local_ok)
         run = QPushButton("▶  Set out")
         run.setObjectName("wayfarerHero")
@@ -3086,11 +3090,16 @@ class ArcadeWindow(QMainWindow):
         result.setStyleSheet("color:#bccfbd; font-size:12px;")
         def preview_route(text):
             try:
-                actions = parse_expedition(text or "look", limit=64)
-                preview = self.engine.preview_wayfarer(sid, text or "look")
+                command_text = (text or "").strip()
+                is_camp = command_text.casefold() == "camp"
+                is_reading = command_text.casefold() in (
+                    "look","l","read","journal","map","inventory","i","inspect","examine")
+                actions = b"" if is_camp else parse_expedition(command_text or "look",limit=64)
+                preview = self.engine.preview_wayfarer(sid, command_text or "look")
                 rf = bool(preview.get("will_transmit"))
                 run.setText("▶  Set out  📡" if rf else "▶  Set out")
-                run.setEnabled(local_ok and bool(actions))
+                run.setEnabled(local_ok and bool(command_text) and
+                               (is_camp or is_reading or bool(actions)))
                 summary = preview["description"]
                 if preview.get("new_events"):
                     summary += f"  · ✧ {preview['new_events']} new discovery(s)"
@@ -3100,9 +3109,12 @@ class ArcadeWindow(QMainWindow):
                 run.setEnabled(False)
                 result.setText(str(exc))
         command.textChanged.connect(preview_route)
+        command.textChanged.connect(lambda text: command_drafts.__setitem__(sid, text))
         def travel():
             if run.isEnabled() and command.text().strip():
-                self._run(partial(self.engine.play_wayfarer, sid, command.text()))
+                text = command.text()
+                command_drafts.pop(sid, None)
+                self._run(partial(self.engine.play_wayfarer, sid, text))
         run.clicked.connect(travel)
         command.returnPressed.connect(travel)
         controls = QHBoxLayout()
@@ -3110,12 +3122,37 @@ class ArcadeWindow(QMainWindow):
         controls.addWidget(run, 1)
         column.addLayout(controls)
         column.addWidget(result)
+
+        # Typing is the default. Keep the optional quick controls collapsed
+        # while retaining the operator's choice across game refreshes.
+        expanded_by_session = getattr(self, "_wayfarer_controls_open", None)
+        if expanded_by_session is None:
+            expanded_by_session = {}
+            self._wayfarer_controls_open = expanded_by_session
+        quick_panel = QWidget()
+        quick_panel.setLayout(row)
+        expanded = bool(expanded_by_session.get(sid, False))
+        quick_panel.setVisible(expanded)
+        toggle = QPushButton("▾ Hide compass & actions" if expanded
+                             else "▸ Show compass & actions (optional)")
+        toggle.setObjectName("wayfarerToggleControls")
+        toggle.setCheckable(True)
+        toggle.setChecked(expanded)
+        def toggle_controls(opened):
+            expanded_by_session[sid] = opened
+            quick_panel.setVisible(opened)
+            toggle.setText("▾ Hide compass & actions" if opened
+                           else "▸ Show compass & actions (optional)")
+        toggle.toggled.connect(toggle_controls)
+        column.addWidget(toggle)
+        column.addWidget(quick_panel)
+
         footer = QLabel("📡  Only the action that sends the batch gets this icon. "
                         "Searching and collecting can quietly queue discoveries; travel never transmits.")
         footer.setWordWrap(True)
         footer.setStyleSheet("color:#a7beae; font-size:11px;")
         column.addWidget(footer)
-        preview_route("")
+        preview_route(command.text())
         # Let the adventure fill the available game area instead of
         # collapsing into a narrow, awkward column around its buttons.
         self.board_layout.setAlignment(Qt.AlignmentFlag(0))

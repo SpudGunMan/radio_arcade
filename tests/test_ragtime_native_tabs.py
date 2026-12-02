@@ -94,6 +94,14 @@ class NativeTabTests(unittest.TestCase):
         fake.pointer(tab, "up", x + w / 2, y + h / 2)
         pump(self.a, self.b)
 
+    def _wayfarer_click(self, tab, action):
+        self.a.paint(tab, width=700, height=560)
+        rect=next(r for r in self.aa.tabs.hitboxes[tab]["rects"] if r[4]==action)
+        x,y,w,h,_=rect
+        self.a.pointer(tab,"down",x+w/2,y+h/2)
+        self.a.pointer(tab,"up",x+w/2,y+h/2)
+        pump(self.a,self.b)
+
     def _accept(self, sid):
         self.b.control("arcade", "sessions", sid, "open")
         pump(self.a, self.b)
@@ -104,12 +112,52 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(self.aa.engine.session(sid)["status"], "active")
         self.assertEqual(self.ab.engine.session(sid)["status"], "active")
 
+    def test_wayfarer_defaults_to_native_text_entry_with_optional_buttons(self):
+        sid = self._invite("wayfarer")
+        self._accept(sid)
+        tab = "game:" + sid
+        self.a.paint(tab, width=700, height=560)
+        buttons = self.aa.tabs.hitboxes[tab]["rects"]
+        self.assertTrue(any(rect[4] == "toggle-controls" for rect in buttons))
+        self.assertFalse(any(rect[4] == "east" for rect in buttons))
+        initial = self.aa.engine.session(sid)["state"]
+        for char in "east 3":
+            self.a.key(tab, char, text=char)
+        pump(self.a, self.b)
+        self.assertEqual(self.aa.tabs.wayfarer_drafts[tab]["text"], "east 3")
+        self.assertEqual(self.aa.engine.session(sid)["state"], initial)
+        self.a.key(tab, "Backspace")
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.tabs.wayfarer_drafts[tab]["text"], "east ")
+        self.a.key(tab, "2", text="2")
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.tabs.wayfarer_drafts[tab]["text"], "east 2")
+        self.a.paint(tab, width=700, height=560)
+        self.assertTrue(any(rect[4] == "text-send" for rect in self.aa.tabs.hitboxes[tab]["rects"]))
+        self.a.key(tab, "Enter")
+        pump(self.a, self.b)
+        self.assertEqual(self.aa.tabs.wayfarer_drafts[tab]["text"], "")
+        self.assertEqual(self.aa.engine.session(sid)["view"]["location"], 2)
+        self.assertEqual(self.aa.engine.session(sid)["revision"], 0)
+        self.assertEqual(self.aa.engine.session(sid)["state"], self.ab.engine.session(sid)["state"])
+        # Reopening or hiding the optional controls should not require RF.
+        self._wayfarer_click(tab, "toggle-controls")
+        self.a.paint(tab, width=700, height=560)
+        self.assertTrue(any(rect[4] == "east" for rect in self.aa.tabs.hitboxes[tab]["rects"]))
+        self._wayfarer_click(tab, "toggle-controls")
+        self.a.paint(tab, width=700, height=560)
+        self.assertFalse(any(rect[4] == "east" for rect in self.aa.tabs.hitboxes[tab]["rects"]))
+        self.assertEqual(self.aa.engine.session(sid)["revision"], 0)
+
     def test_wayfarer_native_draft_does_not_transmit_until_commit(self):
         sid = self._invite("wayfarer")
         self._accept(sid)
         tab = "game:" + sid
         self.a.paint(tab, width=700, height=560)
         self.assertEqual(self.aa.tabs.hitboxes[tab]["kind"], "wayfarer")
+        self.assertFalse(any(rect[4] == "east" for rect in self.aa.tabs.hitboxes[tab]["rects"]))
+        # The button route is intentionally optional; old gesture tests opt in.
+        self._wayfarer_click(tab, "toggle-controls")
         original = self.aa.engine.session(sid)["state"]
         for command in ("east", "east"):
             self.a.paint(tab, width=700, height=560)

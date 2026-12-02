@@ -54,9 +54,13 @@ claims. Reconciliation generates no outbound traffic.
 
 ## Actions and airtime
 
-Text frontends accept up to **64 local commands** at a time. Ragtime's native
-button draft composes eight at once; multiple local drafts can be played
-back-to-back, still using zero RF. Commands include `north 15`, `east`,
+The default **typed expedition prompt** accepts up to **64 local commands**
+at a time in the desktop, browser, terminal, and native Ragtime tab.
+A **Compass & actions (optional)** drawer starts collapsed on all four
+frontends; operators can expand it for clickable movement, discovery, and
+puzzle commands. Ragtime's optional button draft composes eight at once.
+Repeated local drafts use zero RF unless they meet the shared batch threshold
+or explicitly make camp. Commands include `north 15`, `east`,
 `search`, `take sigil`, `answer west`, and `look`, `read`, `inventory`, `map`,
 `journal` for local inspection. V1/v2 legacy radio expeditions retain their
 original **eight-byte** command limit.
@@ -88,10 +92,16 @@ against the game instance ID.
 
 ## User workflow — play the adventure
 
-The desktop and browser show a room-focused adventure scene, compass,
-contextual Search/Take/Solve actions, a small expedition planner, and a
-compact journal/satchel counter. The native Ragtime canvas uses a shorter
-contextual button list; the terminal client uses the same service rules.
+All four frontends lead with a **text expedition prompt** and a compact
+journal/satchel status. Enter commands like `east 3, search` and press Enter
+or **Set out**. The compass and contextual Search/Take/Solve controls are
+under **Show compass & actions (optional)**, collapsed by default rather than
+crowding the narrative. Desktop and browser preserve the text draft and the
+drawer state through game refreshes. Ragtime's native canvas accepts typed
+characters using its keyboard event API, with Backspace to edit and Enter
+to play; no Ragtime core patch is required. The optional controls also
+remain available for mouse-first users.
+
 There is no separate 'RF check-in' primary action in v3.
 
 - **Walk, look, and read:** local movement and journal persistence only,

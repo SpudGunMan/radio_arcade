@@ -25,6 +25,14 @@
   padding:11px 14px;border-radius:9px;background:rgba(12,28,30,.55);
   border:1px solid rgba(126,164,138,.21)}
 .wf-pending{color:#f0ce87}
+/* The text field comes first; quick buttons are an optional drawer. */
+.wf-optional-controls{border:1px solid rgba(126,164,138,.28);
+  background:rgba(17,30,36,.45);border-radius:12px;padding:0 13px}
+.wf-optional-controls>summary{padding:13px 2px;cursor:pointer;
+  color:#dfd6b7;font-size:12px;font-weight:700;list-style-position:inside}
+.wf-optional-controls>summary:hover{color:#ffe6ac}
+.wf-optional-controls[open]{padding-bottom:14px}
+.wf-optional-controls>.wf-main{padding:8px 1px 0}
 .wf-main{display:grid;grid-template-columns:minmax(145px,200px) 1fr;gap:22px;align-items:start}
 .wf-compass,.wf-encounters{display:flex;flex-direction:column;gap:10px}
 .wf-pad{display:grid;grid-template-columns:repeat(3,48px);

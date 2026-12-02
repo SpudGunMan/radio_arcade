@@ -648,6 +648,7 @@ class NativeArcadeTabs:
         self.sent.pop(tab, None)
         self.drafts.pop(tab, None)
         self.hitboxes.pop(tab, None)
+        self.wayfarer_drafts.pop(tab, None)
         self.home_hitboxes.pop(tab, None)
         self.action_hitboxes.pop(tab, None)
         self.action_hover.pop(tab, None)
@@ -1869,6 +1870,11 @@ class NativeArcadeTabs:
         """Arrow/Tab navigation inside a focused canvas; menus remain accessible."""
         if e.tab not in self.opened or getattr(e, "repeat", False):
             return
+        if e.tab.startswith("game:"):
+            row = self._session(e.tab[5:])
+            if row and row["game_id"] == 18 and row.get("view", {}).get("version") == 3:
+                if self._wayfarer_key(e, row):
+                    return
         actions = self.action_hitboxes.get(e.tab, ())
         if not actions:
             return
@@ -1886,6 +1892,39 @@ class NativeArcadeTabs:
         elif e.key == "Escape":
             self.action_focus.pop(e.tab, None)
             self.plugin.refresh(e.tab)
+
+    def _wayfarer_key(self, event, row):
+        """Text input over Ragtime's canvas Key.text events (no RF on edit)."""
+        if row["status"] != "active" or row.get("current_player") != self.plugin.call:
+            return False
+        tab = event.tab
+        draft = self.wayfarer_drafts.setdefault(tab, {
+            "revision": row.get("revision"), "actions": [], "error": "",
+            "text": "", "controls_open": False})
+        typed = draft.get("text", "")
+        if not getattr(event, "ctrl", False) and not getattr(event, "alt", False):
+            character = getattr(event, "text", "") or ""
+            if character and character.isprintable():
+                # One event per Unicode character; hold to 256 chars (web limit).
+                if len(typed) + len(character) <= 256:
+                    draft["text"] = typed + character
+                    draft["error"] = ""
+                    self.plugin.refresh(tab)
+                return True
+        if event.key in ("Backspace", "Delete"):
+            draft["text"] = typed[:-1]
+            draft["error"] = ""
+            self.plugin.refresh(tab)
+            return True
+        if event.key == "Enter" and typed.strip():
+            self._wayfarer_action(tab, row, "text-send")
+            return True
+        if event.key == "Escape" and typed:
+            draft["text"] = ""
+            draft["error"] = ""
+            self.plugin.refresh(tab)
+            return True
+        return False
 
     def paint(self, canvas):
         tab = canvas.tab
@@ -2620,7 +2659,8 @@ class NativeArcadeTabs:
         view = row["view"]
         draft = self.wayfarer_drafts.get(tab)
         if draft is None or (draft["revision"] != row.get("revision") and view.get("version") != 3):
-            draft = {"revision": row.get("revision"), "actions": [], "error": ""}
+            draft = {"revision": row.get("revision"), "actions": [], "error": "",
+                     "text": "", "controls_open": False}
             self.wayfarer_drafts[tab] = draft
         draft["revision"] = row.get("revision")
         actions = draft["actions"]
@@ -2664,14 +2704,39 @@ class NativeArcadeTabs:
         journal = view.get("journal", {})
         canvas.text(20, 256, "📖 %d rooms  ·  ◈ %d discoveries queued  ·  📡 only on sending actions" %
                     (journal.get("explored", 0), view.get("pending_count", 0)))
-        formatted = " › ".join(ACTION_NAMES[action].upper() for action in actions)
-        canvas.text_colour(ARCADE["mint"])
-        canvas.font(12, bold=True)
-        canvas.text(20, 276, ("YOUR ROUTE %d/8: %s" % (len(actions), formatted or "choose a direction"))[:max_chars])
+        # A real keyboard-driven expedition prompt occupies the primary
+        # surface. The button gamepad is optional, closed by default.
+        typed = draft.get("text", "")
+        typed_error = ""
+        typed_rf = False
+        typed_ok = False
+        if view.get("version") == 3 and typed.strip() and active:
+            try:
+                typed_preview = self._engine().preview_wayfarer(row["id"], typed)
+                typed_rf = bool(typed_preview.get("will_transmit"))
+                typed_ok = True  # 'look' and 'camp' also work via Enter.
+            except (KeyError, ValueError) as exc:
+                typed_error = str(exc)
+        canvas.brush(ARCADE["raised"])
+        canvas.pen(ARCADE["violet"], 1)
+        canvas.rect(20, 273, max(120, canvas.width - 40), 38, radius=8)
+        canvas.text_colour(ARCADE["mint"] if typed else ARCADE["muted"])
+        canvas.font(12, bold=bool(typed))
+        prompt = "> " + (typed if typed else "type: east 2, search, take sigil, camp ...")
+        canvas.text(30, 285, prompt[-max(20, int((canvas.width-78)/7)):])
+        canvas.text_colour(ARCADE["amber"] if typed_error else ARCADE["muted"])
+        canvas.font(11)
+        canvas.text(22, 317, (typed_error or
+                    "Enter to explore · 📡 marks any transmission")[:max(20,int((canvas.width-50)/7))])
+        if draft.get("controls_open"):
+            formatted = " › ".join(ACTION_NAMES[action].upper() for action in actions)
+            canvas.text_colour(ARCADE["mint"])
+            canvas.text(22, 331, ("BUTTON ROUTE %d/8: %s" %
+                        (len(actions), formatted or "choose a direction"))[:max_chars])
         if draft.get("error"):
             canvas.text_colour(ARCADE["amber"])
             canvas.font(11)
-            canvas.text(20, 293, draft["error"][:max_chars])
+            canvas.text(22, 333, draft["error"][:max_chars])
         obj = preview.get("object") if preview else view.get("object")
         from .games.wayfarer_local import transmit_intent
         can_radio = bool(self._engine().tx_enabled and not row.get("pending_action"))
@@ -2684,18 +2749,23 @@ class NativeArcadeTabs:
                                            preview["pending_events"], b"",
                                            can_send=can_radio, camp=True))
         if view.get("version") == 3:
-            options = [("north", "↑ NORTH"), ("east", "EAST →"),
-                       ("south", "↓ SOUTH"), ("west", "← WEST"),
-                       ("search", "🔎 SEARCH")]
-            if obj == "sigil":
-                options.append(("take", "✦ TAKE SIGIL"))
-            if obj == "vault":
-                options.extend((f"answer {d}", "ANSWER " + d.upper()[0]) for d in
-                               ("north", "east", "south", "west"))
-            options += [("undo", "↶ UNDO"), ("clear", "CLEAR"),
-                        ("send", "▶ PLAY ROUTE  📡" if radio_intent else "▶ PLAY ROUTE")]
-            if camp_intent:
-                options.append(("camp", "⛺ MAKE CAMP  📡"))
+            options = [("text-send", "▶ SET OUT  📡" if typed_rf else "▶ SET OUT"),
+                       ("toggle-controls", ("▾ HIDE BUTTONS" if draft.get("controls_open")
+                                            else "▸ SHOW CONTROLS"))]
+            if draft.get("controls_open"):
+                options += [("north", "↑ NORTH"), ("east", "EAST →"),
+                            ("south", "↓ SOUTH"), ("west", "← WEST"),
+                            ("search", "🔎 SEARCH")]
+                if obj == "sigil":
+                    options.append(("take", "✦ TAKE SIGIL"))
+                if obj == "vault":
+                    options.extend((f"answer {d}", "ANSWER " + d.upper()[0]) for d in
+                                   ("north", "east", "south", "west"))
+                options += [("undo", "↶ UNDO"), ("clear", "CLEAR"),
+                            ("send", "▶ PLAY BUTTON ROUTE  📡" if radio_intent
+                                     else "▶ PLAY BUTTON ROUTE")]
+                if camp_intent:
+                    options.append(("camp", "⛺ MAKE CAMP  📡"))
         else:
             options = [("north", "NORTH"), ("east", "EAST"), ("south", "SOUTH"),
                        ("west", "WEST"), ("search", "SEARCH"), ("take", "TAKE SIGIL"),
@@ -2703,23 +2773,25 @@ class NativeArcadeTabs:
                        ("answer south", "ANSWER S"), ("answer west", "ANSWER W"),
                        ("undo", "UNDO"), ("clear", "CLEAR"), ("send", "TRANSMIT")]
         rects = []
-        columns = 4 if canvas.width >= 420 else 3
+        columns = (4 if canvas.width >= 420 else 3) if draft.get("controls_open") else 2
         width = max(68, (canvas.width - 40) / columns)
         obj = preview.get("object") if preview else view.get("object")
         for i, (command, label) in enumerate(options):
             x = 20 + (i % columns) * width
-            y = 315 + (i // columns) * 34
+            y = 350 + (i // columns) * 34
             interactive = command in (*("north", "east", "south", "west", "search"), "take") or command.startswith("answer ")
             enabled = active and (len(actions) < 8 if interactive else bool(actions))
             if command == "take": enabled = enabled and obj == "sigil"
             if command.startswith("answer "): enabled = enabled and obj == "vault" and bool(preview and preview["inventory"])
             if command == "send": enabled = enabled and not draft.get("error")
+            if command == "text-send": enabled = active and typed_ok and not typed_error
+            if command == "toggle-controls": enabled = True
             if command == "camp": enabled = active and camp_intent
             canvas.brush(ARCADE["raised"])
             canvas.pen(ARCADE["muted"], 1)
             canvas.rect(x+2, y+2, width-4, 29, radius=5)
             canvas.text_colour(ARCADE["text"] if enabled else ARCADE["muted"])
-            canvas.font(11, bold=command == "send")
+            canvas.font(11, bold=command in ("send","text-send"))
             canvas.text(x+9, y+10, label)
             if enabled: rects.append((x, y, width, 33, command))
         self.hitboxes[tab] = dict(kind="wayfarer", sid=row["id"],
@@ -2737,6 +2809,23 @@ class NativeArcadeTabs:
                     (row.get("pending_action") or row.get("resync_pending")))):
             return
         actions = draft["actions"]
+        if command == "toggle-controls" and row["view"].get("version") == 3:
+            draft["controls_open"] = not draft.get("controls_open", False)
+            self.plugin.refresh(tab)
+            return
+        if command == "text-send" and row["view"].get("version") == 3:
+            command_text = draft.get("text","").strip()
+            if not command_text:
+                return
+            try:
+                self._engine().preview_wayfarer(row["id"],command_text)
+            except (KeyError, ValueError) as exc:
+                draft["error"] = str(exc)
+                self.plugin.refresh(tab)
+                return
+            if self._perform(self._engine().play_wayfarer, row["id"],command_text):
+                draft["text"] = ""
+            return
         if command == "camp" and row["view"].get("version") == 3:
             self._perform(self._engine().play_wayfarer, row["id"], "camp")
         elif command == "send":

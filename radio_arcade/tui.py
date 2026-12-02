@@ -13,7 +13,7 @@ from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
 from textual.screen import ModalScreen
-from textual.widgets import Button, Footer, Header, Input, Label, ListItem, ListView, RichLog, Select, Static, Switch
+from textual.widgets import Button, Collapsible, Footer, Header, Input, Label, ListItem, ListView, RichLog, Select, Static, Switch
 from rich.text import Text
 
 from .presentation import scoreboard, result_title, CompletionTracker
@@ -753,6 +753,16 @@ class ArcadeTUI(App):
         self.query_one("#retry-move", Button).display = not self.settings.observer_mode and session.get("hosted", False) and session["pending_action"] is not None
         board = self.query_one("#board", VerticalScroll)
         controls = self.query_one("#game-controls", Vertical)
+        refocus_wayfarer = False
+        if state and state.get("kind")=="table-game" and session.get("game_id")==18:
+            previous = self.query("#wayfarer-command")
+            if previous:
+                old_entry = previous.first()
+                refocus_wayfarer = self.focused is old_entry
+                if old_entry.value:
+                    if not hasattr(self,"_wayfarer_command_drafts"):
+                        self._wayfarer_command_drafts = {}
+                    self._wayfarer_command_drafts[sid] = old_entry.value
         await controls.remove_children()
         controls.display = bool(state and state.get("kind") == "word-tiles")
         await board.remove_children()
@@ -869,19 +879,61 @@ class ArcadeTUI(App):
                 else:
                     for line in state["lines"]:
                         await board.mount(Static(line, markup=False))
-                await board.mount(Static("Plan a route. 📡 means that action will share discoveries as one RF batch.",classes="muted"))
-                await board.mount(Input(placeholder="e.g. east 2, south, take sigil", id="wayfarer-command", disabled=not enabled))
+                await board.mount(Static("Type an expedition and press Enter. 📡 marks actions that send a shared batch.",classes="muted"))
+                command_drafts = getattr(self, "_wayfarer_command_drafts", {})
+                await board.mount(Input(value=command_drafts.get(self.selected_id, ""),
+                                        placeholder="east 2, search, take sigil, camp …",
+                                        id="wayfarer-command", disabled=not enabled))
                 await board.mount(Static("Enter commands for a local preview; nothing has transmitted.", id="wayfarer-preview", classes="muted"))
                 await board.mount(Button("▶ Set out" if is_local else "Transmit expedition",
                                          id="wayfarer-send", disabled=not enabled, variant="primary"))
                 if is_local and (state.get("pending_count") or state.get("checkin_feedback")):
                     await board.mount(Static(f"✧ {state.get('pending_count',0)} discoveries queued in your satchel · "
                                              f"{state.get('checkin_feedback','')}",classes="muted"))
+                if is_local:
+                    # One optional drawer replaces the permanently exposed
+                    # action list; keyboard entry stays available above.
+                    quick = []
+                    for cmd, label in (("north","↑ North"),("west","← West"),
+                                       ("south","↓ South"),("east","East →"),
+                                       ("search","🔎 Search")):
+                        try:
+                            will_rf = self.engine.preview_wayfarer(self.selected_id,cmd).get("will_transmit")
+                            possible = True
+                        except ValueError:
+                            will_rf = False
+                            possible = False  # The edge of the map is not a path.
+                        quick.append(Button(label+(" 📡" if will_rf else ""),
+                                            id="wayfarer-quick-"+cmd,
+                                            classes="wayfarer-quick",disabled=not enabled or not possible))
+                    if state.get("object") == "sigil":
+                        will_rf=self.engine.preview_wayfarer(self.selected_id,"take sigil").get("will_transmit")
+                        quick.append(Button("✧ Take sigil"+(" 📡" if will_rf else ""),
+                                            id="wayfarer-quick-take_sigil",
+                                            classes="wayfarer-quick",disabled=not enabled))
+                    if state.get("object") == "vault" and state.get("inventory"):
+                        for direction in ("north","east","south","west"):
+                            name="answer "+direction
+                            try:
+                                will_rf=self.engine.preview_wayfarer(self.selected_id,name).get("will_transmit")
+                            except ValueError:
+                                will_rf=False
+                            quick.append(Button("🗝 Answer "+direction+(" 📡" if will_rf else ""),
+                                                id="wayfarer-quick-answer_"+direction,
+                                                classes="wayfarer-quick",disabled=not enabled))
                     if state.get("pending_count") and self.engine.preview_wayfarer(
                             self.selected_id,"camp").get("will_transmit"):
-                        await board.mount(Button("⛺ Make camp  📡",id="wayfarer-camp"))
-                for i, choice in enumerate(state["choices"]):
-                    await board.mount(Button(choice["label"], id=f"wayfarer-choice-{i}", classes="wayfarer-choice", disabled=not enabled))
+                        quick.append(Button("⛺ Make camp 📡",id="wayfarer-quick-camp",
+                                            classes="wayfarer-quick",disabled=not enabled))
+                    await board.mount(Collapsible(
+                        Vertical(*([Horizontal(*quick[:5])] if len(quick)<=5 else
+                                   [Horizontal(*quick[:5]),Vertical(*quick[5:])])),
+                        title="🧭 Compass & actions (optional)",
+                        collapsed=True,id="wayfarer-shortcuts"))
+                else:
+                    for i, choice in enumerate(state["choices"]):
+                        await board.mount(Button(choice["label"], id=f"wayfarer-choice-{i}",
+                                                 classes="wayfarer-choice", disabled=not enabled))
             elif state["kind"] == "piles":
                 for i, count in enumerate(state["piles"]):
                     await board.mount(Static(f"PILE {i+1}   {'◆ ' * count} ({count})", classes="nim-pile"))
@@ -921,6 +973,8 @@ class ArcadeTUI(App):
         else:
             await board.mount(Static("Waiting for the host to start this lobby.", id="empty-state"))
         self._refresh_chat(sid)
+        if state and state.get("kind")=="table-game" and session.get("game_id")==18:
+            self.call_later(self._restore_wayfarer_entry, sid, refocus_wayfarer)
         if self._completion_tracker.observe(session):
             self.action_view_result()
 
@@ -1412,13 +1466,57 @@ class ArcadeTUI(App):
         if i < len(view["choices"]):
             self._run_action(partial(self.engine.legal_action, self.selected_id, bytes(view["choices"][i]["action"])))
 
+    @on(Button.Pressed, ".wayfarer-quick")
+    def _wayfarer_quick(self, event):
+        if not self.engine or not self.selected_id:
+            return
+        cmd=event.button.id.removeprefix("wayfarer-quick-").replace("_"," ")
+        self._run_action(partial(self.engine.play_wayfarer,self.selected_id,cmd))
+
+    @on(Input.Submitted, "#wayfarer-command")
+    def _wayfarer_enter(self, event):
+        self._wayfarer_send()
+
+    def _restore_wayfarer_entry(self, sid, refocus=False):
+        """Carry keyboard text into a replacement board widget."""
+        if self.selected_id != sid:
+            return
+        entries=self.query("#wayfarer-command")
+        if not entries:
+            return
+        field=entries.first()
+        saved=getattr(self,"_wayfarer_command_drafts",{}).get(sid,"")
+        if saved and not field.value:
+            field.value=saved
+            refocus=True
+        if refocus:
+            field.focus()
+
+    @on(Collapsible.Toggled, "#wayfarer-shortcuts")
+    def _wayfarer_toggle_shortcuts(self, event):
+        if not hasattr(self,"_wayfarer_controls_open"):
+            self._wayfarer_controls_open={}
+        if self.selected_id:
+            self._wayfarer_controls_open[self.selected_id]=not event.collapsible.collapsed
+
     @on(Input.Changed, "#wayfarer-command")
     def _wayfarer_preview(self, event):
         from .games.wayfarer import parse_expedition
         if not self.engine or not self.selected_id: return
+        if not hasattr(self, "_wayfarer_command_drafts"):
+            self._wayfarer_command_drafts = {}
+        current=self.query("#wayfarer-command")
+        if not current or current.first() is not event.input:
+            if event.value:
+                self._wayfarer_command_drafts[self.selected_id]=event.value
+                self.call_later(self._restore_wayfarer_entry,self.selected_id,True)
+            return
+        self._wayfarer_command_drafts[self.selected_id] = event.value
         try:
             session = self.engine.session(self.selected_id)
-            action = parse_expedition(event.value or "look",limit=64 if session["view"].get("version")==3 else 8)
+            is_camp=(event.value or "").strip().casefold()=="camp" and session["view"].get("version")==3
+            action = b"" if is_camp else parse_expedition(
+                event.value or "look",limit=64 if session["view"].get("version")==3 else 8)
             result = self.engine.preview_wayfarer(self.selected_id, event.value or "look")
             is_local = session["view"].get("version")==3
             radio = bool(result.get("will_transmit"))
@@ -1446,12 +1544,16 @@ class ArcadeTUI(App):
         try:
             command = self.query_one("#wayfarer-command", Input).value
             view = self.engine.session(self.selected_id)["view"]
-            action = parse_expedition(command,limit=64 if view.get("version")==3 else 8)
-            if not action:
+            is_local = view.get("version")==3
+            action = b"" if (is_local and command.strip().casefold()=="camp") else parse_expedition(
+                command,limit=64 if is_local else 8)
+            if not action and not is_local:
                 self.notify("Look is local; your current room is shown above. No transmission.")
                 return
             view = self.engine.session(self.selected_id)["view"]
             if view.get("version") == 3:
+                if hasattr(self, "_wayfarer_command_drafts"):
+                    self._wayfarer_command_drafts.pop(self.selected_id, None)
                 self._run_action(partial(self.engine.play_wayfarer, self.selected_id, command))
             else:
                 self._run_action(partial(self.engine.legal_action, self.selected_id, action))
