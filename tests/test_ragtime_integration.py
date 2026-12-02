@@ -80,7 +80,8 @@ class FakeAirTests(unittest.TestCase):
         pump(self.a, self.b)
 
     def test_invitation_creates_remote_game_and_actionable_ragtime_card(self):
-        self.assertEqual(len(self.a.menu), 3)
+        self.assertEqual(len(self.a.menu), 4)
+        self.assertIn("web", [item["id"] for item in self.a.menu])
         self.a.invoke_menu("game:tic-tac-toe", "K7ABC")
         pump(self.a, self.b)
         sessions = self.ab.engine.sessions()

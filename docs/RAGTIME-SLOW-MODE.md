@@ -51,3 +51,17 @@ The Ragtime-only `FB 04` codec reduces direct two-player START records to 13 byt
 `SCORE_GOSSIP` postcard records carry four sender game totals or three relayed totals in 19–20 bytes of application data in common cases; the Ragtime short wrapper adds 16 bytes. They are **unverified** word-of-mouth claims, never a play-dependent commitment. Auto gossip now runs only on a prolonged *local turn* (3 minutes after local turn began, 90 seconds after the last observed Arcade RX/TX), with a 30-second cancel window and 45-minute minimum repeat interval. Pending moves/outbox items, a busy Ragtime App queue or a not-ready/held Ragtime broadcast path, incoming Arcade traffic or making a move invalidate the countdown. The web global strip, desktop strip, and Ragtime native controls show the countdown with Cancel. No idle/background automatic gossip between matches and no transmit from observers. Manual gossip may transmit between games or on our turn if no game delivery is pending. Radio silence is inferred from Arcade App activity; only Data2G/Ragtime can arbitrate real RF availability. The goal is to avoid wasting a scheduled low-rate burst on score traffic when it can delay a game move.
 
 **Progress UI contract:** the Radio Arcade desktop and web clients show global *submit/queued/awaiting commit/idle* phases. The engine's `transmitting` event is an application-to-transport handoff, **not a verified on-air start or completion timestamp**. The progress bars are indeterminate until a transport supplies real RF timing. Never claim a fabricated percent of radio airtime.
+
+### Web companion and shelved games
+
+Ragtime's **Actions → Open Radio Arcade in browser** and each game tab's
+**More → Open this game in browser** open the existing plugin-owned localhost
+web server (normally an ephemeral 127.0.0.1 port). The browser uses the same
+live game service and modem, never a competing TX process; game links target
+the selected match. The full desktop action remains separate. The browser
+must run on the same computer as the Ragtime plugin.
+
+Signal Siege is temporarily shelved from all normal new-game catalogs,
+including Ragtime and the other frontends, while retained for future work.
+The stable on-wire ID and the implementation stay installed so old games and
+received messages can still be read; developer/internal APIs still have it.

@@ -2,6 +2,9 @@
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const state = { snapshot: null, selectedId: null, selectedInitialized: false, session: null, listSignature: "", sessionSignature: "", actionSignature: "", chatSignature: "", busy: false, toastTimer: null, setupShown: false, creating:false, chatVisible:null, focusMode:false, librarySignature:"", submitting:new Set(), islandSelection: null, lastTankAnimation: null, lastTankMotion: null, tankZoom: 1, tankWeapons: new Map(), tankAim: new Map(), tankCameras: new Map(), wordDrafts: new Map(), moveCueSeen:new Map(), moveCueTimer:null, unreadBySession: {}, wayfarerControls:new Map(), wayfarerDrafts:new Map(), pokerDiscards:new Map(), unoWildChoice:new Map() };
+const linkedSession = new URLSearchParams(window.location.search).get("session");
+state.requestedSession = linkedSession && /^[0-9a-f]{16}$/i.test(linkedSession)
+  ? linkedSession.toUpperCase() : null;
 const UNREAD_KEY = "radio-arcade-unread-v1";
 try { state.unreadBySession = JSON.parse(localStorage.getItem(UNREAD_KEY) || "{}"); } catch { state.unreadBySession = {}; }
 if (!state.unreadBySession || typeof state.unreadBySession !== "object" || Array.isArray(state.unreadBySession)) state.unreadBySession = {};
@@ -376,6 +379,10 @@ function renderSessionList(sessions) {
   if (!state.selectedInitialized && state.snapshot?.callsign) {
     state.selectedInitialized = true;
     try { state.selectedId = localStorage.getItem(`radio-arcade-selected-${state.snapshot.callsign}`) || null; } catch { /* Keep the in-memory selection. */ }
+    if (state.requestedSession && sessions.some(row => row.id === state.requestedSession)) {
+      state.selectedId = state.requestedSession;
+      state.requestedSession = null;
+    }
   }
   $("#session-count").textContent = sessions.length;
   $("#mobile-table-count").textContent = sessions.length;
@@ -520,7 +527,8 @@ function renderSessionActions(session) {
   menu.append(summary);const more=node("div","table-action-content");menu.append(more);
   const command = (name, extra = {}) => sendCommand(name, { session_id: session.id, ...extra });
   const owner = session.coordinator === state.snapshot.callsign;
-  const definition=state.snapshot.catalog.find(g=>g.game_id===session.game_id);
+  const definition=state.snapshot.catalog.find(g=>g.game_id===session.game_id) ||
+    (session.view?.kind ? {key:session.view.kind,name:session.game,game_id:session.game_id} : null);
   if(definition)addButton(more,"How to play",()=>showGuide(definition));
   addButton(more,"Move history",()=>showMoveHistory(session));
   addButton(more,"Visual replay",()=>showReplay(session));

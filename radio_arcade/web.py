@@ -117,7 +117,10 @@ class WebController:
     def _state(self) -> dict[str, Any]:
         engine = self.engine
         catalog = [asdict(game) for game in engine.catalog()] if engine else []
-        web_game_ids = {game["game_id"] for game in catalog if "web" in game.get("clients", ("web",))}
+        # A shelved game must remain visible in *existing* matches and
+        # incoming invitations. Only the new-game catalog is filtered.
+        web_game_ids = {game.game_id for game in engine.registry.catalog()
+                        if "web" in game.clients} if engine else set()
         return {
             "notifications": self._notification_snapshot(),
             "callsign": self.settings.callsign,

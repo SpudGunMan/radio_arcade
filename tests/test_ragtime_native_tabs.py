@@ -867,6 +867,47 @@ class NativeTabTests(unittest.TestCase):
         pump(self.a, self.b)
         self.assertFalse(self.a.sent)
 
+    def test_browser_open_action_routes_to_same_session_without_transmission(self):
+        from unittest.mock import patch
+        sid=self._invite("open-word-tiles")
+        self._accept(sid)
+        tab="game:"+sid
+        before=(len(self.a.sent),len(self.b.sent))
+        with patch.object(self.aa,"open_web_window",return_value=True) as opened:
+            self.a.control("arcade","actions","web")
+            pump(self.a,self.b)
+            opened.assert_called_with(None)
+            self.a.control(tab,"more","web")
+            pump(self.a,self.b)
+            opened.assert_called_with(sid)
+            self._canvas_click(self.a,self.aa.tabs,tab,"web",width=620,height=560)
+            opened.assert_called_with(sid)
+            # A second visible button in nonnative summary opens the web view.
+            self.a.paint(tab,width=620,height=560)
+            self.assertIn("web", [hit["id"] for hit in self.aa.tabs.action_hitboxes[tab]])
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+        self.assertEqual(self.a.tabs["arcade"]["toolbar"][0]["id"],"actions")
+        self.assertIn("web",[item["id"] for item in self.a.find_control("arcade","actions")["items"]
+                      if item.get("id")])
+
+    def test_bridge_browser_uses_existing_loopback_server_and_validates_game(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        sid=self._invite()
+        self.aa.enable_web=True
+        self.aa.server=SimpleNamespace(server_port=54321)
+        try:
+            with patch("radio_arcade.ragtime_integration.webbrowser.open",return_value=True) as browser:
+                self.assertTrue(self.aa.open_web_window(sid))
+                browser.assert_called_once_with("http://127.0.0.1:54321/?session="+sid)
+                self.assertTrue(self.aa.open_web_window())
+                self.assertEqual(browser.call_args.args[0],"http://127.0.0.1:54321/")
+                self.assertFalse(self.aa.open_web_window("0000000000000000"))
+                self.assertEqual(browser.call_count,2)
+        finally:
+            self.aa.server=None
+            self.aa.enable_web=False
+
     def test_specialized_full_game_handoff_selects_requested_match(self):
         self.a.invoke_menu("game:open-word-tiles", "K7ABC")
         pump(self.a, self.b)
@@ -968,7 +1009,7 @@ class NativeTabTests(unittest.TestCase):
         invite_menu = next(item for item in self.a.menu if item["id"] == "invite")
         menu_games = {item["id"] for item in invite_menu["items"]}
         self.assertIn("game:hexxagon", menu_games)
-        self.assertIn("game:signal-siege", menu_games)
+        self.assertNotIn("game:signal-siege", menu_games)
         self.assertIn("game:sea-warfare", menu_games)
         self.assertIsNotNone(layout.get("canvas"))
         self.assertEqual(self.a.find_control("arcade", "filter")["kind"], "choice")
@@ -993,7 +1034,7 @@ class NativeTabTests(unittest.TestCase):
         pump(self.a, self.b)
         game_table = self.a.find_control("arcade", "games")
         self.assertEqual(game_table["kind"], "table")
-        self.assertIn("signal-siege", [r["id"] for r in game_table["rows"]])
+        self.assertNotIn("signal-siege", [r["id"] for r in game_table["rows"]])
         self.assertIn("hexxagon", [r["id"] for r in game_table["rows"]])
 
     def test_score_gossip_countdown_cancellation_visible_in_lobby_and_game(self):
@@ -1345,7 +1386,12 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(self.a.errors, [])
 
     def test_native_signal_siege_card_controls(self):
-        sid = self._invite("signal-siege")
+        # Retained for existing matches and future development, despite
+        # being hidden from the new-game picker.
+        sid = self.aa.engine.create_game("signal-siege", peer="K7ABC")
+        pump(self.a, self.b)
+        self.aa.tabs.show_game(sid)
+        pump(self.a, self.b)
         self._accept(sid)
         tab = "game:" + sid
         ops = self.a.paint(tab, width=820, height=560)

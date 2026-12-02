@@ -677,7 +677,9 @@ class ArcadeTUI(App):
     async def _refresh_sessions_locked(self):
         if not self.engine or not self.is_mounted: return
         listing = self.query_one("#session-list", ListView)
-        supported = {game.game_id for game in self.engine.catalog() if "tui" in game.clients}
+        # Historical sessions remain playable after a game is shelved.
+        supported = {game.game_id for game in self.engine.registry.catalog()
+                     if "tui" in game.clients}
         sessions = [session for session in self.engine.sessions() if session["game_id"] in supported]
         signature = tuple((s["id"], s["game"], tuple(s["players"]), s["status"],
                            s.get("current_player")) for s in sessions)

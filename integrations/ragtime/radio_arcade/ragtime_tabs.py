@@ -996,6 +996,7 @@ class NativeArcadeTabs:
                     ui.item("refresh", "Refresh tables"),
                     ui.separator(),
                     ui.item("full", "Open full Radio Arcade"),
+                    ui.item("web", "Open Radio Arcade in browser"),
                 ],
                 tip="Game and table actions; anchored at the left of the toolbar",
             ),
@@ -1605,6 +1606,7 @@ class NativeArcadeTabs:
             table_actions.append(ui.item("invite", "Invite another station"))
         if info.key not in NATIVE_GAMES:
             table_actions.append(ui.item("full", "Open full game"))
+        table_actions.append(ui.item("web", "Open this game in browser"))
         if row.get("pending_action"):
             table_actions.append(ui.item("resend", "Resend pending move"))
         if table_actions:
@@ -1788,13 +1790,15 @@ class NativeArcadeTabs:
             if control == "lobby":
                 self.show_lobby()
             return
-        if control == "full":
-            self.bridge.raise_full_window(
-                tab[5:] if tab.startswith("game:") else None
-            )
+        if control in ("full", "web"):
+            selected = tab[5:] if tab.startswith("game:") else None
+            if control == "full":
+                self.bridge.raise_full_window(selected)
+            elif not self.bridge.open_web_window(selected):
+                self._error("Web interface unavailable; enable the built-in web view")
             return
         if tab == LOBBY and control in ("actions", "table-actions"):
-            if value in ("new", "find", "games", "scores", "hidden", "refresh", "full") and control == "actions":
+            if value in ("new", "find", "games", "scores", "hidden", "refresh", "full", "web") and control == "actions":
                 self.control(tab, value, None, "")
             elif value in ("open", "accept", "archive", "restore", "hide", "unhide") and control == "table-actions":
                 self.control(tab, value, None, "")
@@ -1903,7 +1907,7 @@ class NativeArcadeTabs:
             self._layout(tab, self._game_layout(row, tab))
             self.plugin.refresh(tab)
         elif control == "more":
-            if value in ("accept", "start", "invite", "resend", "full", "sync",
+            if value in ("accept", "start", "invite", "resend", "full", "web", "sync",
                          "replay", "replay-prev", "replay-next", "replay-play", "replay-exit"):
                 self._activate_canvas_action(tab, {"id": value, "sid": sid})
             elif value == "guide":
@@ -3984,6 +3988,12 @@ class NativeArcadeTabs:
             canvas, "game:" + str(row["id"]), "full", "OPEN FULL GAME",
             42, y + 181, min(196, canvas.width - 84), 39, sid=row["id"],
         )
+        if canvas.width >= 470:
+            self._canvas_button(
+                canvas, "game:" + str(row["id"]), "web", "OPEN IN BROWSER",
+                254, y + 181, min(196, canvas.width - 274), 39,
+                variant="secondary", sid=row["id"],
+            )
 
     def _session_for_hit(self, tab, hit):
         row = self._session(hit.get("sid"))

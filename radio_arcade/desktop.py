@@ -870,8 +870,9 @@ class SettingsDialog(QDialog):
             self.ai_difficulty.addItem(label,value)
         self.ai_difficulty.setObjectName("aiDifficulty")
         self.ai_difficulty.setCurrentIndex(max(0,self.ai_difficulty.findData(settings.ai_difficulty)))
-        self.experimental_games = QCheckBox("Experimental games")
-        self.experimental_games.setToolTip("Show the Signal Siege prototype when creating a table or calling CQ")
+        self.experimental_games = QCheckBox("Developer prototype access")
+        self.experimental_games.setToolTip(
+            "Allow direct API tests of shelved games. Signal Siege remains hidden from normal game and CQ choices.")
         self.experimental_games.setChecked(settings.experimental_games)
         self.observer = QCheckBox("Receive-only observer")
         self.observer.setToolTip("Manual snapshot requests still transmit")
@@ -1546,7 +1547,8 @@ class ArcadeWindow(QMainWindow):
 
     def _library_catalog(self):
         catalog = self.engine.catalog() if self.engine else builtin_registry(load_plugins=False).catalog()
-        return [g for g in catalog if "desktop" in g.clients and self.settings.can_offer_game(g.key)]
+        return [g for g in catalog if "desktop" in g.clients
+                and g.key != "signal-siege" and self.settings.can_offer_game(g.key)]
 
     def _library_select(self, key):
         index = self.game_choice.findData(key)
@@ -2387,7 +2389,8 @@ class ArcadeWindow(QMainWindow):
         current = self.game_choice.currentData()
         self.game_choice.clear()
         for game in catalog:
-            if "desktop" not in game.clients or not self.settings.can_offer_game(game.key):
+            if ("desktop" not in game.clients or game.key == "signal-siege"
+                    or not self.settings.can_offer_game(game.key)):
                 continue
             self.game_choice.addItem(f"{game.name} · {player_count_label(game)}", game.key)
         index = self.game_choice.findData(current)
@@ -2397,7 +2400,8 @@ class ArcadeWindow(QMainWindow):
         self.cq_choice.clear()
         self.cq_choice.addItem("Any game", None)
         for game in catalog:
-            if "desktop" in game.clients and game.max_players >= 2 and self.settings.can_offer_game(game.key):
+            if ("desktop" in game.clients and game.key != "signal-siege"
+                    and game.max_players >= 2 and self.settings.can_offer_game(game.key)):
                 self.cq_choice.addItem(game.name, game.key)
         index = self.cq_choice.findData(selected_cq_game)
         if index >= 0: self.cq_choice.setCurrentIndex(index)
@@ -2652,7 +2656,9 @@ class ArcadeWindow(QMainWindow):
         selected = self.selected_id
         scroll_position = self.session_list.verticalScrollBar().value()
         self.session_list.blockSignals(True); self.session_list.clear()
-        supported = {game.game_id for game in self.engine.catalog() if "desktop" in game.clients}
+        # Browse only offered games, but retain shelved games in existing tables.
+        supported = {game.game_id for game in self.engine.registry.catalog()
+                     if "desktop" in game.clients}
         all_sessions = [s for s in self.engine.sessions()
                         if s["game_id"] in supported and not s.get("archived")]
         query = self.session_search.text().strip().casefold()

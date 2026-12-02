@@ -610,7 +610,11 @@ class ArcadeService:
         self._emit("tx_state", enabled=self.tx_enabled)
 
     def catalog(self):
-        return self.registry.catalog()
+        # Signal Siege is shelved while its co-op gameplay is revisited.
+        # This hides it from ALL normal frontends and Ragtime's invitation
+        # menu without changing saved matches, receiving, or its stable ID.
+        return tuple(game for game in self.registry.catalog()
+                     if game.key != "signal-siege")
 
     def connect_peer(self, peer: str) -> None:
         if not hasattr(self.transport, "connect_peer"):

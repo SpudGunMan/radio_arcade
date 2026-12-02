@@ -766,6 +766,7 @@ class RagtimeArcade:
                      and info.key in quick_games][:12]
         self.plugin.set_menu([
             {"id": "open", "label": "Open Radio Arcade"},
+            {"id": "web", "label": "Open Radio Arcade in browser"},
             {"id": "invite", "label": "Invite to a game", "needs": "any", "items": games},
             {"id": "ragchew", "label": "Ask for a ragchew", "needs": "broadcast"},
         ])
@@ -1466,6 +1467,8 @@ class RagtimeArcade:
         self.plugin.operator_active()
         if item == "open":
             self.raise_window()
+        elif item == "web":
+            self.open_web_window()
         elif item == "ragchew" and call:
             self.plugin.request_call(call, "for a Radio Arcade game")
         elif item.startswith(("game:", "accept:", "sync:")) and call and self.engine:
@@ -1544,6 +1547,29 @@ class RagtimeArcade:
             self.plugin.operator_active()
             return
         self.raise_full_window()
+
+    def open_web_window(self, sid=None):
+        """Open the existing localhost web client sharing this Ragtime engine.
+
+        No extra server or radio instance is created. A game deeplink is
+        accepted only if it is a session already known to this station.
+        """
+        if self.server is None or not self.enable_web:
+            self.plugin.log("Radio Arcade web interface is not available")
+            return False
+        url = "http://127.0.0.1:%d/" % self.server.server_port
+        if sid is not None:
+            try:
+                if not self.engine:
+                    return False
+                self.engine.session(sid)
+            except (ValueError, KeyError):
+                self.plugin.log("Radio Arcade web: unknown game", sid)
+                return False
+            from urllib.parse import urlencode
+            url += "?" + urlencode({"session": sid})
+        self.plugin.operator_active()
+        return bool(webbrowser.open(url))
 
     def raise_full_window(self, sid=None):
         self.plugin.operator_active()

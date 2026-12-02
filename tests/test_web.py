@@ -147,7 +147,7 @@ class WebControllerScenarios(unittest.TestCase):
         self.assertEqual(value["callsign"], "N0CALL")
         self.assertEqual(value["transport"], "practice")
         self.assertEqual({game["key"] for game in value["catalog"]},
-                         {"tic-tac-toe", "nim", "open-word-tiles", "connect-four", "scorched-earth", "hexxagon", "pico8-cartridge", "external-game", "signal-siege", "battleship-classic", "sea-warfare", "dots-and-boxes", "uno", "poker", "world-conquest", "wayfarer"})
+                         {"tic-tac-toe", "nim", "open-word-tiles", "connect-four", "scorched-earth", "hexxagon", "pico8-cartridge", "external-game", "battleship-classic", "sea-warfare", "dots-and-boxes", "uno", "poker", "world-conquest", "wayfarer"})
 
     def test_web_settings_preserve_shared_client_preferences(self):
         self.controller.settings.sound_enabled = True
@@ -168,7 +168,9 @@ class WebControllerScenarios(unittest.TestCase):
     def test_experimental_games_only_gate_outgoing_choices(self):
         _, state = self.request("GET", "/api/state")
         self.assertFalse(state["experimental_games"])
-        self.assertIn("signal-siege", {game["key"] for game in state["catalog"]})
+        # Shelved prototype remains registered and can be exercised via the
+        # explicit dev-only opt-in, but never appears in regular game pickers.
+        self.assertNotIn("signal-siege", {game["key"] for game in state["catalog"]})
         status, rejected = self.request("POST", "/api/command", {
             "command": "create_game", "game": "signal-siege"})
         self.assertEqual(status, 400)
@@ -179,6 +181,7 @@ class WebControllerScenarios(unittest.TestCase):
         status, state = self.request("POST", "/api/settings", {"experimental_games": True})
         self.assertEqual(status, 200)
         self.assertTrue(state["experimental_games"])
+        self.assertNotIn("signal-siege", {game["key"] for game in state["catalog"]})
         self.assertTrue(Settings.load(self.controller.settings_path).experimental_games)
         status, created = self.request("POST", "/api/command", {
             "command": "create_game", "game": "signal-siege"})
