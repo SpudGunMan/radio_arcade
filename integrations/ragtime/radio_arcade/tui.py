@@ -837,6 +837,10 @@ class ArcadeTUI(App):
         controls.display = bool(state and state.get("kind") == "word-tiles")
         await board.remove_children()
         if state:
+            if session.get("last_dice"):
+                from .dice_events import describe_dice
+                await board.mount(Static(describe_dice(session["last_dice"]),
+                                         classes="dice-results"))
             if state["kind"] == "table-game" and session.get("game_id") == 14:
                 enabled=(not self.settings.observer_mode and session["status"]=="active"
                          and session["current_player"]==self.settings.callsign

@@ -189,6 +189,36 @@ class NativeTabTests(unittest.TestCase):
         self.a.paint("arcade",width=900,height=580)
         self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
 
+    def test_world_dice_roll_visible_in_native_overview_and_move_history(self):
+        from radio_arcade.games.world_geo import TERRITORIES
+        sid=self._invite("world-conquest")
+        self._accept(sid)
+        game=self.aa.engine.registry.by_id(17)
+        state=game.decode_state(self.aa.engine.session(sid)["state"])
+        a=next(i for i in range(42) if state["owner"][i]==0 and
+               any(state["owner"][j]!=0 for j in TERRITORIES[i].adjacent))
+        d=next(j for j in TERRITORIES[a].adjacent if state["owner"][j]!=0)
+        self.aa.engine.legal_action(sid,bytes((0x10,a)))
+        pump(self.a,self.b)
+        self.aa.engine.legal_action(sid,bytes((0x21,a,d,3,0)))
+        pump(self.a,self.b)
+        tab="game:"+sid
+        for station,plugin in ((self.a,self.aa),(self.b,self.ab)):
+            self.assertIsNotNone(plugin.engine.session(sid).get("last_dice"))
+            side=station.tabs[tab]["side"]
+            contents=" ".join(str(item.get("label","")) for item in side if isinstance(item,dict))
+            self.assertIn('LAST CONFIRMED DICE',contents)
+            self.assertIn('Attacker',contents)
+            self.assertIn('Defender',contents)
+            self.assertIn('R2',contents)
+            station.control(tab,"panel","moves","change")
+            pump(self.a,self.b)
+            move_side=station.tabs[tab]["side"]
+            move_text=" ".join(str(item.get("label","")) for item in move_side if isinstance(item,dict))
+            self.assertIn('CONFIRMED DICE HISTORY',move_text)
+        self.assertEqual(self.aa.engine.session(sid)['last_dice'],
+                         self.ab.engine.session(sid)['last_dice'])
+
     def test_world_conquest_globus_button_is_optional_and_reuses_native_moves(self):
         from radio_arcade.world_globus import REGIONS_LAYER, ARMIES_LAYER
         sid=self._invite("world-conquest")

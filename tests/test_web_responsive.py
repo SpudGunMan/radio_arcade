@@ -81,6 +81,43 @@ class BrowserResponsiveness(unittest.TestCase):
               return {id,visible:r.width>0&&r.height>0,left:r.left,right:r.right,top:r.top};})};
         })())'''))
 
+    def test_common_dice_results_show_numbers_and_recent_rolls_without_rf(self):
+        self.start()
+        # A game-neutral dice record can be a 2d6 battle or a future d20.
+        result=json.loads(self.js("""(() => {try {
+          const a={revision:4,actor:'AG7SU',game:'world-conquest',title:'Alaska → Alberta',
+            total_rounds:2,summary:'Captured! · 3 total armies lost',
+            rounds:[{groups:[{label:'Attacker',sides:6,values:[6,4,3]},
+              {label:'Defender',sides:6,values:[5,2]}],
+              comparisons:[{left:6,right:5,winner:'attacker'},
+                {left:4,right:2,winner:'attacker'}],
+              losses:{attacker:0,defender:2}},
+             {groups:[{label:'Attacker',sides:6,values:[1,1]},
+              {label:'Defender',sides:6,values:[6]}],
+              comparisons:[{left:1,right:6,winner:'defender'}],
+              losses:{attacker:1,defender:0}}]};
+          const b={revision:2,actor:'N0AAA',game:'future-dice-game',title:'Skill check',
+             total_rounds:1,summary:'Success',rounds:[{groups:[{label:'Player',sides:20,values:[13]}],
+              comparisons:[],losses:{attacker:0,defender:0}}]};
+          const panel=renderDiceHistory({dice_history:[a,b]});
+          document.body.append(panel);
+          const result={last:panel.querySelector('.dice-results-heading')?.textContent,
+            pool:[...panel.querySelectorAll('.dice-face')].map(x=>x.textContent),
+            older:panel.querySelector('.dice-more')!==null,
+            comparisons:panel.querySelector('.dice-comparison')?.textContent,
+            size:panel.getBoundingClientRect().width,
+            total:panel.querySelectorAll('.dice-event-title').length};
+          panel.remove();return JSON.stringify(result);
+        }catch(e){return JSON.stringify({error:String(e)})}})()"""))
+        self.assertIsInstance(result,dict,repr(result))
+        self.assertIn('AG7SU',result['last'])
+        self.assertEqual(result['pool'][:3],['1','1','6'])  # newest round first
+        self.assertIn('1 ≤ 6',result['comparisons'])
+        self.assertTrue(result['older'])
+        self.assertEqual(result['total'],3)  # latest, older rounds, prior roll
+        self.assertGreater(result['size'],200)
+        self.assertTrue(self.js('renderDiceHistory({dice_history:[]})===null'))
+
     def test_phone_toolbar_has_no_offscreen_buttons_and_dialogs_work(self):
         self.controller.engine.store.record_arcade_result("TEST-SCORE",1,{"AG7SU":1200})
         self.start()

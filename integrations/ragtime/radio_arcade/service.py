@@ -379,6 +379,15 @@ class ArcadeService:
             snapshots = {frame["revision"]:frame["state"] for frame in self.store.state_history(sid,since=min_revision)}
             result["last_opponent_cue"] = cue_for(game,row,history,snapshots,self.callsign)
             result["last_action_cue"] = cue_for(game,row,history,snapshots,self.callsign,include_own=True)
+            # Common, opt-in dice record: derived from known committed moves.
+            # No dice bytes, events or UI requests ever go over RF. A late join
+            # without the pre-roll snapshot simply has no unverifiable record.
+            from .dice_events import recent_dice_events
+            if row["state"] is not None:
+                snapshots[row["revision"]] = row["state"]
+            result["dice_history"] = recent_dice_events(
+                game,tuple(row["players"]),history,snapshots)
+            result["last_dice"] = result["dice_history"][0] if result["dice_history"] else None
             if game.key == "open-word-tiles":
                 own_word = next((move for move in reversed(history)
                                  if move["actor"] == self.callsign and move["body"]

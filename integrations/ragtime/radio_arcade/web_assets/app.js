@@ -2936,6 +2936,62 @@ function renderDotsAndBoxes(session,view,host){
   host.append(board,note);
 }
 
+// Shared dice widget: independent of the game and of RF framing. Games only
+// supply the standard dice_history record from the confirmed engine state.
+function renderDiceHistory(session){
+  const events=session.dice_history||[];
+  if(!events.length)return null;
+  const panel=node("section","dice-results");
+  panel.setAttribute("aria-label","Confirmed dice results");
+  panel.append(node("div","dice-results-heading","⚄  LAST CONFIRMED DICE ROLL  ·  "+events[0].actor));
+  const renderEvent=(event,container)=>{
+    container.append(node("div","dice-event-title",event.title+" · revision "+event.revision));
+    if(event.total_rounds>event.rounds.length)
+      container.append(node("small","dice-omitted","… "+(event.total_rounds-event.rounds.length)+" earlier rounds · last "+event.rounds.length+" shown"));
+    event.rounds.forEach((round,index)=>{
+      const row=node("div","dice-round");
+      const pairs=node("div","dice-pools");
+      round.groups.forEach((group,j)=>{
+        const pool=node("div","dice-pool");
+        pool.append(node("span","dice-label",group.label));
+        group.values.forEach((number,i)=>{
+          const tile=node("span","dice-face "+(j===0?"dice-attacker":"dice-defender"),String(number));
+          tile.setAttribute("aria-label",group.label+" rolled "+number+" on a "+group.sides+"-sided die");
+          pool.append(tile);
+        });
+        pairs.append(pool);
+      });
+      row.append(pairs);
+      const results=round.comparisons.map(c=>c.left+(c.winner==="attacker"?" > ":" ≤ ")+c.right).join("  ·  ");
+      row.append(node("span","dice-comparison",results+"   ·   lost "+
+        round.losses.attacker+" attacker / "+round.losses.defender+" defender"));
+      container.append(row);
+    });
+    container.append(node("div","dice-summary",event.summary));
+  };
+  const latest=events[0];
+  // A big Fight All action may contain many RNG rounds; show the final result
+  // immediately, while older rounds and previous moves remain opt-in.
+  const primary={...latest,rounds:latest.rounds.slice(-1)};
+  renderEvent(primary,panel);
+  const hidden=latest.rounds.length>1||events.length>1;
+  if(hidden){
+    const more=node("details","dice-more");
+    more.append(node("summary","","View full dice history · "+latest.total_rounds+" latest battle rounds"+
+                     (events.length>1?" · "+(events.length-1)+" earlier battles":"")));
+    if(latest.rounds.length>1){
+      const older=node("div","dice-older");
+      renderEvent({...latest,rounds:latest.rounds.slice(0,-1)},older);
+      more.append(older);
+    }
+    events.slice(1).forEach(event=>{
+      const other=node("div","dice-older");renderEvent(event,other);more.append(other);
+    });
+    panel.append(more);
+  }
+  return panel;
+}
+
 function renderGame(session) {
   const view = session.view;
   const host = $("#arena-body"); document.querySelectorAll(".word-drag-ghost").forEach(g=>g.remove()); host.replaceChildren();
@@ -2955,6 +3011,8 @@ function renderGame(session) {
   }
   const block = node("div", "game-block");
   block.append(renderScoreStrip(session, view));
+  const dice=renderDiceHistory(session);
+  if(dice)block.append(dice);
   switch (view.kind) {
     case "signal-siege": renderSignalSiege(session, view, block); break;
     case "hexxagon": renderHexxagon(session, view, block); break;

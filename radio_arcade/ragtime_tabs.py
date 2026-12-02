@@ -1516,6 +1516,12 @@ class NativeArcadeTabs:
             panel_options.append(ui.option(value, label))
         side = [ui.choice("panel", panel_options, value=panel)]
         if panel == "moves":
+            if row.get("dice_history"):
+                from .dice_events import describe_dice
+                side.append(ui.label("⚄  CONFIRMED DICE HISTORY"))
+                for dice in row["dice_history"]:
+                    side.extend(ui.label(block) for block in _native_wrapped_blocks(
+                        describe_dice(dice),width=28))
             side += [
                 ui.label("MOVE HISTORY"),
                 ui.table(
@@ -1586,6 +1592,15 @@ class NativeArcadeTabs:
                     )
                 ),
             ]
+            if row.get("last_dice"):
+                from .dice_events import describe_dice
+                dice=row["last_dice"]
+                side.append(ui.label("⚄  LAST CONFIRMED DICE · %s" % dice["actor"]))
+                latest=dict(dice,rounds=dice["rounds"][-1:])
+                side.extend(ui.label(block) for block in _native_wrapped_blocks(
+                    describe_dice(latest),width=28))
+                if len(row.get("dice_history") or [])>1:
+                    side.append(ui.label("EARLIER BATTLES · SEE MOVES"))
             if row.get("invited"):
                 side.extend(ui.label(block) for block in _native_wrapped_blocks(
                     "Invited: " + ", ".join(row["invited"])))

@@ -1263,3 +1263,25 @@ body { min-width: 320px; min-height: 100svh; overflow-x: hidden; font-size: 14px
 /* Best-run scoring exposes a concise, inspectable performance explanation. */
 .leaderboard-row .leaderboard-detail{grid-column:3/-1;font-size:11px;
   color:#9eb9ca;line-height:1.45;white-space:normal;overflow-wrap:anywhere}
+
+/* Game-neutral, always-visible last committed dice result. */
+.dice-results{padding:12px 15px;margin:8px 0 12px;background:#152536;
+ border:1px solid #4c7584;border-radius:12px;color:#e9f3fc}
+.dice-results-heading{font-size:.76rem;font-weight:900;letter-spacing:.08em;color:#f2d28b}
+.dice-event-title{font-size:.85rem;margin:5px 0;color:#dce8ef;font-weight:700}
+.dice-pools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.dice-pool{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.dice-label{font-size:.74rem;color:#c8d7e0;font-weight:700;margin-right:3px}
+.dice-face{display:inline-flex;align-items:center;justify-content:center;
+ width:29px;height:29px;border-radius:6px;font-weight:900;font-size:1rem;
+ box-shadow:0 2px 0 #09141c;border:1px solid #869aad}
+.dice-attacker{background:#ecb85e;color:#1e2b31}
+.dice-defender{background:#4c7aa6;color:#fff}
+.dice-round{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:7px 0}
+.dice-comparison{font-size:.75rem;color:#c9d5df;white-space:normal}
+.dice-summary{font-size:.78rem;font-weight:700;color:#8ff2d4;margin-top:5px}
+.dice-omitted{display:block;color:#a3b9c7}
+.dice-more{border-top:1px solid #324958;margin-top:9px;padding-top:8px;font-size:.81rem}
+.dice-more>summary{cursor:pointer;color:#f2d28b;font-weight:750}
+.dice-older{margin-top:9px;padding-top:7px;border-top:1px solid #324958}
+@media(max-width:490px){.dice-results{padding:10px}.dice-face{width:26px;height:26px}}

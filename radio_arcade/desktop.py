@@ -3001,6 +3001,11 @@ class ArcadeWindow(QMainWindow):
             player_lines.append(f"◌ {p:<7}  ·  invited")
         self.players_label.setText("\n".join(player_lines) if player_lines else "No stations yet")
         if state:
+            # All dice-driven games use the same compact Qt result strip.
+            # It is inserted before the game surface so the last confirmed
+            # result remains visible above World Conquest's tall map.
+            if session.get("dice_history"):
+                self.board_layout.addWidget(self._dice_results_widget(session))
             self._render_state(session)
             cue=session.get("last_action_cue")
             if cue and state.get("kind")!="scorched-earth":
@@ -3018,6 +3023,40 @@ class ArcadeWindow(QMainWindow):
                 self._completion_timer.start(1100)
             else:
                 self._view_result()
+
+    def _dice_results_widget(self, session):
+        from .dice_events import describe_dice
+        events=session.get("dice_history") or []
+        latest=events[0]
+        panel=QFrame();panel.setObjectName("diceResultsPanel")
+        panel.setStyleSheet("""QFrame#diceResultsPanel {background:#152b3b;
+          border:1px solid #496d81;border-radius:9px} QLabel {color:#ebf3f9} """)
+        column=QVBoxLayout(panel);column.setContentsMargins(12,7,12,7);column.setSpacing(5)
+        headline=QLabel("⚄  LAST CONFIRMED DICE · "+latest["actor"])
+        headline.setObjectName("diceResultsTitle")
+        headline.setStyleSheet("font-size:12px;font-weight:800;color:#f2d28b")
+        column.addWidget(headline)
+        event=dict(latest,rounds=latest["rounds"][-1:])
+        summary=QLabel(describe_dice(event))
+        summary.setObjectName("diceResultsText")
+        summary.setWordWrap(True)
+        summary.setTextFormat(Qt.TextFormat.PlainText)
+        summary.setStyleSheet("font-size:12px;color:#dcebe9")
+        column.addWidget(summary)
+        if len(events)>1 or latest["total_rounds"]>1:
+            history=QPushButton("⚄  View all dice rolls")
+            history.setObjectName("diceHistoryButton")
+            def show_history():
+                dialog,_,body=themed_scroll_dialog(self,"Confirmed dice history",700,540)
+                for record in events:
+                    text=QLabel(describe_dice(record))
+                    text.setTextFormat(Qt.TextFormat.PlainText)
+                    text.setWordWrap(True)
+                    body.addWidget(text)
+                dialog.exec()
+            history.clicked.connect(show_history)
+            column.addWidget(history)
+        return panel
 
     def _render_lobby_summary(self, session):
         host = QWidget(); layout = QVBoxLayout(host); layout.setContentsMargins(18, 12, 18, 12); layout.setSpacing(12)

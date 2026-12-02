@@ -220,7 +220,7 @@ class WorldConquestGame:
             s["phase"] = "finished"; s["finished"] = True
             s["winner"] = s["turn"]; s["remaining"] = 0
 
-    def apply_action(self, state, players, actor, action):
+    def apply_action(self, state, players, actor, action, *, _dice_observer=None):
         if actor != self.current_player(state, players):
             raise ValueError("not your turn")
         if not isinstance(action, bytes) or not action:
@@ -307,9 +307,24 @@ class WorldConquestGame:
                 while s["armies"][source] > 1 and s["armies"][target] > 0:
                     attacker = sorted((_die(s) for _ in range(min(dice,s["armies"][source]-1))),reverse=True)
                     defender = sorted((_die(s) for _ in range(min(2,s["armies"][target]))),reverse=True)
+                    comparisons=[]
+                    lost_attack=lost_defense=0
                     for a,d in zip(attacker,defender):
-                        if a > d: s["armies"][target] -= 1
-                        else: s["armies"][source] -= 1
+                        if a > d:
+                            s["armies"][target] -= 1
+                            lost_defense += 1
+                        else:
+                            s["armies"][source] -= 1
+                            lost_attack += 1
+                        if _dice_observer is not None:
+                            comparisons.append({"left":a,"right":d,
+                                                "winner":"attacker" if a>d else "defender"})
+                    if _dice_observer is not None:
+                        _dice_observer({"groups":[
+                            {"label":"Attacker","sides":6,"values":attacker},
+                            {"label":"Defender","sides":6,"values":defender}],
+                            "comparisons":comparisons,
+                            "losses":{"attacker":lost_attack,"defender":lost_defense}})
                     if s["armies"][target] == 0:
                         available = s["armies"][source]-1
                         # The final victorious roll determines the minimum troop
@@ -352,6 +367,39 @@ class WorldConquestGame:
         else:
             raise ValueError("game already completed")
         return s
+
+    def dice_events(self, before, after, players, actor, action):
+        """Reconstruct audited dice for a committed battle, without RF bytes.
+
+        The observer taps the *same combat code* that governs state changes;
+        no separate approximation of the RNG or combat formula is maintained.
+        A mismatched final state is not shown as an authoritative result.
+        """
+        if not (isinstance(action,bytes) and len(action)==5 and
+                action[0] in (0x20,ROLL_ONCE)):
+            return None
+        from collections import deque
+        from ..dice_events import MAX_ROUNDS
+        recorded=deque(maxlen=MAX_ROUNDS)
+        total=0
+        def observe(round_info):
+            nonlocal total
+            total+=1
+            recorded.append(round_info)
+        replayed=self.apply_action(before,players,actor,action,_dice_observer=observe)
+        if not total or self.encode_state(replayed)!=self.encode_state(after):
+            return None
+        source,target=action[1:3]
+        # The exact full-battle casualty count comes from before/after troop
+        # totals, excluding troop transfers when the territory was captured.
+        total_losses=(before["armies"][source]+before["armies"][target]-
+                      after["armies"][source]-after["armies"][target])
+        captured=before["owner"][target]!=after["owner"][target]
+        return {"title":f"{TERRITORIES[source].name} → {TERRITORIES[target].name}",
+                "rounds":list(recorded),"total_rounds":total,
+                "captured":captured,
+                "summary":(f"{'Captured! · ' if captured else ''}{total_losses} total armies lost"
+                           f" · {total} dice round{'s' if total!=1 else ''}")}
 
     def encode_state(self, state):
         n = state["n"]
