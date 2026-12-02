@@ -14,6 +14,22 @@ class PokerPresentationTests(unittest.TestCase):
         self.state = self.game.new_state(self.players)
         self.view = self.game.view_model(self.state, self.players)
 
+    def test_tens_use_full_rank_in_all_suits(self):
+        tens=[8+13*i for i in range(4)]
+        self.assertEqual([self.game.label(c) for c in tens], ["10♣", "10♦", "10♥", "10♠"])
+        state=self.game.new_state(self.players)
+        deck=tens+[c for c in range(52) if c not in tens]
+        state["hands"]=[deck[:5],deck[5:10]]
+        state["deck"]=deck[10:]
+        wire=self.game.encode_state(state)
+        cards=self.game.view_model(state,self.players)["poker"]["hands"][0]["cards"][:4]
+        self.assertEqual([c["value"] for c in cards], ["10"]*4)
+        self.assertEqual([c["suit"] for c in cards], list("♣♦♥♠"))
+        self.assertEqual([c["color"] for c in cards], ["black","red","red","black"])
+        self.assertEqual([c["card_id"] for c in cards], tens)
+        self.assertEqual(wire[3:7], bytes(tens))
+        self.assertEqual(self.game.encode_state(state),wire)
+
     def test_full_card_values_remain_plain_in_wire_state_and_structured_view(self):
         payload = self.game.encode_state(self.state)
         self.assertEqual(len(payload), 55)
