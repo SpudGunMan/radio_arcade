@@ -1810,6 +1810,13 @@ class ArcadeService:
     def arcade_leaderboard(self, limit: int = 100) -> list[dict]:
         return self.store.arcade_leaderboard(limit)
 
+    def arcade_solo_challenges(self) -> list[dict]:
+        """Local solo PB and best *other-station* score per known solo game."""
+        from .geo_challenge import GAME_ID as GEOGRAPHY_GAME_ID
+        solo_ids = {GEOGRAPHY_GAME_ID}
+        solo_ids.update(g.game_id for g in self.registry.catalog() if g.max_players == 1)
+        return self.store.arcade_solo_challenges(self.callsign, solo_game_ids=solo_ids)
+
     # A turn must be idle for three minutes, and the last *Arcade* RX/TX for
     # at least 90 seconds. This is not a hardware channel-free measurement:
     # actual RF use is still gated by Data2G/Ragtime at send time.

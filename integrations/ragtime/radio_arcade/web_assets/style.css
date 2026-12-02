@@ -1285,3 +1285,21 @@ body { min-width: 320px; min-height: 100svh; overflow-x: hidden; font-size: 14px
 .dice-more>summary{cursor:pointer;color:#f2d28b;font-weight:750}
 .dice-older{margin-top:9px;padding-top:7px;border-top:1px solid #324958}
 @media(max-width:490px){.dice-results{padding:10px}.dice-face{width:26px;height:26px}}
+
+/* Station-attributed solo score challenges; two scorecards fit narrow phones. */
+.solo-score-heading{font-size:.91rem;letter-spacing:.035em;margin:8px 0 3px;color:#e5eeb9}
+.solo-challenge{padding:11px;border:1px solid #577a8b;background:#102739;
+ border-radius:10px;display:grid;gap:9px;min-width:0}
+.solo-challenge-title{font-size:1rem;margin:0;color:#f6e3a5}
+.solo-challenge-duel{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.solo-score-entry{display:grid;align-content:start;gap:3px;min-width:0;
+ background:#172e40;border-radius:8px;border:1px solid #4a6373;padding:9px}
+.solo-score-entry.solo-own{border-color:#52bc9f}
+.solo-score-entry.solo-heard{border-color:#e0b971}
+.solo-score-label{font-size:.69rem;font-weight:850;color:#bed2df;letter-spacing:.07em}
+.solo-score-call{font-size:1rem;overflow-wrap:anywhere;color:#faf8ec}
+.solo-score-value{font-weight:900;color:#fff0b9;font-variant-numeric:tabular-nums}
+.solo-score-unverified{font-size:.69rem;color:#bdcdd6}
+.solo-challenge-target{margin:0;font-size:.79rem;color:#a5efcf;line-height:1.4}
+@media(max-width:380px){.solo-challenge{padding:8px}.solo-challenge-duel{gap:5px}
+ .solo-score-entry{padding:6px}.solo-score-call{font-size:.87rem}}

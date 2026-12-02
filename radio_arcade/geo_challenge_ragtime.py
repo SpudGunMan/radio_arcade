@@ -49,13 +49,12 @@ class GeoChallengeRagtime:
             self.return_view = self.bridge.tabs.lobby_view
         return self._open()
 
-    def _best(self):
+    def _challenge(self):
         engine = self.bridge.engine
         if not engine:
             return None
-        return next((row for row in engine.arcade_leaderboard(500)
-                     if row.get("game_id") == GAME_ID and row.get("player") == self.plugin.call
-                     and row.get("scoring_version") == 2), None)
+        return next((row for row in engine.arcade_solo_challenges()
+                     if row["game_id"] == GAME_ID), None)
 
     def _layout(self):
         view=self.game.status() if self.game else {"phase":"menu"}
@@ -63,7 +62,8 @@ class GeoChallengeRagtime:
         playing=phase=="question"
         revealed=phase=="feedback"
         finished=phase=="finished"
-        best=self._best()
+        challenge=self._challenge()
+        best=challenge["personal_best"] if challenge else None
         side = [
             ui.label("SOLO GAME · NO RADIO TRANSMISSIONS"),
             ui.choice("geo-mode", [ui.option(mode,"%s · max %s"%(label,round(weight*1000)))
@@ -99,9 +99,15 @@ class GeoChallengeRagtime:
             side += [ui.label("FINISHED: %s / 1,000 ARCADE POINTS" % view["total"]),
                      ui.label("Run recorded; highest completed score is included in gossip." if view["saved"] else
                               "Could not save the score; see plugin log.")]
-        if best:
-            side += [ui.label("YOUR BEST: %s / 1,000 · %s" % (
-                best["score"], (best.get("metrics") or {}).get("difficulty", "Previous run")))]
+        if challenge:
+            from .solo_scoreboard import solo_challenge_lines
+            own_line, heard_line, target=solo_challenge_lines(challenge)
+            side += [ui.label(own_line), ui.label(heard_line), ui.label(target)]
+            if challenge.get("heard_best"):
+                side.append(ui.label("Heard station scores are unverified claims."))
+            if best:
+                side.append(ui.label("YOUR BEST RUN: " +
+                    str((best.get("metrics") or {}).get("difficulty", "Previous run"))))
         back_label = "← Game library" if self.return_view == "games" else (
             "← Radio Arcade" if self.return_view == "tables" else "← Scores")
         toolbar = [ui.button("geo-home", back_label),

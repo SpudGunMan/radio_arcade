@@ -118,6 +118,40 @@ class BrowserResponsiveness(unittest.TestCase):
         self.assertGreater(result['size'],200)
         self.assertTrue(self.js('renderDiceHistory({dice_history:[]})===null'))
 
+    def test_solo_scorecards_show_own_and_heard_callsigns_on_phone(self):
+        own={'player':'AG7SU','score':650,'source':'witnessed','metrics':{'solo':True}}
+        heard={'player':'N0AAA','score':850,'source':'gossip','metrics':{}}
+        self.start()
+        from json import dumps
+        row={'game_id':19,'player':'AG7SU','personal_best':own,
+             'heard_best':heard,'points_to_beat':201}
+        for width in (320,360,390,700):
+            with self.subTest(width=width):
+                self.browser.resize(width,800)
+                self.pause(140)
+                self.js('renderLeaderboard([], '+dumps([row])+');true')
+                result=json.loads(self.js("""JSON.stringify((()=>{
+                  const root=document.querySelector('#leaderboard-body');
+                  const card=root.querySelector('.solo-challenge');
+                  const own=card?.querySelector('.solo-own');
+                  const heard=card?.querySelector('.solo-heard');
+                  const headings=[...root.querySelectorAll('.solo-score-heading')].map(x=>x.textContent);
+                  return {own:own?.textContent,heard:heard?.textContent,
+                    target:card?.querySelector('.solo-challenge-target')?.textContent,
+                    cards:root.querySelectorAll('.solo-challenge').length,
+                    overflow:root.scrollWidth>root.clientWidth+1,headings};
+                })())"""))
+                self.assertEqual(result['cards'],1)
+                self.assertIn('AG7SU',result['own'])
+                self.assertIn('650',result['own'])
+                self.assertIn('N0AAA',result['heard'])
+                self.assertIn('850',result['heard'])
+                self.assertIn('unverified',result['heard'])
+                self.assertIn('201',result['target'])
+                self.assertFalse(result['overflow'],result)
+        self.js('renderLeaderboard([], [{game_id:19,player:"AG7SU",personal_best:null,heard_best:null}]);true')
+        self.assertTrue(self.js("document.querySelector('.solo-own').textContent.includes('AG7SU')"))
+
     def test_phone_toolbar_has_no_offscreen_buttons_and_dialogs_work(self):
         self.controller.engine.store.record_arcade_result("TEST-SCORE",1,{"AG7SU":1200})
         self.start()

@@ -1648,8 +1648,29 @@ class ArcadeWindow(QMainWindow):
                                   "Win, fewer turns, and game objectives earn points. "
                                   "Old cumulative career totals are marked Legacy. "
                                   "Heard claims are not authenticated.","muted"))
+        from .solo_scoreboard import solo_challenge_lines
+        solo=self.engine.arcade_solo_challenges() if self.engine else []
         scores=self.engine.arcade_leaderboard() if self.engine else []
-        if not scores:
+        if solo:
+            body.addWidget(info_label("🎯  SOLO CHALLENGES · YOUR BEST VS BEST HEARD", "gameTitle"))
+        for challenge in solo:
+            game_id=challenge["game_id"]
+            try:
+                title=self.engine.registry.by_id(game_id).name
+            except (ValueError, KeyError):
+                title="Globus Geography" if game_id==19 else f"Game #{game_id}"
+            body.addWidget(info_label(title,"gameTitle"))
+            own_line,heard_line,target=solo_challenge_lines(challenge)
+            body.addWidget(info_label(own_line))
+            body.addWidget(info_label(heard_line))
+            body.addWidget(info_label(target,"muted"))
+            if challenge.get("heard_best"):
+                body.addWidget(info_label("Other-station callsigns are unverified claims.","muted"))
+        solo_ids={row["game_id"] for row in solo}
+        scores=[score for score in scores if score["game_id"] not in solo_ids]
+        if scores and solo:
+            body.addWidget(info_label("OTHER GAME HIGH SCORES", "gameTitle"))
+        if not scores and not solo:
             body.addWidget(info_label("No scores yet · finish a match or hear a score postcard.","muted"))
         for pos,score in enumerate(scores,1):
             try:

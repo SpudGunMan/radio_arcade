@@ -1050,10 +1050,21 @@ class NativeArcadeTabs:
         if self.send_feedback:
             side.append(ui.label("RADIO · " + self.send_feedback))
         if self.lobby_view == "scores":
-            side += [ui.label("SOLO / OFFLINE GAMES · NO RF TO PLAY"),
+            from .solo_scoreboard import solo_challenge_lines
+            solo = engine.arcade_solo_challenges() if engine else []
+            side += [ui.label("SOLO CHALLENGES · YOUR BEST VS BEST HEARD"),
                      ui.button("geo-launch", "🌐 Play Globus Geography",
-                               tip="10 locations per run · click Globus"),
-                     ui.label("BEST RUNS / 1,000 · HEARD CLAIMS UNVERIFIED")]
+                               tip="10 locations per run · click Globus · no RF"),
+                     ui.label("HEARD CALLSIGNS ARE UNVERIFIED CLAIMS")]
+            for challenge in solo:
+                game_id = challenge["game_id"]
+                name = ("Globus Geography" if game_id == 19 else
+                        next((g.name for g in engine.catalog()
+                              if g.game_id == game_id), f"Game #{game_id}"))
+                side.append(ui.label(name.upper()))
+                for line in solo_challenge_lines(challenge):
+                    side.extend(ui.label(block) for block in
+                                _native_wrapped_blocks(line,width=29))
         elif self.lobby_view == "match":
             heard = self._heard_cqs()
             chosen = self._selected_cq()
@@ -2785,18 +2796,46 @@ class NativeArcadeTabs:
                             ARCADE["muted"])
 
     def _paint_scores_lobby(self, canvas, y):
+        from .solo_scoreboard import solo_challenge_lines
         engine=self._engine()
+        solo=engine.arcade_solo_challenges() if engine else []
         scores=engine.arcade_leaderboard(20) if engine else []
+        solo_ids={challenge["game_id"] for challenge in solo}
+        others=[r for r in scores if r["game_id"] not in solo_ids]
         canvas.font(20,bold=True);canvas.text_colour(ARCADE["amber"])
-        canvas.text(24,y,"🏆  HEARD-ON-AIR HIGH SCORES")
-        _arcade_eyebrow(canvas,24,y+31,"BEST RUN / 1,000 · HEARD CLAIMS UNVERIFIED",width=canvas.width-48)
+        canvas.text(24,y,"🏆  ARCADE HIGH SCORES")
+        _arcade_eyebrow(canvas,24,y+31,"SOLO CHALLENGES · CALLSIGNS · UNVERIFIED HEARD CLAIMS",
+                        width=canvas.width-48)
         self._canvas_button(canvas,LOBBY,"geo-launch","🌐  GLOBUS GEOGRAPHY · SOLO",
                             24,y+53,min(320,max(80,canvas.width-48)),36)
-        if not scores:
-            canvas.font(14);canvas.text_colour(ARCADE["muted"])
-            canvas.text(24,y+110,"Play a solo game or overhear a match to see scores.")
+        top=y+106
+        for challenge in solo:
+            if top+112>canvas.height-8:
+                break
+            game_id=challenge["game_id"]
+            title=("🌐 GLOBUS GEOGRAPHY" if game_id==19 else
+                   next((g.name.upper() for g in engine.catalog()
+                         if g.game_id==game_id),f"GAME #{game_id}"))
+            _arcade_panel(canvas,24,top,max(120,canvas.width-48),108,accent=ARCADE["mint"])
+            canvas.text_colour(ARCADE["amber"]);canvas.font(14,bold=True)
+            canvas.text(36,top+8,_arcade_fit(title,canvas.width-77,14,bold=True))
+            own_line,heard_line,target=solo_challenge_lines(challenge)
+            canvas.text_colour(ARCADE["text"]);canvas.font(13,bold=True)
+            canvas.text(36,top+33,_arcade_fit(own_line,canvas.width-77,13,bold=True))
+            canvas.text_colour(ARCADE["blue"])
+            canvas.text(36,top+54,_arcade_fit(heard_line,canvas.width-77,13,bold=True))
+            canvas.text_colour(ARCADE["muted"]);canvas.font(11)
+            canvas.text(36,top+78,_arcade_fit(target+" · Heard unverified",canvas.width-77,11))
+            top+=115
+        if not others:
+            if not solo:
+                canvas.font(14);canvas.text_colour(ARCADE["muted"])
+                canvas.text(24,top,"Play a solo game or overhear a match to see scores.")
             return
-        for i,row in enumerate(scores[:min(len(scores),max(0,(canvas.height-y-112)//36))]):
+        if top+45<canvas.height:
+            _arcade_eyebrow(canvas,24,top+2,"OTHER GAME HIGH SCORES",ARCADE["violet"],width=canvas.width-48)
+            top+=29
+        for i,row in enumerate(others[:max(0,(canvas.height-top-10)//36)]):
             try:
                 if row["game_id"]==19:
                     label="🌐  %s · Globus Geography"%row["player"]
@@ -2805,14 +2844,14 @@ class NativeArcadeTabs:
                     label="%s  %s · %s" % (GAME_GLYPHS.get(game.key,"◈"),row["player"],game.name)
             except ValueError:
                 label="✦  %s · Game #%s"%(row["player"],row["game_id"])
-            top=y+108+i*36
-            _arcade_panel(canvas,24,top,max(120,canvas.width-48),32,accent=ARCADE["violet"])
+            row_top=top+i*36
+            _arcade_panel(canvas,24,row_top,max(120,canvas.width-48),32,accent=ARCADE["violet"])
             canvas.text_colour(ARCADE["text"]);canvas.font(13,bold=True)
-            canvas.text(35,top+8,_arcade_fit(label,max(85,canvas.width-180),13,bold=True))
+            canvas.text(35,row_top+8,_arcade_fit(label,max(85,canvas.width-180),13,bold=True))
             canvas.text_colour(ARCADE["amber"])
-            canvas.text(canvas.width-35,top+8,f"{row['score']:,}",anchor="ne")
+            canvas.text(canvas.width-35,row_top+8,f"{row['score']:,}",anchor="ne")
             if canvas.width>=560:
-                _arcade_eyebrow(canvas,canvas.width-166,top+23,
+                _arcade_eyebrow(canvas,canvas.width-166,row_top+23,
                                 ("BEST" if row.get("scoring_version")==2 else "LEGACY")+" · "+
                                 ("HEARD" if row["source"]=="gossip" else "WITNESSED"))
 

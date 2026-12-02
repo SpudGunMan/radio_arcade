@@ -290,16 +290,57 @@ function renderGlobalTx(snapshot) {
   else progress.removeAttribute("aria-valuenow");
 }
 
-function renderLeaderboard(scores=[]) {
+function renderLeaderboard(scores=[], soloChallenges=[]) {
   const root=$("#leaderboard-body");if(!root)return;
-  const signature=JSON.stringify([scores,(state.snapshot?.catalog||[]).map(g=>[g.game_id,g.name,g.key])]);
+  const signature=JSON.stringify([scores,soloChallenges,(state.snapshot?.catalog||[]).map(g=>[g.game_id,g.name,g.key])]);
   if(root.dataset.signature===signature)return;
   root.dataset.signature=signature;
   const scroll=root.scrollTop;
   root.replaceChildren();
-  if(!scores.length){root.append(node("p","","No witnessed or heard scores yet. Complete a game or hear a score postcard."));return;}
   const names=new Map((state.snapshot?.catalog||[]).map(g=>[g.game_id,g]));
-  for(const [index,score] of scores.entries()){
+  if(soloChallenges.length){
+    root.append(node("h3","solo-score-heading","🎯 Solo challenges · your best vs best heard"));
+    for(const challenge of soloChallenges){
+      const solo=node("section","solo-challenge");
+      solo.setAttribute("aria-label","Solo challenge for game "+challenge.game_id);
+      const name=names.get(challenge.game_id)?.name||
+        (challenge.game_id===19?"Globus Geography":"Game #"+challenge.game_id);
+      solo.append(node("h4","solo-challenge-title",name));
+      const duel=node("div","solo-challenge-duel");
+      const own=challenge.personal_best,heard=challenge.heard_best;
+      function entry(label,entry,call,source){
+        const tile=node("div","solo-score-entry "+source);
+        tile.append(node("small","solo-score-label",label));
+        tile.append(node("strong","solo-score-call",entry?.player||call));
+        tile.append(node("span","solo-score-value",entry?entry.score.toLocaleString()+" / 1,000":"—"));
+        if(entry?.source==="gossip")tile.append(node("small","solo-score-unverified","Heard claim · unverified"));
+        else if(!entry)tile.append(node("small","solo-score-unverified","No score yet"));
+        return tile;
+      }
+      duel.append(entry("YOUR BEST",own,challenge.player||"My station","solo-own"),
+                  entry("BEST HEARD",heard,"No other callsign heard","solo-heard"));
+      solo.append(duel);
+      let target="Play a run and listen for other stations' bests.";
+      if(heard){
+        if(heard.score>=1000)target=heard.player+" scored 1,000 · match the maximum";
+        else if(!own)target="Score "+(heard.score+1).toLocaleString()+" to beat "+heard.player;
+        else if(own.score>heard.score)target="You're ahead of "+heard.player+" by "+(own.score-heard.score).toLocaleString()+" points";
+        else if(own.score===heard.score)target="Tied with "+heard.player+" · "+own.score.toLocaleString()+" points";
+        else target=(heard.score-own.score+1).toLocaleString()+" more points to beat "+heard.player;
+      }
+      solo.append(node("p","solo-challenge-target",target));
+      root.append(solo);
+    }
+  }
+  const soloIds=new Set(soloChallenges.map(c=>c.game_id));
+  const nonSoloScores=scores.filter(score=>!soloIds.has(score.game_id));
+  if(!nonSoloScores.length){
+    if(!soloChallenges.length)root.append(node("p","","No witnessed or heard scores yet. Complete a game or hear a score postcard."));
+    root.scrollTop=scroll;
+    return;
+  }
+  if(soloChallenges.length)root.append(node("h3","solo-score-heading","Other game high scores"));
+  for(const [index,score] of nonSoloScores.entries()){
     const game=names.get(score.game_id)||(score.game_id===19
       ? {name:"Globus Geography",key:"globus-geography"}
       : {name:"Game #"+score.game_id,key:""});
@@ -3205,7 +3246,7 @@ async function refresh() {
     const snapshot = await request("/api/state");
     state.snapshot = snapshot;
     renderActivity(snapshot.notifications || []);
-    renderLeaderboard(snapshot.leaderboard || []);
+    renderLeaderboard(snapshot.leaderboard || [], snapshot.solo_challenges || []);
     setConnection(snapshot);
     populateGames(snapshot.catalog || []);
     $("#match-open").hidden = snapshot.transport !== "broadcast" || snapshot.observer_mode;
@@ -3681,6 +3722,6 @@ document.querySelector("#score-gossip-cancel")?.addEventListener("click",async()
   }catch(error){notify(error.message);}
 });
 document.querySelector("#leaderboard-open")?.addEventListener("click",()=>{
-  renderLeaderboard(state.snapshot?.leaderboard||[]);
+  renderLeaderboard(state.snapshot?.leaderboard||[],state.snapshot?.solo_challenges||[]);
   document.querySelector("#leaderboard-dialog")?.showModal();
 });

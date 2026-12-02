@@ -144,6 +144,7 @@ class WebController:
             "transmitting": self.transmitting,
             "last_transmission": self.last_transmission,
             "leaderboard": engine.arcade_leaderboard(64) if engine else [],
+            "solo_challenges": engine.arcade_solo_challenges() if engine else [],
             "score_gossip": engine.score_gossip_status() if engine else {"status":"idle"},
             "ready": engine is not None,
             "connected": bool(engine and (
@@ -565,6 +566,7 @@ class WebController:
                     return 200, self._command(data)
                 if method == "GET" and route == "/api/leaderboard":
                     return 200, {"scores": self.engine.arcade_leaderboard() if self.engine else [],
+                                 "solo_challenges": self.engine.arcade_solo_challenges() if self.engine else [],
                                  "unverified": True}
                 if method == "POST" and route == "/api/leaderboard/gossip":
                     if not self.engine or self.settings.transport == "practice":

@@ -231,6 +231,61 @@ class SessionStore:
                 rows.extend([{**dict(r),"scoring_version":1,"metrics":{}} for r in legacy])
         return rows[:limit]
 
+    def arcade_solo_challenges(self, callsign: str, *, solo_game_ids=()) -> list[dict]:
+        """For each solo game, own witnessed best versus highest *other* call.
+
+        Every record retains its actual station callsign. Heard scores are
+        unverified local gossip claims; never reassign a remote claim to the
+        viewer, or claim a third party's score as our own. Include known solo
+        games with no results so players see a challenge from day one.
+        Results for future solo games are discovered from stored run metrics.
+        """
+        known = set(solo_game_ids)
+        with self._lock:
+            rows = self.db.execute("""SELECT player,game_id,score,source,updated,metrics
+                FROM arcade_personal_bests ORDER BY game_id,score DESC,player""").fetchall()
+        # Infer all newly introduced solo IDs *before* selecting the best
+        # other-station score. A higher gossip claim has no metrics and may
+        # sort ahead of a local run that identifies the game as solo.
+        records = []
+        for row in rows:
+            raw = dict(row)
+            try:
+                metrics = json.loads(raw["metrics"])
+            except (ValueError, TypeError):
+                metrics = {}
+            game_id = int(raw["game_id"])
+            if isinstance(metrics, dict) and (
+                    metrics.get("result") == "solo" or metrics.get("solo") is True):
+                known.add(game_id)
+            records.append((raw, metrics if isinstance(metrics, dict) else {}))
+        games = {int(game_id): {"game_id": int(game_id),
+                                 "personal_best": None, "heard_best": None}
+                 for game_id in known}
+        for raw, metrics in records:
+            game_id = int(raw["game_id"])
+            if game_id not in known:
+                continue
+            group = games.setdefault(game_id, {"game_id": game_id,
+                                                "personal_best": None, "heard_best": None})
+            best = {"player": raw["player"], "score": int(raw["score"]),
+                    "source": raw["source"],
+                    "metrics": metrics if isinstance(metrics, dict) else {}}
+            if raw["player"] == callsign:
+                if raw["source"] == "witnessed":
+                    group["personal_best"] = best
+            elif group["heard_best"] is None:
+                # The query is score-descending and then callsign ascending.
+                group["heard_best"] = best
+        for group in games.values():
+            own = group["personal_best"]
+            other = group["heard_best"]
+            group["points_to_beat"] = (max(0, other["score"] -
+                                           (own["score"] if own else 0) + 1)
+                                       if other else None)
+            group["player"] = callsign
+        return [games[game_id] for game_id in sorted(games)]
+
     def has_arcade_outgoing(self) -> bool:
         """Read-only; checking gossip eligibility must not consume retries."""
         with self._lock:

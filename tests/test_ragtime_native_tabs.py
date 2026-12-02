@@ -148,6 +148,30 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(self.aa.engine.session(sid)["status"], "active")
         self.assertEqual(self.ab.engine.session(sid)["status"], "active")
 
+    def test_solo_scoreboard_shows_personal_and_heard_callsigns_and_target(self):
+        self.aa.engine.store.record_arcade_result('LOCAL-SOLO-1',19,{'AG7SU':650},
+            performance={'AG7SU':{'score':650,'result':'solo','solo':True}})
+        self.aa.engine.store.hear_arcade_scores('N0AAA',[(19,850)],version=2)
+        before=(len(self.a.sent),len(self.b.sent))
+        self.a.control('arcade','actions','scores')
+        pump(self.a,self.b)
+        labels=' '.join(str(item.get('label','')) for item in self.a.tabs['arcade']['side']
+                        if isinstance(item,dict))
+        for fragment in ('SOLO CHALLENGES','AG7SU','N0AAA','650','850','201'):
+            self.assertIn(fragment,labels)
+        operations=self.a.paint('arcade',width=760,height=650)
+        canvas=' '.join(str(op[3]) for op in operations if op[0]=='text')
+        for fragment in ('AG7SU','N0AAA','650','850'):
+            self.assertIn(fragment,canvas)
+        self.a.control('arcade','geo-launch')
+        pump(self.a,self.b)
+        geo_labels=' '.join(str(item.get('label','')) for item in
+                            self.a.tabs['arcade:geo']['side'] if isinstance(item,dict))
+        self.assertIn('AG7SU',geo_labels)
+        self.assertIn('N0AAA',geo_labels)
+        self.assertIn('201',geo_labels)
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+
     def test_globus_geography_is_in_normal_game_library_and_new_game_picker(self):
         from radio_arcade.ragtime_tabs import GEO_LIBRARY_KEY
         before=(len(self.a.sent), len(self.b.sent))
