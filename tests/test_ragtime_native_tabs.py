@@ -185,6 +185,50 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(self.ab.engine.session(sid)["revision"],0)
         self.assertEqual(self.a.errors,[])
 
+    def test_world_conquest_incremental_commit_and_single_roll_on_tiny_tab(self):
+        sid=self._invite("world-conquest")
+        self._accept(sid)
+        tab="game:"+sid
+        def click(command):
+            self.a.paint(tab,width=320,height=295)
+            rect=next((r for r in self.aa.tabs.hitboxes[tab]["controls"] if r[4]==command),None)
+            self.assertIsNotNone(rect,command)
+            x,y,w,h,_=rect
+            self.assertLessEqual(y+h,295)
+            self.a.pointer(tab,"down",x+w/2,y+h/2)
+            self.a.pointer(tab,"up",x+w/2,y+h/2)
+            pump(self.a,self.b)
+            self.assertEqual(self.aa.engine.session(sid)["state"],self.ab.engine.session(sid)["state"])
+        original=self.aa.engine.session(sid)["view"]["remaining"]
+        self.assertGreater(original,1)
+        click("next-owned")
+        click("add-one")
+        self.assertEqual(self.aa.engine.session(sid)["revision"],0)
+        click("commit")
+        self.assertEqual(self.aa.engine.session(sid)["revision"],1)
+        self.assertEqual(self.aa.engine.session(sid)["view"]["remaining"],original-1)
+        self.assertEqual(self.aa.engine.session(sid)["view"]["phase"],"reinforce")
+        click("next-owned")
+        click("add-rest")
+        click("commit")
+        self.assertEqual(self.aa.engine.session(sid)["revision"],2)
+        self.assertEqual(self.aa.engine.session(sid)["view"]["phase"],"attack")
+        click("next-source")
+        row=self.aa.engine.session(sid)
+        for _ in range(42):
+            source=self.aa.tabs.world_plan[tab]["source"]
+            if source is not None and any(
+                    row["view"]["regions"][i]["owner"]!=row["view"]["turn_seat"]
+                    for i in row["view"]["regions"][source]["neighbors"]):
+                break
+            click("next-source")
+        click("next-target")
+        before=self.aa.engine.session(sid)["revision"]
+        click("attack")
+        self.assertEqual(self.aa.engine.session(sid)["revision"],before+1)
+        self.assertEqual(self.aa.engine.session(sid)["view"]["phase"],"attack")
+        self.assertFalse(self.a.errors)
+
     def test_world_conquest_tiny_tab_can_play_without_visible_map(self):
         sid=self._invite("world-conquest")
         self._accept(sid)

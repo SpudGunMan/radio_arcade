@@ -2667,8 +2667,11 @@ class NativeArcadeTabs:
         # When there is too little room to draw a clickable map, territory
         # cycling makes every phase fully playable without enlarging the tab.
         if phase=="reinforce":
+            can_commit=(spent>0 and (spent==view["remaining"] or (
+                view.get("step_actions") and len(plan["alloc"])==1)))
             commands=[
-                ("commit","↗ COMMIT",spent==view["remaining"]),
+                ("commit","📡 PLACE" if 0<spent<view["remaining"] else "↗ COMMIT",
+                 can_commit),
                 ("add-rest","＋ ALL LEFT",own and spent<view["remaining"]),
                 ("add-one","＋ ONE",own and spent<view["remaining"]),
                 ("remove-one","− ONE",own and bool(plan["alloc"].get(selected))),
@@ -2678,7 +2681,11 @@ class NativeArcadeTabs:
         elif phase=="attack":
             ready=plan["source"] is not None and plan["target"] is not None and (
                 plan["target"] in view["regions"][plan["source"]]["neighbors"])
-            commands=[("attack","⚔ ATTACK ↗",bool(ready)),("attack-end","END ATTACKS ↗",True)]
+            commands=([("attack","⚄ ROLL 📡",bool(ready)),
+                       ("attack-all","⚔ FIGHT ALL 📡",bool(ready)),
+                       ("attack-end","END ATTACKS ↗",True)]
+                      if view.get("step_actions") else
+                      [("attack","⚔ ATTACK ↗",bool(ready)),("attack-end","END ATTACKS ↗",True)])
             if compact_pick:
                 sources=[r for r in view["regions"] if r["owner"]==seat and r["armies"]>1]
                 choices=([] if plan["source"] is None else [
@@ -2844,16 +2851,19 @@ class NativeArcadeTabs:
             alloc[selected]-=1
             if not alloc[selected]: del alloc[selected]
         elif action=="clear": alloc.clear()
-        elif action=="commit" and spent==view["remaining"]:
+        elif action=="commit" and spent>0 and (spent==view["remaining"] or
+                                               (view.get("step_actions") and len(alloc)==1)):
             pairs=sorted(alloc.items())
-            data=(bytes((0x10,pairs[0][0])) if len(pairs)==1
+            data=((bytes((0x10,pairs[0][0])) if pairs[0][1]==view["remaining"]
+                   else bytes((0x12,pairs[0][0],pairs[0][1]))) if len(pairs)==1
                   else bytes((0x11,)+tuple(v for pair in pairs for v in pair)))
             self._perform(self._engine().legal_action,hit["sid"],data)
-        elif action=="attack" and source is not None and target is not None:
+        elif action in ("attack","attack-all") and source is not None and target is not None:
             if (target in r[source]["neighbors"] and r[source]["owner"]==seat
                 and r[target]["owner"]!=seat and r[source]["armies"]>1):
                 self._perform(self._engine().legal_action,hit["sid"],
-                              bytes((0x20,source,target,3,0)))
+                              bytes((0x21 if action=="attack" and view.get("step_actions")
+                                     else 0x20,source,target,3,0)))
         elif action=="attack-end":
             self._perform(self._engine().legal_action,hit["sid"],b"\x30")
         elif action in ("move-one","move-max") and source is not None and target is not None:

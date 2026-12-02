@@ -5196,10 +5196,14 @@ class ArcadeWindow(QMainWindow):
                 friendly=rid is not None and regions[rid]["owner"]==view["turn_seat"]
                 def commit():
                     pairs=sorted(plan["alloc"].items())
-                    data=bytes((0x10,pairs[0][0])) if len(pairs)==1 else bytes(
-                        (0x11,)+tuple(v for pair in pairs for v in pair))
+                    data=(bytes((0x10,pairs[0][0])) if pairs[0][1]==view["remaining"]
+                          else bytes((0x12,pairs[0][0],pairs[0][1]))) if len(pairs)==1 else bytes(
+                              (0x11,)+tuple(v for pair in pairs for v in pair))
                     self._submit_action(data)
-                make_button("↗ COMMIT ARMIES",commit,spend()==view["remaining"],primary=True)
+                partial=(view.get("step_actions") and len(plan["alloc"])==1
+                         and 0<spend()<view["remaining"])
+                make_button("📡 PLACE NOW" if partial else "↗ COMMIT ARMIES 📡",
+                            commit,spend()>0 and (partial or spend()==view["remaining"]),primary=True)
                 make_button("＋ ALL REMAINING",lambda:add_reinforcement(rid,view["remaining"]-spend()),
                             friendly and spend()<view["remaining"])
                 make_button("＋ 1 ARMY",lambda:add_reinforcement(rid,1),friendly and spend()<view["remaining"])
@@ -5213,8 +5217,13 @@ class ArcadeWindow(QMainWindow):
                         if src is not None and dst is not None
                         else "Pick a friendly source, then enemy neighbor")
                 dice=QSpinBox();dice.setRange(1,3);dice.setValue(3)
-                make_button("⚔ ATTACK ↗",lambda:self._submit_action(
-                    bytes((0x20,src,dst,dice.value(),0))),valid_border(),primary=True)
+                make_button("⚄ ROLL ONCE 📡" if view.get("step_actions") else "⚔ ATTACK 📡",
+                            lambda:self._submit_action(bytes(
+                                (0x21 if view.get("step_actions") else 0x20,src,dst,dice.value(),0))),
+                            valid_border(),primary=True)
+                if view.get("step_actions"):
+                    make_button("⚔ FIGHT TO FINISH 📡",lambda:self._submit_action(
+                        bytes((0x20,src,dst,dice.value(),0))),valid_border())
                 make_button("END ATTACKS ↗",lambda:self._submit_action(bytes((0x30,))))
                 place(dice)
                 status_label=QLabel(status);status_label.setWordWrap(True)

@@ -50,7 +50,7 @@ class SimulatedAir:
                 radio.pump()
         raise AssertionError("mock radio never became idle")
 
-def next_action(kind, state, i):
+def next_action(kind, state, i, *, world_steps=False):
     if kind == "uno":
         from radio_arcade.games.table_games import UnoGame
         game = UnoGame()
@@ -80,20 +80,24 @@ def next_action(kind, state, i):
         if state["phase"]=="reinforce":
             ids=[i for i,o in enumerate(state["owner"]) if o==seat and
                  any(state["owner"][j]!=seat for j in TERRITORIES[i].adjacent)]
-            return bytes([0x10,max(ids,key=lambda j:state["armies"][j])])
+            region=max(ids,key=lambda j:state["armies"][j])
+            return (bytes([0x12,region,min(2,state["remaining"])]) if world_steps else
+                    bytes([0x10,region]))
         if state["phase"]=="attack":
-            if i%4==1:
+            # Step mode resolves just one dice exchange, then lets the
+            # player decide again; legacy mode finishes the entire battle.
+            if world_steps or i%4==1:
                 for src,o in enumerate(state["owner"]):
                     if o!=seat or state["armies"][src]<2: continue
                     for tgt in TERRITORIES[src].adjacent:
                         if state["owner"][tgt]!=seat:
-                            return bytes([0x20,src,tgt,3,0])
+                            return bytes([0x21 if world_steps else 0x20,src,tgt,3,0])
             return b"\x30"
         if state["phase"]=="fortify":
             return b"\x41"
     raise ValueError("unable to choose action")
 
-def scenario(kind, seats=2, *, limit=120):
+def scenario(kind, seats=2, *, limit=120, world_steps=False):
     with ExitStack() as cleanup:
         temp=Path(cleanup.enter_context(tempfile.TemporaryDirectory()))
         air=SimulatedAir()
@@ -128,7 +132,7 @@ def scenario(kind, seats=2, *, limit=120):
             name=state["current_player"]
             actor=next(node for node in nodes if node.callsign==name)
             game=actor.registry.by_id(state["game_id"])
-            action=next_action(kind,game.decode_state(state["state"]),i)
+            action=next_action(kind,game.decode_state(state["state"]),i,world_steps=world_steps)
             before=len(air.sent)
             actor.legal_action(sid,action);air.pump()
             after=host.session(sid)
@@ -138,7 +142,7 @@ def scenario(kind, seats=2, *, limit=120):
             assert not any(x[0].kind in (Kind.SNAPSHOT,Kind.START) for x in packets)
             moves.append({"actor":name,"action":action.hex(),"description":game.describe_action(action),
                           "packets":packets})
-        return {"game":kind,"stations":seats,"initial":initial_size,
+        return {"game":kind+("/step" if world_steps else "/batch" if kind=="world-conquest" else ""), "stations":seats,"initial":initial_size,
                 "opening":[len(x[2]) for x in opening],
                 "moves":moves,"finished":host.session(sid)["status"]=="finished"}
 
@@ -166,6 +170,50 @@ def report(rows,rate=300,think=20):
         if len(moves)>7:print(f"  ... {len(moves)-7} additional separate committed moves")
     return rows
 
+def compare_world_battle():
+    """Compare equal final outcomes with one fight versus individual rolls."""
+    from radio_arcade.games.world_conquest import WorldConquestGame
+    from radio_arcade.games.world_geo import TERRITORIES
+    from radio_arcade.wire import encode_action
+    game=WorldConquestGame()
+    players=("N00AA","N01AA")
+    with patch("radio_arcade.games.world_conquest.randbits",return_value=42):
+        state=game.new_state(players)
+    source=next(i for i,owner in enumerate(state["owner"])
+                if owner==0 and any(state["owner"][j]!=0 for j in TERRITORIES[i].adjacent))
+    target=next(j for j in TERRITORIES[source].adjacent if state["owner"][j]!=0)
+    state["phase"]="attack"
+    state["remaining"]=0
+    state["armies"][source]=75
+    state["armies"][target]=18
+    long_action=bytes([0x20,source,target,3,0])
+    short_action=bytes([0x21,source,target,3,0])
+    full=game.apply_action(state,players,players[0],long_action)
+    stepped=state
+    count=0
+    while stepped["owner"][target]!=0 and stepped["armies"][source]>1:
+        stepped=game.apply_action(stepped,players,players[0],short_action)
+        count+=1
+        if count>150:
+            raise AssertionError("battle did not settle")
+    if stepped!=full:
+        raise AssertionError("single-roll path differs from all-at-once result")
+
+    def burst_size(action,sequence):
+        commit=Packet(17,Kind.COMMIT,0x123456781234,sequence,sequence,players[0],players[1],
+                      encode_action(players[0],action))
+        ack=Packet(17,Kind.ACK,0x123456781234,sequence,Kind.COMMIT,players[1],players[0])
+        return sum(len(compact_game_packet(packet)) for packet in (commit,ack))
+    batch_bytes=burst_size(long_action,1)
+    steps_bytes=sum(burst_size(short_action,i+1) for i in range(count))
+    print("\nCOMPARABLE SINGLE BORDER BATTLE (same deterministic final board):")
+    print(f"  fight to finish: 1 decision, 2 app bursts, {batch_bytes} B")
+    print(f"  roll once: {count} decisions, {count*2} app bursts, {steps_bytes} B")
+    print(f"  each roll includes one COMMIT and ACK, 19 B + 14 B")
+    print("  each roll creates an independent opportunity for player thinking time.")
+    return {"rolls":count,"batch_bytes":batch_bytes,"step_bytes":steps_bytes}
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--effective-bps",type=float,default=300)
@@ -178,6 +226,9 @@ def main():
     for kind,n in (("holdem",2),("omaha",2),("draw",2),("uno",2),("uno",4),("world-conquest",2)):
         with patch("radio_arcade.games.world_conquest.randbits",return_value=42):
             rows.append(scenario(kind,n,limit=args.max_actions))
+    with patch("radio_arcade.games.world_conquest.randbits",return_value=42):
+        rows.append(scenario("world-conquest",2,limit=args.max_actions,world_steps=True))
     report(rows,args.effective_bps,args.think_seconds)
+    compare_world_battle()
 
 if __name__=="__main__":main()

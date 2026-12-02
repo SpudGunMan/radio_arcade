@@ -40,3 +40,22 @@ The two-player Hold'em trial eliminated 21 bursts and 294 compact bytes (15.5%).
 These numbers exclude Ragtime/Data2G record framing, FEC, interleaving, pilots, preambles, TX key-up, automatic retries, mode changes, queue/budget holds, and regulatory station identification. The effective payload rate is NOT the nominal FSK baud rate. On an actual link these overheads can dominate.
 
 The application already sends independently committed, short-turn deltas, separated naturally by the operator's decision time. Remaining apparent slowness may come from the FSK modem and Ragtime airtime scheduler. For a real-world estimate, collect queued/started/finished timestamps with a known modem/radio mode in a controlled setup; do not treat these byte-count simulations as measured on-air time.
+
+
+## World Conquest v2 incremental actions (follow-up)
+
+The v2 step-actions beta uses the same state size, but supports committing
+one region's placement as a 3-byte action and one deterministic attack dice
+exchange as a 5-byte action. The original full-placement and auto-fight
+actions are still available. In a controlled battle with identical seed and
+initial board (75 vs 18 armies), the old automatic attack finished with
+**one 5-byte action**, two directed App bursts and **33 compact bytes**.
+Sixteen independent one-roll actions produced **the exact same final state**
+with **32 bursts** and **528 compact bytes**. This is *more* total airtime
+but permits a thinking pause after each short roll. It does **not** shrink
+the five-byte per-roll attack packet compared with the prior five-byte
+full-battle packet; it changes how much game progress each packet commits.
+
+New World Conquest starts use game-state version 2; existing v1 states remain
+decodable and retain their original action choices. Both stations must
+upgrade to use v2. The radio protocol's game ID remains 17.

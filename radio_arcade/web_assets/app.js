@@ -2071,13 +2071,19 @@ function renderWorldConquest(session, view, host) {
         actions.append(pill("＋  Add the rest",()=>addCount(selected.id,view.remaining-spent),spent<view.remaining));
         actions.append(pill("−  Remove 1",()=>addCount(selected.id,-1),(plan.allocations[selected.id]||0)>0));
       }
-      actions.append(pill("↗  Commit reinforcements",()=>{
+      const staged=Object.entries(plan.allocations).map(([t,count])=>[Number(t),count]).sort((a,b)=>a[0]-b[0]);
+      const partial=Boolean(view.step_actions&&staged.length===1&&spent<view.remaining);
+      actions.append(pill(partial?"📡  Place these armies now":"📡  Commit reinforcements",()=>{
         const entries=Object.entries(plan.allocations).map(([t,count])=>[Number(t),count]).sort((a,b)=>a[0]-b[0]);
-        submitAction(entries.length===1?[0x10,entries[0][0]]:
+        submitAction(entries.length===1?
+          (entries[0][1]===view.remaining?[0x10,entries[0][0]]:
+           [0x12,entries[0][0],entries[0][1]]):
           [0x11,...entries.flatMap(([t,count])=>[t,count])]);
-      },spent===view.remaining,true));
+      },spent>0&&(spent===view.remaining||partial),true));
       if(spent)actions.append(pill("Clear draft",()=>{plan.allocations={};draw();},true));
-      phaseHint="Choose your territories to stage armies. All assignments send together as one radio move.";
+      phaseHint=view.step_actions?
+        "Stage locally, then commit one territory now or all reinforcements together. Each 📡 sends RF.":
+        "Choose your territories to stage armies. All assignments send together as one radio move.";
     } else if(view.phase==="attack") {
       const diceLabel=node("label","world-dice-label","⚄  ATTACK DICE");
       const dice=node("select","world-select");
@@ -2086,13 +2092,17 @@ function renderWorldConquest(session, view, host) {
       actions.append(diceLabel);
       const valid=plan.source!==null&&plan.target!==null&&view.regions[plan.source].neighbors.includes(plan.target)
         &&owned(view.regions[plan.source])&&!owned(view.regions[plan.target])&&view.regions[plan.source].armies>1;
-      actions.append(pill("⚔  Attack this border ↗",()=>{
-        submitAction([0x20,plan.source,plan.target,Number(dice.value),0]);
+      actions.append(pill(view.step_actions?"⚄  Roll once 📡":"⚔  Attack this border 📡",()=>{
+        submitAction([view.step_actions?0x21:0x20,plan.source,plan.target,Number(dice.value),0]);
       },valid,true));
+      if(view.step_actions)actions.append(pill("⚔  Fight to finish 📡",()=>{
+        submitAction([0x20,plan.source,plan.target,Number(dice.value),0]);
+      },valid));
       actions.append(pill("End attacks ↗",()=>submitAction([0x30])));
       phaseHint=plan.source!==null&&plan.target!==null
         ?view.regions[plan.source].name+"  →  "+view.regions[plan.target].name
-        :"Choose a friendly army (2+) and then an adjacent opponent.";
+        :(view.step_actions?"Choose your border. Roll once to inspect the result before deciding again.":
+          "Choose a friendly army (2+) and then an adjacent opponent.");
     } else if(view.phase==="fortify") {
       const amountLabel=node("label","world-dice-label","♟  ARMIES TO MOVE");
       const amount=node("input","world-count");amount.type="number";amount.min="1";

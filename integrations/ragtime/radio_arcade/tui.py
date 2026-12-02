@@ -1670,8 +1670,11 @@ class ArcadeTUI(App):
                 classes="world-tui-summary"))
             selected=plan["selected"]
             await board.mount(Horizontal(
-                Button("↗ Commit armies",id="world-commit",classes="world-action",
-                       variant="success",disabled=not can or spent!=view["remaining"]),
+                Button("📡 Place now" if 0<spent<view["remaining"] and view.get("step_actions")
+                       else "↗ Commit armies",id="world-commit",classes="world-action",
+                       variant="success",disabled=not can or not spent or
+                       (spent!=view["remaining"] and not (
+                           view.get("step_actions") and len(plan["alloc"])==1))),
                 Button("＋ All remaining",id="world-add-rest",classes="world-action",
                        disabled=not can or spent>=view["remaining"] or selected is None),
                 classes="world-tui-actions"))
@@ -1722,10 +1725,15 @@ class ArcadeTUI(App):
                 await board.mount(Horizontal(
                     Select(((f"{count} dice",count) for count in (1,2,3)),value=3,
                            allow_blank=False,id="world-dice"),
-                    Button("⚔ Attack border ↗",id="world-attack",variant="success",
-                           classes="world-action",disabled=not ready),
+                    Button("⚄ Roll once 📡" if view.get("step_actions") else "⚔ Attack border ↗",
+                           id="world-attack",variant="success",classes="world-action",disabled=not ready),
                     Button("End attacks ↗",id="world-attack-end",classes="world-action",
                            disabled=not can),classes="world-tui-actions"))
+                if view.get("step_actions"):
+                    await board.mount(Horizontal(
+                        Button("⚔ Fight to finish 📡",id="world-attack-all",
+                               classes="world-action",disabled=not ready),
+                        classes="world-tui-actions"))
             else:
                 await board.mount(Horizontal(
                     Input("1",placeholder="Armies to move",id="world-count"),
@@ -1798,19 +1806,22 @@ class ArcadeTUI(App):
             await self._show_session(sid)
             return
         action=None
-        if cmd=="commit" and spent==view["remaining"] and plan["alloc"]:
+        if cmd=="commit" and plan["alloc"] and (spent==view["remaining"] or
+                (view.get("step_actions") and len(plan["alloc"])==1)):
             pairs=sorted(plan["alloc"].items())
-            action=(bytes((0x10,pairs[0][0])) if len(pairs)==1
+            action=((bytes((0x10,pairs[0][0])) if pairs[0][1]==view["remaining"]
+                    else bytes((0x12,pairs[0][0],pairs[0][1]))) if len(pairs)==1
                     else bytes((0x11,)+tuple(v for pair in pairs for v in pair)))
         elif cmd=="attack-end" and view["phase"]=="attack":
             action=bytes((0x30,))
         elif cmd=="turn-end" and view["phase"]=="fortify":
             action=bytes((0x41,))
-        elif cmd=="attack" and view["phase"]=="attack":
+        elif cmd in ("attack","attack-all") and view["phase"]=="attack":
             src,dst=plan["source"],plan["target"]
             if src is not None and dst is not None and dst in regions[src]["neighbors"]:
                 dice=int(self.query_one("#world-dice",Select).value)
-                action=bytes((0x20,src,dst,dice,0))
+                action=bytes((0x21 if cmd=="attack" and view.get("step_actions")
+                              else 0x20,src,dst,dice,0))
         elif cmd=="fortify" and view["phase"]=="fortify":
             src,dst=plan["source"],plan["target"]
             try:qty=int(self.query_one("#world-count",Input).value)

@@ -11,7 +11,11 @@ from secrets import randbits
 
 from .world_geo import TERRITORIES, CONTINENTS, region_polygons, region_polygon_parts
 
-VERSION = 1
+VERSION = 2
+LEGACY_VERSION = 1
+# v2 adds individual reinforcement commits and one-dice-round battles.
+PLACE_REGION = 0x12
+ROLL_ONCE = 0x21
 NEUTRAL = 6
 PHASES = ("reinforce", "attack", "fortify", "finished")
 MAX_ARMIES = 65535
@@ -100,7 +104,7 @@ class WorldConquestGame:
         for idx, territory in enumerate(order[:allotment*n]):
             owner[territory] = idx % n
         armies = [2 if o == NEUTRAL else 3 for o in owner]
-        return {"n": n, "owner": owner, "armies": armies, "turn": 0,
+        return {"version": VERSION, "n": n, "owner": owner, "armies": armies, "turn": 0,
                 "phase": "reinforce", "remaining": _bonus(owner,0),
                 "rng": seed, "round": 1, "finished": False, "winner": -1}
 
@@ -168,13 +172,26 @@ class WorldConquestGame:
                     raise ValueError("must allocate all reinforcements")
                 for i in range(1,len(action),2):
                     t,qty=action[i:i+2]; s["armies"][t] += qty
+            elif op == PLACE_REGION and len(action) == 3 and s.get("version",1) >= 2:
+                territory, amount = action[1:]
+                if (territory >= 42 or s["owner"][territory] != seat
+                        or not 1 <= amount <= s["remaining"]
+                        or s["armies"][territory] + amount > MAX_ARMIES):
+                    raise ValueError("invalid incremental reinforcement")
+                s["armies"][territory] += amount
+                s["remaining"] -= amount
+                if not s["remaining"]:
+                    s["phase"] = "attack"
+                return s
             else:
                 raise ValueError("reinforce requires a complete allocation")
             s["remaining"] = 0; s["phase"] = "attack"
         elif s["phase"] == "attack":
             if op == 0x30 and len(action) == 1:
                 s["phase"] = "fortify"
-            elif op == 0x20 and len(action) == 5:
+            elif op in (0x20, ROLL_ONCE) and len(action) == 5:
+                if op == ROLL_ONCE and s.get("version",1) < 2:
+                    raise ValueError("single-roll battles require World Conquest v2")
                 _,source,target,dice,occupy = action
                 if source >= 42 or target not in TERRITORIES[source].adjacent:
                     raise ValueError("territories are not adjacent")
@@ -197,6 +214,8 @@ class WorldConquestGame:
                         # Cannot exceed available. At most 255 selected, zero means all.
                         number = min(occupy,available) if occupy else available
                         self._capture(s,source,target,number)
+                        break
+                    if op == ROLL_ONCE:
                         break
             else:
                 raise ValueError("invalid attack phase action")
@@ -221,9 +240,11 @@ class WorldConquestGame:
 
     def encode_state(self, state):
         n = state["n"]
-        if not 2 <= n <= 6 or not 0 <= state["turn"] < n or state["phase"] not in PHASES:
+        version = state.get("version", VERSION)
+        if (version not in (LEGACY_VERSION, VERSION) or not 2 <= n <= 6
+                or not 0 <= state["turn"] < n or state["phase"] not in PHASES):
             raise ValueError("invalid game metadata")
-        head = bytearray((VERSION,n,state["turn"],PHASES.index(state["phase"]),
+        head = bytearray((version,n,state["turn"],PHASES.index(state["phase"]),
                           state["remaining"],state["round"]>>8,state["round"]&255))
         head.extend(state["rng"].to_bytes(4,"big"))
         extensions = bytearray()
@@ -243,9 +264,9 @@ class WorldConquestGame:
         return payload
 
     def decode_state(self, payload):
-        if len(payload) < 53 or payload[0] != VERSION:
+        if len(payload) < 53 or payload[0] not in (LEGACY_VERSION, VERSION):
             raise ValueError("invalid World Conquest state version/length")
-        _,n,turn,phase,remaining,hi,lo = payload[:7]
+        version,n,turn,phase,remaining,hi,lo = payload[:7]
         if not 2 <= n <= 6 or turn >= n or phase > 3:
             raise ValueError("invalid World Conquest metadata")
         rng = int.from_bytes(payload[7:11],"big")
@@ -272,9 +293,10 @@ class WorldConquestGame:
             raise ValueError("inactive turn holder")
         if phase != 0 and remaining:
             raise ValueError("unexpected reinforcement reserve")
-        if phase == 0 and remaining != _bonus(owner,turn):
-            raise ValueError("incorrect reinforcement bonus")
-        return {"n":n,"owner":owner,"armies":armies,"turn":turn,
+        if phase == 0 and (not 1 <= remaining <= _bonus(owner,turn)
+                           or (version == LEGACY_VERSION and remaining != _bonus(owner,turn))):
+            raise ValueError("incorrect reinforcement budget")
+        return {"version":version,"n":n,"owner":owner,"armies":armies,"turn":turn,
                 "phase":PHASES[phase],"remaining":remaining,"round":(hi<<8)|lo,
                 "rng":rng,"finished":finished,"winner":winner}
 
@@ -283,8 +305,11 @@ class WorldConquestGame:
         op = action[0]
         if op == 0x10 and len(action)==2 and action[1]<42: return f"reinforce {TERRITORIES[action[1]].name}"
         if op == 0x11 and len(action)>=3 and (len(action)-1)%2==0: return f"allocate reinforcements to {(len(action)-1)//2} regions"
-        if op == 0x20 and len(action)==5 and action[1]<42 and action[2]<42:
-            return f"attack {TERRITORIES[action[1]].name} → {TERRITORIES[action[2]].name}"
+        if op == PLACE_REGION and len(action)==3 and action[1]<42:
+            return f"place {action[2]} armies in {TERRITORIES[action[1]].name}"
+        if op in (0x20, ROLL_ONCE) and len(action)==5 and action[1]<42 and action[2]<42:
+            prefix="roll once" if op==ROLL_ONCE else "fight until resolved"
+            return f"{prefix}: {TERRITORIES[action[1]].name} → {TERRITORIES[action[2]].name}"
         if action == b"\x30": return "finish attacks"
         if action == b"\x41": return "finish turn"
         if op == 0x40 and len(action)==4 and action[1]<42 and action[2]<42:
@@ -302,7 +327,8 @@ class WorldConquestGame:
                     "polygons": region_polygon_parts()[i]} for i,t in enumerate(TERRITORIES)]
         scores=[{"name":p,"regions":owner.count(i),"armies":sum(a for o,a in zip(owner,armies) if o==i)}
                 for i,p in enumerate(players)]
-        return {"kind":"world-conquest","title":self.name, "phase":state["phase"],
+        return {"kind":"world-conquest","title":self.name,
+                "step_actions":state.get("version",1)>=2, "phase":state["phase"],
                 "round":state["round"],"turn":players[seat], "turn_seat":seat,
                 "remaining":state["remaining"],"regions":regions,"scores":scores,
                 "continents":[{"name":name,"bonus":bonus} for name,bonus in CONTINENTS],

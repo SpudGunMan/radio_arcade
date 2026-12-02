@@ -71,6 +71,12 @@ all=visit(host);
 all.find(g=>g.attrs['aria-label']?.startsWith(own.name+',')&&String(g.attrs.class||'').startsWith('world-territory')).events.click();
 all=visit(host);
 if(sent.length)throw Error('Local region inspection transmitted RF');
+const partial=all.find(x=>x.tag==='button'&&x.textContent.includes('Place these armies now'));
+if(!partial||partial.disabled)throw Error('Incremental reinforcement control missing');
+partial.onclick();
+if(sent.length!==1||sent[0][0]!==0x12||sent[0][1]!==own.id||sent[0][2]!==state.worldPlan.allocations[own.id])
+  throw Error('Wrong incremental reinforcement action');
+sent.length=0;
 const add=all.find(x=>x.tag==='button'&&x.textContent.includes('Add the rest'));
 if(!add||add.disabled)throw Error('Could not allocate reinforcements');
 add.onclick();
