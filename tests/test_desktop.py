@@ -10,6 +10,53 @@ from unittest.mock import patch
 
 @unittest.skipUnless(importlib.util.find_spec("PySide6"), "install the desktop extra")
 class DesktopScenarios(unittest.TestCase):
+    def test_manual_compact_table_header_forces_vertical_breakpoint_and_persists(self):
+        """Collapse scoreboard chrome at a large resolution without resizing."""
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from pathlib import Path
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication
+        from radio_arcade.desktop import ArcadeWindow
+        from radio_arcade.practice import PracticeService
+        from radio_arcade.settings import Settings
+        app=QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"RADIO_ARCADE_HOME":tmp}):
+            path=str(Path(tmp)/"ui.ini")
+            with patch("radio_arcade.desktop.QSettings",
+                       side_effect=lambda _org,_app: QSettings(path,QSettings.Format.IniFormat)):
+                engine=PracticeService("N0TEST")
+                window=ArcadeWindow(Settings(callsign="N0TEST",transport="practice"))
+                window._service_ready(engine)
+                sid=engine.create_game("tic-tac-toe")
+                window.selected_id=sid
+                window.show();window.resize(1320,950)
+                window._show_session(sid);app.processEvents()
+                try:
+                    self.assertFalse(window.table_info_toggle.isChecked())
+                    self.assertTrue(window.scoreboard_host.isVisible())
+                    self.assertFalse(window.scoreboard_compact.isVisible())
+                    self.assertTrue(window.game_subtitle.isVisible())
+                    height_before=window.board_scroll.viewport().height()
+                    window.table_info_toggle.click();app.processEvents()
+                    self.assertTrue(window._table_info_compact)
+                    self.assertEqual(window.table_info_toggle.text(),"▾ Details")
+                    self.assertTrue(window.scoreboard_compact.isVisible())
+                    self.assertFalse(window.scoreboard_host.isVisible())
+                    self.assertFalse(window.game_subtitle.isVisible())
+                    self.assertGreater(window.board_scroll.viewport().height(),height_before)
+                    self.assertTrue(window.table_menu_button.isVisible())
+                    self.assertTrue(window.turn_badge.isVisible())
+                finally:
+                    window.close();app.processEvents()
+                restored=ArcadeWindow(Settings(callsign="N0TEST",transport="practice"))
+                try:
+                    self.assertTrue(restored.table_info_toggle.isChecked())
+                    restored.show();app.processEvents()
+                    restored.table_info_toggle.click();app.processEvents()
+                    self.assertFalse(restored._table_info_compact)
+                finally:
+                    restored.close();engine.close();app.processEvents()
+
     def test_score_gossip_countdown_can_be_cancelled_in_global_tx_strip(self):
         os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
         from PySide6.QtWidgets import QApplication

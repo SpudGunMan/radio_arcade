@@ -997,6 +997,10 @@ class ArcadeWindow(QMainWindow):
         self.engine: ArcadeService | None = None
         self.unsubscribe = None
         self._ui_settings = QSettings("Radio Arcade", "Radio Arcade")
+        # Independent of window-size breakpoints: the operator can force the
+        # short Active Table header even on a large display. Stored locally.
+        self._table_info_compact = self._ui_settings.value(
+            f"compactTableInfo/{settings.callsign}", False, type=bool)
         self.selected_id: str | None = self._ui_settings.value(f"selectedTable/{settings.callsign}") or None
         self._table_list_initialized = False
         self._chat_visible = settings.transport != "practice"
@@ -1285,6 +1289,15 @@ class ArcadeWindow(QMainWindow):
         self.game_heading.setWordWrap(True); self.game_heading.setMinimumWidth(0)
         self.game_subtitle = QLabel("Start a game or accept an invitation to take a seat."); self.game_subtitle.setObjectName("muted")
         heading_row = QHBoxLayout(); heading_row.addWidget(self.game_heading, 1)
+        self.table_info_toggle = QPushButton("▾ Details" if self._table_info_compact else "▴ Compact")
+        self.table_info_toggle.setObjectName("tableInfoToggle")
+        self.table_info_toggle.setCheckable(True)
+        self.table_info_toggle.setChecked(self._table_info_compact)
+        self.table_info_toggle.setAccessibleName("Compact Active Table information")
+        self.table_info_toggle.setToolTip(
+            "Switch between the full table header and the compact scoreboard without resizing")
+        self.table_info_toggle.toggled.connect(self._set_table_info_compact)
+        heading_row.addWidget(self.table_info_toggle)
         self.result_button = QPushButton("View match result"); self.result_button.clicked.connect(self._view_result)
         self.result_button.hide(); heading_row.addWidget(self.result_button)
         self.table_menu_button = QPushButton("Table ⋯")
@@ -1470,12 +1483,19 @@ class ArcadeWindow(QMainWindow):
                 header.setVisible(not compact)
         self.session_list.setMinimumHeight(50 if compact else 70)
         self.session_list.setVisible(not compact or self.session_list.count() > 0)
-        has_score = bool(self.scoreboard_compact.text())
-        short = self.height() < 800
-        tight = self.height() < 500
-        self.scoreboard_compact.setVisible((compact or short) and has_score and not tight)
-        self.scoreboard_host.setVisible(not compact and not short and has_score)
         self._update_vertical_density()
+
+    def _set_table_info_compact(self, enabled: bool):
+        """Manually force the vertical short-table breakpoint, never a game action."""
+        self._table_info_compact = bool(enabled)
+        self._ui_settings.setValue(
+            f"compactTableInfo/{self.settings.callsign}", self._table_info_compact)
+        self.table_info_toggle.setText("▾ Details" if enabled else "▴ Compact")
+        self._update_vertical_density()
+        # Board widgets can size to their new viewport on the next Qt layout.
+        QTimer.singleShot(0, self._fit_naval_grid_cells)
+        QTimer.singleShot(0, self._fit_sea_layout)
+        QTimer.singleShot(0, self._fit_scorched_layout)
 
     def _update_vertical_density(self):
         """Give the game surface first claim on height as the window shrinks."""
@@ -1485,6 +1505,7 @@ class ArcadeWindow(QMainWindow):
         short = self.height() < 800
         tight = self.height() < 500
         dense = compact or short
+        table_dense = dense or self._table_info_compact
 
         # Collapse the chrome first. The board remains a real viewport even in
         # a short window; oversized game content can scroll inside it.
@@ -1495,24 +1516,24 @@ class ArcadeWindow(QMainWindow):
         self.tx_activity.setVisible(not compact and self.settings.transport != "practice")
         self.footer_label.setVisible(not dense)
         self.mode_label.setVisible(not dense)
-        self.game_subtitle.setVisible(not dense and (not compact or self.width() >= 520))
+        self.game_subtitle.setVisible(not table_dense and (not compact or self.width() >= 520))
         self.game_heading.setStyleSheet(
             "font-size:16px; font-weight:750;" if tight else
-            "font-size:20px; font-weight:750;" if dense else ""
+            "font-size:20px; font-weight:750;" if table_dense else ""
         )
         for pane, headers in zip(self.panes, self.card_headers):
             for header in headers:
-                header.setVisible(not dense)
-        center_margins = (4, 4, 4, 4) if tight else (8, 8, 8, 8) if dense else (18, 18, 18, 18)
+                header.setVisible(not (table_dense if pane is self.panes[1] else dense))
+        center_margins = (4, 4, 4, 4) if tight else (8, 8, 8, 8) if table_dense else (18, 18, 18, 18)
         self.panes[1].layout().setContentsMargins(*center_margins)
-        self.panes[1].layout().setSpacing(3 if dense else 13)
-        self.board_scroll.setMinimumHeight(155 if dense else 220)
+        self.panes[1].layout().setSpacing(3 if table_dense else 13)
+        self.board_scroll.setMinimumHeight(155 if table_dense else 220)
         self._fit_naval_grid_cells()
         self._apply_workspace_visibility()
 
         has_score = bool(self.scoreboard_compact.text())
-        self.scoreboard_host.setVisible(has_score and not compact and not short)
-        self.scoreboard_compact.setVisible(has_score and (compact or short))
+        self.scoreboard_host.setVisible(has_score and not table_dense)
+        self.scoreboard_compact.setVisible(has_score and table_dense)
 
     def _apply_workspace_visibility(self):
         compact = self.layout_stack.currentWidget() is self.compact_tabs
@@ -2798,8 +2819,9 @@ class ArcadeWindow(QMainWindow):
         compact = self.layout_stack.currentWidget() is self.compact_tabs
         short = self.height() < 800
         tight = self.height() < 500
-        self.scoreboard_host.setVisible(score_visible and not compact and not short)
-        self.scoreboard_compact.setVisible(score_visible and (compact or short))
+        table_dense = compact or short or self._table_info_compact
+        self.scoreboard_host.setVisible(score_visible and not table_dense)
+        self.scoreboard_compact.setVisible(score_visible and table_dense)
         if score_visible:
             data = scoreboard(session)
             self.scoreboard_compact.setText("  ·  ".join(

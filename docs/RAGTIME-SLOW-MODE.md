@@ -65,3 +65,14 @@ Signal Siege is temporarily shelved from all normal new-game catalogs,
 including Ragtime and the other frontends, while retained for future work.
 The stable on-wire ID and the implementation stay installed so old games and
 received messages can still be read; developer/internal APIs still have it.
+
+### Manually compact the desktop Active Table header
+
+The PySide6 desktop client has a **▴ Compact / ▾ Details** toggle next to the
+current game title. Compact forces the short *table-header* breakpoint even in
+a tall/wide window: it hides the decorative Active Table header and subtitle,
+replaces the large scoreboard with its small summary, and tightens the center
+panel padding. Turn information, menu actions, and the RF transmission status
+remain accessible. This is a local presentation choice, transmits nothing,
+and persists per callsign. The responsive short-window layout still applies
+normally when the operator has not forced compact mode.
