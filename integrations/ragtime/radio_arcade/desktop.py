@@ -4764,19 +4764,39 @@ class ArcadeWindow(QMainWindow):
         permitted = (session["status"] == "active" and
                      not self.settings.observer_mode and not session.get("pending_action")
                      and not session.get("resync_pending") and
-                     (self.settings.transport == "practice" or
-                      (self.settings.tx_enabled and session["current_player"] == self.settings.callsign)))
+                     session["current_player"] == self.settings.callsign and
+                     (self.settings.transport == "practice" or self.settings.tx_enabled))
         regions = view["regions"]
-        host = QWidget(); vertical = QVBoxLayout(host)
-        title = QLabel("WORLD CONQUEST   •   ROUND %d   •   %s" %
-                       (view["round"],view["phase"].upper()))
-        title.setStyleSheet("font-size:18px;font-weight:bold;color:#d5e9f4;")
-        vertical.addWidget(title)
-        legend = QLabel("   |   ".join("%s: %d territories, %d armies" %
-                          (score["name"],score["regions"],score["armies"])
-                          for score in view["scores"]))
-        legend.setWordWrap(True); vertical.addWidget(legend)
-        scene = QGraphicsScene(host)
+        host=QFrame();host.setObjectName("worldPanel")
+        host.setStyleSheet("""
+            QFrame#worldPanel{background:#101f2e;border:2px solid #957242;border-radius:14px}
+            QLabel#worldTitle{color:#ffe2a1;font-size:18px;font-weight:900}
+            QLabel#worldSubtitle{color:#b5dacd;font-size:12px}
+            QLabel#worldLegend{color:#bed2d5;font-size:11px}
+            QLabel#worldInfo{color:#f0e8cf;font-size:11px}
+            QFrame#worldCommandDesk{background:#182f3e;border:1px solid #567574;border-radius:9px}
+            QPushButton#worldCommand{background:#274658;color:#f7f0dc;border:1px solid #537a88;
+                border-radius:7px;padding:7px;font-weight:800}
+            QPushButton#worldPrimary{background:#f1cc79;color:#19362f;border:1px solid #ffedb8;
+                border-radius:7px;padding:7px;font-weight:900}
+            QPushButton:disabled{background:#26323b;color:#72838d;border-color:#465462}
+        """)
+        vertical=QVBoxLayout(host);vertical.setContentsMargins(12,10,12,10);vertical.setSpacing(8)
+        title=QLabel("♟  WORLD CONQUEST    •    ROUND %d" % view["round"])
+        title.setObjectName("worldTitle");title.setWordWrap(True);vertical.addWidget(title)
+        subtitle=QLabel("✦  %s   ·   %s" % (view["phase"].upper(),view["turn"]))
+        subtitle.setObjectName("worldSubtitle");vertical.addWidget(subtitle)
+        # Keep the command desk *before* the map so narrow screens still show
+        # all actions without needing to scroll beyond a large strategy map.
+        actions=QFrame();actions.setObjectName("worldCommandDesk")
+        action_box=QGridLayout(actions)
+        action_box.setContentsMargins(8,8,8,8);action_box.setSpacing(6)
+        vertical.addWidget(actions)
+        legend=QLabel("   •   ".join("%s: %d regions · %d armies" %
+                       (score["name"],score["regions"],score["armies"])
+                       for score in view["scores"]))
+        legend.setObjectName("worldLegend");legend.setWordWrap(True)
+        scene=QGraphicsScene(host)
         scene.setSceneRect(0,0,900,355)
         def project(point):
             lon,lat=point
@@ -4800,29 +4820,80 @@ class ArcadeWindow(QMainWindow):
             redraw()
 
         class WorldMapView(QGraphicsView):
-            def mousePressEvent(self, event):
+            def resizeEvent(self,event):
+                super().resizeEvent(event)
+                self.fitInView(self.scene().sceneRect(),Qt.AspectRatioMode.KeepAspectRatio)
+                self.scale(getattr(self,"_world_zoom",1),getattr(self,"_world_zoom",1))
+
+            def zoom_map(self,factor):
+                previous=getattr(self,"_world_zoom",1)
+                current=max(1,min(5,previous*factor))
+                if abs(current-previous)<.01:
+                    return
+                self._world_zoom=current
+                self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+                self.scale(current/previous,current/previous)
+
+            def wheelEvent(self,event):
+                if event.angleDelta().y():
+                    self.zoom_map(1.25 if event.angleDelta().y()>0 else .8)
+                    event.accept()
+                else:
+                    super().wheelEvent(event)
+
+            def mousePressEvent(self,event):
+                if event.button()==Qt.MouseButton.MiddleButton:
+                    self._world_pan=event.position().toPoint()
+                    event.accept()
+                    return
                 item=self.itemAt(event.pos())
                 if item is not None and item.data(0) is not None:
                     choose(int(item.data(0)))
                     return
                 super().mousePressEvent(event)
 
-        map_view=WorldMapView(scene)
-        map_view.setRenderHint(QPainter.RenderHint.Antialiasing)
-        map_view.setMinimumHeight(350)
-        map_view.setStyleSheet("background:#0d2435;border:1px solid #355064;border-radius:8px;")
-        vertical.addWidget(map_view)
-        info = QLabel(); info.setWordWrap(True); vertical.addWidget(info)
-        actions=QWidget(); action_box=QHBoxLayout(actions)
-        action_box.setContentsMargins(0,0,0,0)
-        action_box.setAlignment(Qt.AlignmentFlag.AlignLeft)
-        vertical.addWidget(actions)
+            def mouseMoveEvent(self,event):
+                origin=getattr(self,"_world_pan",None)
+                if origin is not None:
+                    current=event.position().toPoint()
+                    dx=current.x()-origin.x();dy=current.y()-origin.y()
+                    self.horizontalScrollBar().setValue(self.horizontalScrollBar().value()-dx)
+                    self.verticalScrollBar().setValue(self.verticalScrollBar().value()-dy)
+                    self._world_pan=current
+                    event.accept()
+                else:
+                    super().mouseMoveEvent(event)
 
-        def make_button(text, callback, allowed=True):
-            b=QPushButton(text); b.setEnabled(permitted and allowed)
-            b.clicked.connect(lambda checked=False: callback())
-            action_box.addWidget(b)
-            return b
+            def mouseReleaseEvent(self,event):
+                if event.button()==Qt.MouseButton.MiddleButton:
+                    self._world_pan=None
+                    event.accept()
+                else:
+                    super().mouseReleaseEvent(event)
+
+        map_view=WorldMapView(scene);map_view.setObjectName("worldMapView")
+        map_view.setToolTip("Scroll to zoom  ·  middle-drag to pan  ·  click to select")
+        map_view.setRenderHint(QPainter.RenderHint.Antialiasing)
+        map_view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        map_view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        viewport_width=max(300,self.board_scroll.viewport().width()-40)
+        map_view.setFixedHeight(max(165,min(345,int(viewport_width*355/900)+22)))
+        map_view.setStyleSheet("background:#0c293e;border:1px solid #42677b;border-radius:9px")
+        vertical.addWidget(map_view);vertical.addWidget(legend)
+        info=QLabel();info.setObjectName("worldInfo");info.setWordWrap(True);vertical.addWidget(info)
+        action_columns=2 if viewport_width<620 else 3
+
+        def place(widget):
+            index=action_box.count()
+            action_box.addWidget(widget,index//action_columns,index%action_columns)
+            return widget
+
+        def make_button(text,callback,allowed=True,primary=False):
+            b=QPushButton(text)
+            b.setObjectName("worldPrimary" if primary else "worldCommand")
+            b.setEnabled(permitted and allowed);b.setMinimumHeight(35)
+            b.clicked.connect(lambda checked=False:callback())
+            return place(b)
 
         def spend():
             return sum(plan["alloc"].values())
@@ -4848,12 +4919,17 @@ class ArcadeWindow(QMainWindow):
                 yy=project((0,lat)).y()
                 scene.addLine(0,yy,900,yy,QPen(QColor("#254658"),1,Qt.PenStyle.DotLine))
             for r in regions:
-                points=QPolygonF([project(point) for point in r["polygon"]])
                 selected=r["id"] in (plan["selected"],plan["source"],plan["target"])
-                stroke=QPen(QColor("#ecf9ff" if selected else "#102b40"),2.3 if selected else 1.3)
-                item=scene.addPolygon(points,stroke,QBrush(QColor(palette[r["owner"]])))
-                item.setData(0,r["id"])
-                item.setToolTip("%s · %d armies" %(r["name"],r["armies"]))
+                adjacent=(plan["source"] is not None and
+                          r["id"] in regions[plan["source"]]["neighbors"])
+                stroke=QPen(QColor("#fbe9bd" if selected else
+                                   "#8ce0e5" if adjacent else "#102b40"),
+                            2.3 if selected else 1.65 if adjacent else 1.2)
+                for ring in r.get("polygons",[r["polygon"]]):
+                    points=QPolygonF([project(point) for point in ring])
+                    item=scene.addPolygon(points,stroke,QBrush(QColor(palette[r["owner"]])))
+                    item.setData(0,r["id"])
+                    item.setToolTip("%s · %d armies" %(r["name"],r["armies"]))
             for r in regions:
                 pt=project((r["lon"],r["lat"]))
                 selected=r["id"] in (plan["selected"],plan["source"],plan["target"])
@@ -4872,49 +4948,54 @@ class ArcadeWindow(QMainWindow):
                              (region["name"],who,region["armies"],
                               ", ".join(regions[i]["name"] for i in region["neighbors"])))
             else:
-                info.setText("Select a territory. %s is playing."%view["turn"])
+                info.setText("Select a territory · scroll to zoom · middle-drag to pan. %s is playing."%view["turn"])
             while action_box.count():
                 child=action_box.takeAt(0)
                 if child.widget(): child.widget().deleteLater()
             phase=view["phase"]
             if phase=="reinforce":
-                label=QLabel("Allocation %d / %d" %(spend(),view["remaining"]))
-                action_box.addWidget(label)
                 rid=plan["selected"]
                 friendly=rid is not None and regions[rid]["owner"]==view["turn_seat"]
-                make_button("+1",lambda:add_reinforcement(rid,1),friendly and spend()<view["remaining"])
-                make_button("+rest",lambda:add_reinforcement(rid,view["remaining"]-spend()),
-                            friendly and spend()<view["remaining"])
-                make_button("−1",lambda:add_reinforcement(rid,-1),friendly and plan["alloc"].get(rid,0)>0)
                 def commit():
                     pairs=sorted(plan["alloc"].items())
                     data=bytes((0x10,pairs[0][0])) if len(pairs)==1 else bytes(
                         (0x11,)+tuple(v for pair in pairs for v in pair))
                     self._submit_action(data)
-                make_button("COMMIT ALLOCATION",commit,spend()==view["remaining"])
-                make_button("Clear",lambda:(plan["alloc"].clear(),redraw()),spend()>0)
+                make_button("↗ COMMIT ARMIES",commit,spend()==view["remaining"],primary=True)
+                make_button("＋ ALL REMAINING",lambda:add_reinforcement(rid,view["remaining"]-spend()),
+                            friendly and spend()<view["remaining"])
+                make_button("＋ 1 ARMY",lambda:add_reinforcement(rid,1),friendly and spend()<view["remaining"])
+                make_button("− 1 ARMY",lambda:add_reinforcement(rid,-1),friendly and plan["alloc"].get(rid,0)>0)
+                make_button("CLEAR DRAFT",lambda:(plan["alloc"].clear(),redraw()),spend()>0)
+                label=QLabel("Placed %d / %d" %(spend(),view["remaining"]))
+                label.setObjectName("worldSubtitle");place(label)
             elif phase=="attack":
-                src=plan["source"]
-                dst=plan["target"]
+                src,dst=plan["source"],plan["target"]
                 status=("%s → %s" %(regions[src]["name"],regions[dst]["name"])
                         if src is not None and dst is not None
-                        else "Select friendly source, then enemy neighbor")
-                status_label=QLabel(status);status_label.setWordWrap(True);action_box.addWidget(status_label)
-                dice=QSpinBox();dice.setRange(1,3);dice.setValue(3);action_box.addWidget(dice)
-                make_button("ATTACK BORDER",lambda:self._submit_action(bytes((0x20,src,dst,dice.value(),0))),
-                            valid_border())
-                make_button("End attacks",lambda:self._submit_action(b"\x30"))
+                        else "Pick a friendly source, then enemy neighbor")
+                dice=QSpinBox();dice.setRange(1,3);dice.setValue(3)
+                make_button("⚔ ATTACK ↗",lambda:self._submit_action(
+                    bytes((0x20,src,dst,dice.value(),0))),valid_border(),primary=True)
+                make_button("END ATTACKS ↗",lambda:self._submit_action(bytes((0x30,))))
+                place(dice)
+                status_label=QLabel(status);status_label.setWordWrap(True)
+                status_label.setObjectName("worldSubtitle");place(status_label)
             elif phase=="fortify":
                 src,dst=plan["source"],plan["target"]
-                label=QLabel("Select friendly source then destination");action_box.addWidget(label)
-                qty=QSpinBox();qty.setRange(1,min(255,regions[src]["armies"]-1) if src is not None and regions[src]["armies"]>1 else 1)
-                action_box.addWidget(qty)
+                qty=QSpinBox()
+                qty.setRange(1,min(255,regions[src]["armies"]-1)
+                             if src is not None and regions[src]["armies"]>1 else 1)
                 valid=src is not None and dst is not None and src!=dst and (
                     regions[src]["owner"]==view["turn_seat"]==regions[dst]["owner"])
-                make_button("FORTIFY",lambda:self._submit_action(bytes((0x40,src,dst,qty.value()))),valid)
-                make_button("End turn",lambda:self._submit_action(b"\x41"))
+                make_button("♟ FORTIFY ↗",lambda:self._submit_action(
+                    bytes((0x40,src,dst,qty.value()))),valid,primary=True)
+                make_button("END TURN ↗",lambda:self._submit_action(bytes((0x41,))))
+                place(qty)
+                label=QLabel("Pick friendly source → destination")
+                label.setObjectName("worldSubtitle");label.setWordWrap(True);place(label)
             else:
-                action_box.addWidget(QLabel("Winner: "+str(view["winner"])))
+                place(QLabel("Winner: "+str(view["winner"])))
         redraw()
         self.board_layout.addWidget(host)
 

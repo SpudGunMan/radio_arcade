@@ -2,7 +2,7 @@
 
 Geographical centroids and adjacency are bundled, not transmitted. Territory
 indices are an immutable part of the game ID 17 wire protocol. The schematic
-polygons in world_conquest_regions.json are *illustrative*, not legal borders.
+polygons in world_conquest_regions.geojson are *illustrative*, not legal borders.
 """
 from __future__ import annotations
 
@@ -79,12 +79,30 @@ from importlib.resources import files
 import json
 
 @lru_cache(maxsize=1)
-def region_polygons():
-    """Read bundled schematic geographic polygons, indexed by stable region ID."""
+def region_polygon_parts():
+    """All the local-only shoreline rings for each territory (including islands).
+
+    The primary-ring API below remains available to older display code.
+    GeoJSON v2 uses MultiPolygon; no geometry ever enters the RF codec.
+    """
     data = json.loads(files("radio_arcade.games").joinpath(
         "data/world_conquest_regions.geojson").read_text(encoding="utf-8"))
     features = data["features"]
     if len(features) != len(TERRITORIES) or any(f["id"] != i for i,f in enumerate(features)):
         raise ValueError("incompatible world map asset")
-    return tuple(tuple(tuple(point) for point in f["geometry"]["coordinates"][0])
-                 for f in features)
+    result = []
+    for feature in features:
+        geometry = feature["geometry"]
+        shapes = (geometry["coordinates"] if geometry["type"] == "MultiPolygon"
+                  else [geometry["coordinates"]])
+        rings = tuple(tuple(tuple(point) for point in part[0]) for part in shapes)
+        if not rings or any(len(ring) < 4 or ring[0] != ring[-1] for ring in rings):
+            raise ValueError("invalid region geometry")
+        result.append(rings)
+    return tuple(result)
+
+
+@lru_cache(maxsize=1)
+def region_polygons():
+    """Primary map polygon of each stable region, for legacy clients."""
+    return tuple(parts[0] for parts in region_polygon_parts())

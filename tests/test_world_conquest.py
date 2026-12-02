@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from radio_arcade.games.base import builtin_registry
 from radio_arcade.games.world_conquest import WorldConquestGame, NEUTRAL
-from radio_arcade.games.world_geo import TERRITORIES, CONTINENTS, region_polygons
+from radio_arcade.games.world_geo import TERRITORIES, CONTINENTS, region_polygons, region_polygon_parts
 from radio_arcade.service import ArcadeService
 from radio_arcade.store import SessionStore
 from radio_arcade.wire import Kind, Packet, encode, encode_roster_state, encode_action
@@ -32,6 +32,29 @@ class WorldRules(unittest.TestCase):
         for polygon in region_polygons():
             self.assertEqual(polygon[0], polygon[-1])
             self.assertGreaterEqual(len(polygon), 4)
+
+    def test_coastal_polygons_have_islands_and_no_wire_geometry(self):
+        from math import isfinite
+        shapes=region_polygon_parts()
+        self.assertEqual(len(shapes),42)
+        self.assertGreater(sum(len(parts) for parts in shapes),100)
+        # Japan/Indonesia should look like islands, not one giant pentagon.
+        self.assertGreaterEqual(len(shapes[32]),3)
+        self.assertGreaterEqual(len(shapes[38]),5)
+        for i,parts in enumerate(shapes):
+            self.assertEqual(parts[0],region_polygons()[i])
+            for ring in parts:
+                self.assertGreaterEqual(len(ring),4)
+                self.assertEqual(ring[0],ring[-1])
+                for lon,lat in ring:
+                    self.assertTrue(isfinite(lon) and isfinite(lat))
+                    self.assertTrue(-180<=lon<=180 and -59<=lat<=86)
+        with patch("radio_arcade.games.world_conquest.randbits",return_value=42):
+            state=self.game.new_state(self.players)
+        view=self.game.view_model(state,self.players)
+        self.assertEqual(sum(len(r["polygons"]) for r in view["regions"]),
+                         sum(len(parts) for parts in shapes))
+        self.assertEqual(len(self.game.encode_state(state)),53)
 
     def test_initial_sizes_and_exact_roundtrips(self):
         for n in range(2, 7):

@@ -1001,19 +1001,71 @@ body { min-width: 320px; min-height: 100svh; overflow-x: hidden; font-size: 14px
 @media(max-width:420px){.poker-seat{min-width:0;flex:1 1 100%}.poker-card{width:clamp(43px,16vw,62px);height:clamp(70px,25vw,94px)}}
 
 
-/* World Conquest: local schematic GeoJSON map, interactive but no RF geometry. */
-.world-layout {display:grid;grid-template-columns:minmax(380px,2fr) minmax(230px,1fr);gap:16px;align-items:start}
-.world-map-wrap {background:#0b1b2a;border:1px solid #345064;border-radius:14px;overflow:hidden}
-.world-map {width:100%;height:auto;display:block}
-.world-map polygon[role="button"],.world-army-badge {cursor:pointer;outline:none}
-.world-map polygon[role="button"]:focus,.world-map polygon[role="button"]:hover {stroke:#fff;stroke-width:2.5}
-.world-army-badge:focus circle,.world-army-badge:hover circle {stroke:#fff;stroke-width:2.5}
-.world-controls {background:#121e2e;border:1px solid #2b4659;border-radius:12px;padding:14px;min-height:300px}
-.world-controls h3 {font-size:12px;letter-spacing:.09em;text-transform:uppercase;margin:12px 0 6px;color:#a5e3d8}
-.world-controls p {font-size:12px;line-height:1.4;margin:6px 0 10px}
-.world-controls button {margin:3px 4px 3px 0}
-.world-legend {display:flex;flex-wrap:wrap;gap:6px 16px;padding:12px}
-.world-score {font-size:12px;white-space:nowrap}.world-swatch {display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
-.world-select,.world-count {color:var(--text);background:#1b2c40;border:1px solid #44647e;border-radius:6px;padding:7px}
-.world-count {width:90px}
-@media(max-width:850px){.world-layout{grid-template-columns:1fr}.world-controls{min-height:0}}
+/* World Conquest: cartographic felt-board style with accessible radio controls. */
+.world-layout{display:grid;grid-template-columns:minmax(0,2.1fr) minmax(235px,.9fr);gap:13px;align-items:start;min-width:0}
+.world-map-wrap{min-width:0;background:radial-gradient(ellipse at 53% 32%,#183e52,#092437 74%);
+  border:2px solid #926d43;border-radius:16px;overflow:hidden;box-shadow:0 12px 32px #0004}
+.world-map{width:100%;height:auto;display:block}
+.world-map-tools{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:7px 10px 5px;
+  background:rgba(5,29,40,.62);border-top:1px solid #365569}
+.world-map-tool{display:grid;place-items:center;background:#284b5c;color:#f7e9c5;
+  border:1px solid #66818a;border-radius:6px;min-width:27px;min-height:26px;
+  padding:2px 6px;font-size:12px;font-weight:900;cursor:pointer}
+.world-map-tool:disabled{opacity:.38;cursor:not-allowed}
+.world-map-tool:hover:not(:disabled),.world-map-tool:focus{background:#526d6a;color:#ffe2a0}
+.world-map-scale{font-size:9px;color:#a0c7c5;letter-spacing:.05em;margin-left:auto}
+.world-territory{cursor:pointer;outline:none}
+.world-territory polygon{transition:fill-opacity .13s,stroke .13s}
+.world-territory:is(:hover,:focus) polygon{stroke:#ffe5aa;stroke-width:2.5;fill-opacity:.98}
+.world-territory.is-adjacent polygon{stroke:#8bdaea;stroke-dasharray:4 3}
+.world-territory.is-selected polygon{stroke:#fff1c2;stroke-width:2.7;stroke-dasharray:none}
+.world-army-badge{cursor:pointer;outline:none}
+.world-army-badge:is(:focus,:hover) circle{stroke:#ffe5aa;stroke-width:3}
+.world-controls{min-width:0;position:sticky;top:8px;align-self:start;box-sizing:border-box;
+  background:linear-gradient(155deg,#1e3542,#112734 85%);border:2px solid #6f715f;
+  border-radius:15px;padding:clamp(10px,2vw,15px);box-shadow:0 8px 24px #0003}
+.world-control-head{text-align:left;padding-bottom:10px;border-bottom:1px solid #567076}
+.world-control-eyebrow{color:#e6cb87!important;font-size:10px!important;letter-spacing:.15em!important;
+  font-weight:900;margin:0!important}
+.world-controls h3.world-phase-heading{font-size:clamp(15px,2vw,19px);letter-spacing:.04em;
+  text-transform:uppercase;margin:7px 0 5px;color:#f4ead0}
+.world-turn-meta{color:#bfd9d5;font-size:12px;margin:2px 0!important}
+.world-actions-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px;margin:12px 0 8px}
+.world-actions-grid .world-command{min-width:0;margin:0;min-height:38px;
+  font-size:11px;line-height:1.25;padding:7px 8px;white-space:normal;text-align:center;
+  border-radius:9px;font-weight:800}
+.world-actions-grid .world-command.primary{background:#e9c778;color:#1a332d;
+  border:1px solid #fff0c7;box-shadow:0 2px 0 #684f30}
+.world-actions-grid .world-command.secondary{background:#264559;color:#f5f4e4;border:1px solid #4d7885}
+.world-actions-grid .world-command:disabled{opacity:.42;cursor:not-allowed;box-shadow:none}
+.world-actions-grid .world-command:hover:not(:disabled){filter:brightness(1.14)}
+.world-actions-grid .world-dice-label{color:#d3e8df;font-size:10px;font-weight:800;
+  display:flex;flex-direction:column;gap:5px;align-items:start;justify-content:center}
+.world-select,.world-count{box-sizing:border-box;width:100%;min-width:0;color:#f1f6ef;
+  background:#0c2738;border:1px solid #75999a;border-radius:7px;padding:7px 9px;font-size:12px}
+.world-action-help{color:#bfd1cd;font-size:11px;line-height:1.45;margin:7px 0 5px}
+.world-allocation-meter{margin-top:12px;color:#f8e7b2;font-size:11px;letter-spacing:.07em}
+.world-meter-track{height:7px;overflow:hidden;background:#365364;border-radius:8px;margin-top:5px}
+.world-meter-fill{display:block;height:100%;background:linear-gradient(90deg,#b59e57,#f5d98c);border-radius:8px}
+.world-details{margin-top:11px;padding:8px 9px;border:1px solid #486671;border-radius:10px;
+  color:#e0efdf;font-size:11px;background:#0c283544}
+.world-details summary{cursor:pointer;font-weight:800;color:#ffe6b0}
+.world-details p{margin:8px 0 2px;line-height:1.45}
+.world-hint{font-size:11px;color:#9fbfbb;margin:8px 0}
+.world-legend-title{font-size:10px;color:#e5c88f;padding:9px 10px 0;font-weight:900;letter-spacing:.12em}
+.world-legend{display:flex;flex-wrap:wrap;gap:5px 14px;padding:8px 10px 11px}
+.world-score{font-size:11px;color:#d6e9e5;white-space:normal}
+.world-swatch{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
+@media(max-width:1050px){
+  .world-layout{grid-template-columns:minmax(0,1fr)}
+  .world-controls{order:-1;position:relative;top:0}
+  .world-actions-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:430px){
+  .world-layout{gap:8px}
+  .world-controls{padding:9px;border-radius:10px}
+  .world-actions-grid .world-command{min-height:42px;padding:6px;font-size:11px}
+  .world-map-wrap{border-radius:9px}
+  .world-score{font-size:10px}
+}

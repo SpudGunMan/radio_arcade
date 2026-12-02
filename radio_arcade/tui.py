@@ -309,6 +309,15 @@ class ArcadeTUI(App):
     .word-board { color:#e4edf5; text-style:bold; width:64; height:16; margin:0 0 1 0; }
     .word-board:hover { background:#182b39; }
     .word-meta { color:#7ce0c9; height:auto; margin:0 0 1 0; }
+    .world-tui-title { color:#ffe3a1; text-style:bold; text-align:center; height:2; }
+    .world-tui-phase { color:#a7ddcd; text-style:bold; text-align:center; height:2; }
+    .world-tui-summary { color:#f3de9d; text-style:bold; margin:1 0; height:auto; }
+    .world-tui-muted { color:#b3c9cf; height:auto; margin:0 0 1 0; }
+    .world-tui-footer { color:#86dfbb; text-style:bold; margin:1 0; height:auto; }
+    .world-selector { min-height:3; margin:0 1 1 1; }
+    .world-tui-actions { align:center middle; height:4; }
+    .world-tui-actions Button { width:1fr; min-width:10; height:3; margin:0 1; text-style:bold; }
+    .world-tui-actions Select,.world-tui-actions Input { width:1fr; min-width:10; margin:0 1; }
     .poker-eyebrow { color:#f4d38e; text-style:bold; text-align:center; height:1; }
     .poker-title { color:#ffe7b0; text-style:bold; text-align:center; height:2; }
     .poker-seat { color:#fff0d0; text-style:bold; text-align:center; margin-top:1; }
@@ -437,6 +446,7 @@ class ArcadeTUI(App):
         self._forfeit_confirm_id = None
         self._battleship_drafts = {}
         self._poker_discards = {}
+        self._world_tui_plan = {}
         self._battleship_vertical = False
         self._delete_confirm_id: str | None = None
         self._action_lock = threading.Lock()
@@ -833,6 +843,8 @@ class ArcadeTUI(App):
                         await board.mount(Static("Your hand: "+rank,classes="poker-meta"))
                 else:
                     await board.mount(Static("No betting, no stakes. Just cards and bragging rights.",classes="poker-meta"))
+            elif state["kind"] == "world-conquest":
+                await self._show_world_conquest_board(board,session,state,sid)
             elif state["kind"] == "grid":
                 for y in range(state["height"]):
                     cells = []
@@ -1523,6 +1535,190 @@ class ArcadeTUI(App):
     def _word_pass(self):
         if self.engine and self.selected_id:
             self._run_action(partial(self.engine.legal_action, self.selected_id, b"\x01"))
+
+    async def _show_world_conquest_board(self,board,session,view,sid):
+        """Keyboard-first territory orders, with no map or RF drafts sent."""
+        key=(sid,session["revision"])
+        plan=self._world_tui_plan.get(sid)
+        if not plan or plan["key"]!=key:
+            plan={"key":key,"selected":None,"source":None,"target":None,"alloc":{}}
+            self._world_tui_plan[sid]=plan
+        regions=view["regions"]
+        seat=view["turn_seat"]
+        phase=view["phase"]
+        can=(session["status"]=="active" and session["current_player"]==self.settings.callsign
+             and not self.settings.observer_mode and not session.get("pending_action")
+             and not session.get("resync_pending")
+             and (self.settings.transport=="practice" or self.settings.tx_enabled))
+        await board.mount(Static("♟  WORLD CONQUEST   ·   COMMAND DESK",classes="world-tui-title"))
+        await board.mount(Static(
+            f"ROUND {view['round']}   ·   {phase.upper()}   ·   {view['turn']} TO PLAY",
+            classes="world-tui-phase"))
+        if phase=="reinforce":
+            owned=[r for r in regions if r["owner"]==seat]
+            if plan["selected"] not in [r["id"] for r in owned]:
+                plan["selected"]=owned[0]["id"] if owned else None
+            if owned:
+                await board.mount(Select(((f"{r['name']}  ·  {r['armies']} armies",r["id"])
+                    for r in owned),value=plan["selected"],allow_blank=False,
+                    id="world-region",classes="world-selector"))
+            spent=sum(plan["alloc"].values())
+            await board.mount(Static(
+                f"✦  {spent} / {view['remaining']} REINFORCEMENTS PLACED",
+                classes="world-tui-summary"))
+            selected=plan["selected"]
+            await board.mount(Horizontal(
+                Button("↗ Commit armies",id="world-commit",classes="world-action",
+                       variant="success",disabled=not can or spent!=view["remaining"]),
+                Button("＋ All remaining",id="world-add-rest",classes="world-action",
+                       disabled=not can or spent>=view["remaining"] or selected is None),
+                classes="world-tui-actions"))
+            await board.mount(Horizontal(
+                Button("＋ 1 army",id="world-add-one",classes="world-action",
+                       disabled=not can or spent>=view["remaining"] or selected is None),
+                Button("− 1 army",id="world-remove-one",classes="world-action",
+                       disabled=not can or not plan["alloc"].get(selected)),
+                Button("Clear",id="world-clear",classes="world-action",
+                       disabled=not can or not spent),classes="world-tui-actions"))
+            if plan["alloc"]:
+                await board.mount(Static("Staged locally · "+", ".join(
+                    regions[t]["name"]+" +"+str(n) for t,n in sorted(plan["alloc"].items())),
+                    classes="world-tui-muted"))
+        elif phase in ("attack","fortify"):
+            sources=[r for r in regions if r["owner"]==seat and r["armies"]>1]
+            if plan["source"] not in [r["id"] for r in sources]:
+                plan["source"]=sources[0]["id"] if sources else None
+                plan["target"]=None
+            source=plan["source"]
+            if sources:
+                await board.mount(Select(((f"FROM  {r['name']} · {r['armies']} armies",r["id"])
+                    for r in sources),value=source,allow_blank=False,
+                    id="world-source",classes="world-selector"))
+            if phase=="attack":
+                destinations=([regions[i] for i in regions[source]["neighbors"]
+                               if regions[i]["owner"]!=seat] if source is not None else [])
+            else:
+                connected={source} if source is not None else set()
+                frontier=list(connected)
+                while frontier:
+                    from_id=frontier.pop()
+                    for i in regions[from_id]["neighbors"]:
+                        if i not in connected and regions[i]["owner"]==seat:
+                            connected.add(i);frontier.append(i)
+                destinations=[regions[i] for i in sorted(connected) if i!=source]
+            if plan["target"] not in [r["id"] for r in destinations]:
+                plan["target"]=destinations[0]["id"] if destinations else None
+            if destinations:
+                await board.mount(Select(((f"TO  {r['name']} · {r['armies']} armies",r["id"])
+                    for r in destinations),value=plan["target"],allow_blank=False,
+                    id="world-target",classes="world-selector"))
+            else:
+                await board.mount(Static("No eligible neighboring territory. You can end this phase.",
+                                         classes="world-tui-muted"))
+            ready=can and source is not None and plan["target"] is not None
+            if phase=="attack":
+                await board.mount(Horizontal(
+                    Select(((f"{count} dice",count) for count in (1,2,3)),value=3,
+                           allow_blank=False,id="world-dice"),
+                    Button("⚔ Attack border ↗",id="world-attack",variant="success",
+                           classes="world-action",disabled=not ready),
+                    Button("End attacks ↗",id="world-attack-end",classes="world-action",
+                           disabled=not can),classes="world-tui-actions"))
+            else:
+                await board.mount(Horizontal(
+                    Input("1",placeholder="Armies to move",id="world-count"),
+                    Button("♟ Fortify ↗",id="world-fortify",classes="world-action",
+                           variant="success",disabled=not ready),
+                    Button("End turn ↗",id="world-turn-end",classes="world-action",
+                           disabled=not can),classes="world-tui-actions"))
+        else:
+            await board.mount(Static("🏆  "+str(view.get("winner"))+" CONQUERS THE WORLD!",
+                                     classes="world-tui-title"))
+        region_id=(plan["selected"] if phase=="reinforce" else plan["target"])
+        if region_id is not None:
+            region=regions[region_id]
+            owner="Neutral" if region["owner"]==6 else view["scores"][region["owner"]]["name"]
+            await board.mount(Static(
+                f"◎  {region['name']}   ·   {owner}   ·   {region['armies']} armies",
+                classes="world-tui-summary"))
+            await board.mount(Static(
+                "BORDERS  ·  "+", ".join(regions[i]["name"] for i in region["neighbors"]),
+                classes="world-tui-muted"))
+        await board.mount(Static(
+            "NO RF FOR SELECTIONS  ·  THE ↗ ACTION SENDS ONE GAME MOVE",
+            classes="world-tui-footer"))
+        for score in view["scores"]:
+            await board.mount(Static(
+                f"▤  {score['name']}   ·   {score['regions']} territories   ·   {score['armies']} armies",
+                classes="world-tui-muted"))
+
+    @on(Select.Changed, ".world-selector")
+    async def _world_tui_select(self,event):
+        sid=self.selected_id
+        if not sid or sid not in self._world_tui_plan or event.value==Select.BLANK:
+            return
+        plan=self._world_tui_plan[sid]
+        val=int(event.value)
+        field={"world-region":"selected","world-source":"source","world-target":"target"}.get(event.select.id)
+        if field is None or plan[field]==val:
+            return
+        plan[field]=val
+        if field=="source":
+            plan["target"]=None
+        self._board_signature=None
+        await self._show_session(sid)
+
+    @on(Button.Pressed, ".world-action")
+    async def _world_tui_action(self,event):
+        sid=self.selected_id
+        if not sid or not self.engine:
+            return
+        row=self.engine.session(sid)
+        plan=self._world_tui_plan.get(sid)
+        if not plan or row["revision"]!=plan["key"][1] or row["current_player"]!=self.settings.callsign:
+            return
+        view=row["view"]
+        cmd=event.button.id.removeprefix("world-")
+        regions=view["regions"]
+        spent=sum(plan["alloc"].values())
+        selected=plan["selected"]
+        if cmd in ("add-one","add-rest","remove-one","clear"):
+            if cmd=="clear":
+                plan["alloc"].clear()
+            elif selected is not None and regions[selected]["owner"]==view["turn_seat"]:
+                before=plan["alloc"].get(selected,0)
+                delta=(1 if cmd=="add-one" else
+                       view["remaining"]-spent if cmd=="add-rest" else -1)
+                if 0<=before+delta and 0<=spent+delta<=view["remaining"]:
+                    if before+delta:plan["alloc"][selected]=before+delta
+                    else:plan["alloc"].pop(selected,None)
+            self._board_signature=None
+            await self._show_session(sid)
+            return
+        action=None
+        if cmd=="commit" and spent==view["remaining"] and plan["alloc"]:
+            pairs=sorted(plan["alloc"].items())
+            action=(bytes((0x10,pairs[0][0])) if len(pairs)==1
+                    else bytes((0x11,)+tuple(v for pair in pairs for v in pair)))
+        elif cmd=="attack-end" and view["phase"]=="attack":
+            action=bytes((0x30,))
+        elif cmd=="turn-end" and view["phase"]=="fortify":
+            action=bytes((0x41,))
+        elif cmd=="attack" and view["phase"]=="attack":
+            src,dst=plan["source"],plan["target"]
+            if src is not None and dst is not None and dst in regions[src]["neighbors"]:
+                dice=int(self.query_one("#world-dice",Select).value)
+                action=bytes((0x20,src,dst,dice,0))
+        elif cmd=="fortify" and view["phase"]=="fortify":
+            src,dst=plan["source"],plan["target"]
+            try:qty=int(self.query_one("#world-count",Input).value)
+            except (ValueError,TypeError):qty=0
+            if src is not None and dst is not None and 1<=qty<=255:
+                action=bytes((0x40,src,dst,qty))
+        if action is not None:
+            # As in every other frontend, selection and drafting are local.
+            # Only the actual action passes through the normal game queue.
+            self._run_action(partial(self.engine.legal_action,sid,action))
 
     @on(Button.Pressed, ".poker-card")
     async def _poker_toggle(self,event):

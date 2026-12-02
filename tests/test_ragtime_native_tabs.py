@@ -112,6 +112,106 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(self.aa.engine.session(sid)["status"], "active")
         self.assertEqual(self.ab.engine.session(sid)["status"], "active")
 
+    def test_world_conquest_commands_stay_onscreen_at_small_sizes(self):
+        sid=self._invite("world-conquest")
+        self._accept(sid)
+        tab="game:"+sid
+        for width,height in ((320,295),(360,360),(460,440),(760,600)):
+            with self.subTest(width=width,height=height):
+                ops=self.a.paint(tab,width=width,height=height)
+                texts=[op[3] for op in ops if op[0]=="text"]
+                self.assertTrue(any("COMMIT" in text for text in texts))
+                self.assertTrue(any("ALL LEFT" in text for text in texts))
+                self.assertTrue(any(("NEXT OWNED" if height<425 or width<420 else "CLEAR")
+                                    in text for text in texts))
+                self.assertEqual(self.aa.tabs.hitboxes[tab]["kind"],"world-conquest")
+                self.assertFalse(self.a.errors)
+                # All command rectangles, including the ones requiring a
+                # selection, are placed inside the viewport by the layout.
+                command_rects=[
+                    op for op in ops if op[0]=="rect" and
+                    145<=op[2]<=235 and op[1]>=15
+                ]
+                self.assertTrue(command_rects)
+                for op in command_rects:
+                    self.assertLessEqual(op[2]+op[4],height+1)
+                if width>=460 and height>=440:
+                    self.assertGreater(len(self.aa.tabs.hitboxes[tab]["polygons"]),42)
+                    self.assertTrue(any(op[0]=="polygon" for op in ops))
+        # Phase transitions cannot push critical controls below the map.
+        fresh=self.aa.engine.session(sid)
+        territory=next(r for r in fresh["view"]["regions"]
+                       if r["owner"]==fresh["view"]["turn_seat"])
+        self.aa.engine.legal_action(sid,bytes((0x10,territory["id"])))
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.engine.session(sid)["view"]["phase"],"attack")
+        for phase,marker in (("attack","END ATTACKS"),("fortify","END TURN")):
+            self.assertEqual(self.aa.engine.session(sid)["view"]["phase"],phase)
+            for width,height in ((320,295),(430,380),(760,600)):
+                ops=self.a.paint(tab,width=width,height=height)
+                self.assertTrue(any(marker in op[3] for op in ops if op[0]=="text"))
+                self.assertTrue(all(0<=y and y+h<=height for x,y,w,h,_ in
+                                    self.aa.tabs.hitboxes[tab]["controls"]))
+                self.assertFalse(self.a.errors)
+            if phase=="attack":
+                self.aa.engine.legal_action(sid,bytes((0x30,)))
+                pump(self.a,self.b)
+
+    def test_world_conquest_tiny_tab_can_play_without_visible_map(self):
+        sid=self._invite("world-conquest")
+        self._accept(sid)
+        tab="game:"+sid
+        def click(command):
+            self.a.paint(tab,width=320,height=295)
+            hit=self.aa.tabs.hitboxes[tab]
+            rect=next((entry for entry in hit["controls"] if entry[4]==command),None)
+            self.assertIsNotNone(rect,(command,hit["controls"]))
+            x,y,w,h,_=rect
+            self.assertLess(y+h,295)
+            self.a.pointer(tab,"down",x+w/2,y+h/2)
+            self.a.pointer(tab,"up",x+w/2,y+h/2)
+            pump(self.a,self.b)
+
+        self.a.paint(tab,width=320,height=295)
+        self.assertFalse(self.aa.tabs.hitboxes[tab]["polygons"])
+        click("next-owned")
+        selected=self.aa.tabs.world_plan[tab]["selected"]
+        self.assertIsNotNone(selected)
+        self.assertEqual(self.aa.engine.session(sid)["revision"],0)
+        click("add-rest")
+        click("commit")
+        self.assertEqual(self.aa.engine.session(sid)["view"]["phase"],"attack")
+        self.assertEqual(self.ab.engine.session(sid)["revision"],1)
+
+        # Cycling selects a valid attacker/adjacent enemy even if the
+        # mini-map is too small to click.
+        click("next-source")
+        row=self.aa.engine.session(sid)
+        view=row["view"]
+        for _ in range(42):
+            source=self.aa.tabs.world_plan[tab]["source"]
+            if source is not None and any(
+                view["regions"][i]["owner"]!=view["turn_seat"]
+                for i in view["regions"][source]["neighbors"]):
+                break
+            click("next-source")
+        self.assertIsNotNone(source)
+        click("next-target")
+        target=self.aa.tabs.world_plan[tab]["target"]
+        self.assertIn(target,view["regions"][source]["neighbors"])
+        self.assertNotEqual(view["regions"][source]["owner"],view["regions"][target]["owner"])
+        self.assertEqual(self.aa.engine.session(sid)["revision"],1)
+        # Advance rather than resolve a possibly long attack in this test.
+        click("attack-end")
+        self.assertEqual(self.aa.engine.session(sid)["view"]["phase"],"fortify")
+        self.assertEqual(self.ab.engine.session(sid)["revision"],2)
+        click("next-source")
+        self.assertIsNotNone(self.aa.tabs.world_plan[tab]["source"])
+        click("turn-end")
+        self.assertEqual(self.aa.engine.session(sid)["revision"],3)
+        self.assertEqual(self.ab.engine.session(sid)["revision"],3)
+        self.assertFalse(self.a.errors)
+
     def test_poker_native_table_hides_opponents_but_keeps_plain_protocol_cards(self):
         sid=self._invite("poker")
         self._accept(sid)

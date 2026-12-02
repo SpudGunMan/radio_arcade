@@ -9,7 +9,7 @@ from copy import deepcopy
 from random import Random
 from secrets import randbits
 
-from .world_geo import TERRITORIES, CONTINENTS, region_polygons
+from .world_geo import TERRITORIES, CONTINENTS, region_polygons, region_polygon_parts
 
 VERSION = 1
 NEUTRAL = 6
@@ -80,7 +80,7 @@ class WorldConquestGame:
     name = "World Conquest"
     min_players = 2
     max_players = 6
-    ui_clients = ("desktop", "web")
+    ui_clients = ("desktop", "tui", "web")
 
     @staticmethod
     def _check_roster(players):
@@ -298,7 +298,8 @@ class WorldConquestGame:
         regions = [{"id": i, "name": t.name, "continent": t.continent, "lon": t.lon,
                     "lat": t.lat, "owner": owner[i], "armies": armies[i],
                     "neighbors": list(t.adjacent),
-                    "polygon": region_polygons()[i]} for i,t in enumerate(TERRITORIES)]
+                    "polygon": region_polygons()[i],
+                    "polygons": region_polygon_parts()[i]} for i,t in enumerate(TERRITORIES)]
         scores=[{"name":p,"regions":owner.count(i),"armies":sum(a for o,a in zip(owner,armies) if o==i)}
                 for i,p in enumerate(players)]
         return {"kind":"world-conquest","title":self.name, "phase":state["phase"],

@@ -2514,104 +2514,157 @@ class NativeArcadeTabs:
             )
 
     def _paint_world_conquest(self, canvas, row, tab):
-        """Native canvas map. Polygons supplied by bundled local geography."""
-        view = row["view"]
-        key = (row["id"], row.get("revision"))
-        plan = self.world_plan.get(tab)
-        if not plan or plan["key"] != key:
-            plan = {"key":key, "selected":None, "source":None, "target":None, "alloc":{}}
-            self.world_plan[tab] = plan
-        colors = ("#168d79","#b68039","#8867c0","#bf6673","#3f90bb","#baa151","#45596b")
-        top = 143
-        scale = min((canvas.width-24)/900,max(0,canvas.height-245)/355)
-        x0 = (canvas.width-900*scale)/2
-        y0 = top
-        def project(point):
-            lon,lat = point
-            return (x0+(lon+180)*2.5*scale, y0+(86-lat)*2.4*scale)
-        polygons=[]
-        if scale < .18:
-            self.hitboxes.pop(tab,None)
-            canvas.text_colour(ARCADE["muted"])
-            canvas.text(25,165,"Expand the table to view the strategy map.")
-            return
-        canvas.brush("#0b2234");canvas.pen(None)
-        canvas.rect(12,134,canvas.width-24,355*scale+15,radius=8)
-        for r in view["regions"]:
-            pts=[project(p) for p in r["polygon"]]
-            polygons.append((r["id"],pts))
-            selected = r["id"] in (plan["selected"],plan["source"],plan["target"])
-            canvas.pen("#f3f7fa" if selected else "#0e2c3e",2 if selected else 1)
-            canvas.brush(colors[r["owner"]]);canvas.polygon(pts)
-        for r in view["regions"]:
-            x,y=project((r["lon"],r["lat"]))
-            selected=r["id"] in (plan["selected"],plan["source"],plan["target"])
-            radius=max(5,min(10,12*scale))
-            canvas.pen("#f5ffff" if selected else colors[r["owner"]],1.4)
-            canvas.brush("#152436")
-            canvas.circle(x,y,radius)
-            canvas.font(max(8,int(radius)),bold=True)
-            canvas.text_colour("#ffffff")
-            canvas.text(x,y,str(r["armies"]),anchor="c")
-        bottom=y0+355*scale+12
-        canvas.font(12)
-        canvas.text_colour(ARCADE["text"])
-        selected=plan["selected"]
-        if selected is not None:
-            r=view["regions"][selected]
-            who="Neutral" if r["owner"]==6 else view["scores"][r["owner"]]["name"]
-            canvas.text(20,bottom,("%s · %s · %d armies" % (r["name"],who,r["armies"]))[:100])
-        else:
-            canvas.text(20,bottom,"Select a region on the map.")
-        canvas.text_colour(ARCADE["muted"])
-        canvas.text(20,bottom+21,
-                    "Round %d · %s · %s" % (view["round"],view["turn"],view["phase"].title()))
-        controls=[]
-        y=bottom+50
-        def control(name,label):
-            # Wrap controls as needed; labels fit native tabs.
-            count=len(controls)
-            cols=3 if canvas.width>=510 else 2
-            w=(canvas.width-40)/cols
-            x=20+(count%cols)*w
-            cy=y+(count//cols)*37
-            canvas.brush("#24394e");canvas.pen("#54687e",1)
-            canvas.rect(x+2,cy,w-4,31,radius=5)
-            canvas.font(11,bold=True);canvas.text_colour("#f4f8fb")
-            canvas.text(x+w/2,cy+16,label[:25],anchor="c")
-            controls.append((x,cy,w,34,name))
+        """Coastal map with a command desk *above* the map, even on small tabs.
+
+        Geometry is local-only; all hitboxes remain in canvas coordinates.
+        The primary RF actions never depend on available map height.
+        """
+        view=row["view"]
+        key=(row["id"],row.get("revision"))
+        plan=self.world_plan.get(tab)
+        if not plan or plan["key"]!=key:
+            plan={"key":key,"selected":None,"source":None,"target":None,"alloc":{}}
+            self.world_plan[tab]=plan
+        w,h=canvas.width,canvas.height
+        colors=("#168d79","#b68039","#8867c0","#bf6673","#3f90bb","#baa151","#45596b")
         phase=view["phase"]
+        active=(row.get("status")=="active" and row.get("current_player")==self.plugin.call
+                and not row.get("pending_action") and not row.get("resync_pending")
+                and not view.get("finished"))
+        selected=plan["selected"]
+        reg=view["regions"][selected] if selected is not None else None
+        seat=view["turn_seat"]
+        own=reg is not None and reg["owner"]==seat
+        spent=sum(plan["alloc"].values())
+        compact_pick=h<425 or w<420
+        # The command row is prioritized over the map: no below-fold RF buttons.
+        # When there is too little room to draw a clickable map, territory
+        # cycling makes every phase fully playable without enlarging the tab.
         if phase=="reinforce":
-            spent=sum(plan["alloc"].values())
-            canvas.text_colour(ARCADE["mint"])
-            canvas.text(20,bottom+39,"Allocated %d / %d" % (spent,view["remaining"]))
-            if selected is not None and view["regions"][selected]["owner"]==view["turn_seat"]:
-                control("add-one","+1 ARMIES")
-                control("add-rest","+ALL LEFT")
-                if plan["alloc"].get(selected):
-                    control("remove-one","−1 ARMIES")
-            if spent:
-                control("clear","CLEAR DRAFT")
-            if spent == view["remaining"]:
-                control("commit","COMMIT REINFORCE")
+            commands=[
+                ("commit","↗ COMMIT",spent==view["remaining"]),
+                ("add-rest","＋ ALL LEFT",own and spent<view["remaining"]),
+                ("add-one","＋ ONE",own and spent<view["remaining"]),
+                ("remove-one","− ONE",own and bool(plan["alloc"].get(selected))),
+                (("next-owned" if compact_pick else "clear"),
+                 ("NEXT OWNED ▶" if compact_pick else "CLEAR"),
+                 (any(r["owner"]==seat for r in view["regions"]) if compact_pick else spent>0))]
         elif phase=="attack":
-            control("attack","ATTACK · 3 DICE")
-            control("attack-end","END ATTACKS")
-            if plan["source"] is not None:
-                canvas.text_colour(ARCADE["mint"])
-                canvas.text(canvas.width-20,bottom+20,
-                            "From "+view["regions"][plan["source"]]["name"][:22],anchor="ne")
-            if plan["target"] is not None:
-                canvas.text(canvas.width-20,bottom+38,
-                            "To "+view["regions"][plan["target"]]["name"][:22],anchor="ne")
+            ready=plan["source"] is not None and plan["target"] is not None and (
+                plan["target"] in view["regions"][plan["source"]]["neighbors"])
+            commands=[("attack","⚔ ATTACK ↗",bool(ready)),("attack-end","END ATTACKS ↗",True)]
+            if compact_pick:
+                sources=[r for r in view["regions"] if r["owner"]==seat and r["armies"]>1]
+                choices=([] if plan["source"] is None else [
+                    t for t in view["regions"][plan["source"]]["neighbors"]
+                    if view["regions"][t]["owner"]!=seat])
+                commands.extend((("next-source","NEXT FROM ▶",bool(sources)),
+                                 ("next-target","NEXT ENEMY ▶",bool(choices))))
         elif phase=="fortify":
-            control("move-one","MOVE 1")
-            control("move-max","MOVE MAX")
-            control("turn-end","END TURN")
-        if view["finished"]:
-            canvas.text_colour(ARCADE["mint"])
-            canvas.text(20,bottom+44,"Winner: "+str(view["winner"]))
-        self.hitboxes[tab] = {
+            ready=plan["source"] is not None and plan["target"] is not None and (
+                plan["source"]!=plan["target"])
+            commands=[("move-one","♟ MOVE 1 ↗",bool(ready)),
+                      ("move-max","MOVE MAX ↗",bool(ready)),("turn-end","END TURN ↗",True)]
+            if compact_pick:
+                sources=[r for r in view["regions"] if r["owner"]==seat and r["armies"]>1]
+                commands.extend((("next-source","NEXT FROM ▶",bool(sources)),
+                                 ("next-friendly","NEXT ALLY ▶",plan["source"] is not None)))
+        else:
+            commands=[]
+        cols=3 if w>=500 else 2
+        rows=(len(commands)+cols-1)//cols
+        cmd_y=147
+        cmd_w=max(65,(w-42-(cols-1)*7)/cols)
+        cmd_h=32
+        controls=[]
+        canvas.brush("#183746");canvas.pen("#7d7357",1)
+        canvas.rect(12,131,max(90,w-24),max(48,rows*39+34),radius=10)
+        canvas.font(11,bold=True);canvas.text_colour("#f4d58d")
+        headline={"reinforce":"✦  MUSTER ARMIES","attack":"⚔  BATTLE ORDERS",
+                  "fortify":"♟  REDEPLOY","finished":"🏆  VICTORY"}
+        canvas.text(24,135,headline.get(phase,"WORLD CONQUEST"))
+        if phase=="reinforce":
+            canvas.text_colour("#d3e4db")
+            canvas.text(max(150,w-25),135,"%d / %d PLACED"%(spent,view["remaining"]),anchor="ne")
+        for i,(action,label,allowed) in enumerate(commands):
+            x=20+(i%cols)*(cmd_w+7)
+            y=cmd_y+(i//cols)*39
+            enabled=active and allowed
+            primary=i==0
+            canvas.brush("#e9c67c" if enabled and primary else
+                         "#294d5d" if enabled else "#263643")
+            canvas.pen("#ffefbd" if enabled and primary else "#587e83" if enabled else "#425361",1)
+            canvas.rect(x,y,cmd_w,cmd_h,radius=7)
+            canvas.font(10 if w<410 else 11,bold=True)
+            canvas.text_colour("#203b35" if enabled and primary else
+                               "#f2eadb" if enabled else "#758993")
+            canvas.text(x+cmd_w/2,y+cmd_h/2,_arcade_fit(label,cmd_w-10,11,bold=True),anchor="c")
+            if enabled:
+                controls.append((x,y,cmd_w,cmd_h,action))
+        if compact_pick and phase in ("reinforce","attack","fortify"):
+            summary_y=131+max(48,rows*39+34)-15
+            source_id=plan["source"];target_id=plan["target"]
+            selected_name=(reg["name"] if reg is not None else "CHOOSE A REGION")
+            detail=(selected_name if phase=="reinforce" else
+                    ("FROM "+view["regions"][source_id]["name"] if source_id is not None
+                     else "PICK A SOURCE")+
+                    (" → "+view["regions"][target_id]["name"] if target_id is not None
+                     else " → PICK DESTINATION"))
+            canvas.font(10,bold=True);canvas.text_colour("#f6e8c1")
+            canvas.text(22,summary_y,_arcade_fit(detail,max(110,w-46),10,bold=True))
+        map_top=131+max(48,rows*39+34)+25
+        # Short tabs still get the same action strip; the map shrinks first.
+        available=max(0,h-map_top-43)
+        scale=min(max(0,w-28)/900,available/355)
+        polygons=[]
+        if scale>=.16:
+            x0=(w-900*scale)/2
+            y0=map_top
+            def project(point):
+                lon,lat=point
+                return (x0+(lon+180)*2.5*scale,y0+(86-lat)*2.4*scale)
+            canvas.brush("#0c293f");canvas.pen("#a78455",1.5)
+            canvas.rect(12,y0-8,max(90,w-24),355*scale+16,radius=8)
+            for latitude in (-30,0,30,60):
+                grid_y=project((0,latitude))[1]
+                canvas.pen("#28516a",.5)
+                canvas.line(x0,grid_y,x0+900*scale,grid_y)
+            for region in view["regions"]:
+                marked=region["id"] in (selected,plan["source"],plan["target"])
+                adjacent=(plan["source"] is not None
+                          and region["id"] in view["regions"][plan["source"]]["neighbors"])
+                canvas.pen("#f8e9bb" if marked else "#86c5d1" if adjacent else "#11354a",
+                           2 if marked else 1)
+                canvas.brush(colors[region["owner"]])
+                for ring in region.get("polygons",[region["polygon"]]):
+                    pts=[project(point) for point in ring]
+                    canvas.polygon(pts)
+                    polygons.append((region["id"],pts))
+            for region in view["regions"]:
+                x,y=project((region["lon"],region["lat"]))
+                marked=region["id"] in (selected,plan["source"],plan["target"])
+                radius=max(3.8,min(10,11*scale))
+                canvas.pen("#fff4c3" if marked else colors[region["owner"]],1.3)
+                canvas.brush("#112a37");canvas.circle(x,y,radius)
+                canvas.font(max(7,int(radius)),bold=True)
+                canvas.text_colour("#fffdf0")
+                canvas.text(x,y,str(region["armies"]),anchor="c")
+            bottom=y0+355*scale+12
+        else:
+            canvas.text_colour("#b6cfd0");canvas.font(11)
+            if h>=map_top+24:
+                canvas.text(18,h-18,"MAP HIDDEN · USE NEXT REGION CONTROLS")
+            bottom=map_top+24
+        canvas.text_colour("#f5e8c2");canvas.font(11,bold=True)
+        if reg:
+            label=reg["name"]+"  ·  "+str(reg["armies"])+" armies"
+            label+="  ·  "+("NEUTRAL" if reg["owner"]==6 else view["scores"][reg["owner"]]["name"])
+        else:
+            label="SELECT A TERRITORY TO PLAN YOUR MOVE"
+        # Keep all summary text inside the canvas (important on tiny tabs).
+        if bottom<h-13:
+            canvas.text(20,bottom,_arcade_fit(label,max(100,w-35),11,bold=True))
+        self.hitboxes[tab]={
             "kind":"world-conquest","sid":row["id"],"revision":row.get("revision"),
             "polygons":polygons,"controls":controls,
         }
@@ -2627,7 +2680,37 @@ class NativeArcadeTabs:
         spent=sum(alloc.values())
         source,target=plan["source"],plan["target"]
         r=view["regions"]
-        if action=="add-one" and selected is not None and r[selected]["owner"]==seat and spent<view["remaining"]:
+        if action in ("next-owned","next-source","next-target","next-friendly"):
+            if action=="next-owned":
+                choices=[region["id"] for region in r if region["owner"]==seat]
+                current=selected
+            elif action=="next-source":
+                choices=[region["id"] for region in r
+                         if region["owner"]==seat and region["armies"]>1]
+                current=source
+            elif action=="next-target":
+                choices=([i for i in r[source]["neighbors"] if r[i]["owner"]!=seat]
+                         if source is not None else [])
+                current=target
+            else:
+                reachable={source} if source is not None else set()
+                frontier=list(reachable)
+                while frontier:
+                    from_id=frontier.pop()
+                    for i in r[from_id]["neighbors"]:
+                        if i not in reachable and r[i]["owner"]==seat:
+                            reachable.add(i);frontier.append(i)
+                choices=sorted(i for i in reachable if i!=source)
+                current=target
+            if choices:
+                next_index=(choices.index(current)+1 if current in choices else 0)%len(choices)
+                chosen=choices[next_index]
+                if action=="next-owned":plan["selected"]=chosen
+                elif action=="next-source":
+                    plan["source"]=chosen;plan["target"]=None;plan["selected"]=chosen
+                else:
+                    plan["target"]=chosen;plan["selected"]=chosen
+        elif action=="add-one" and selected is not None and r[selected]["owner"]==seat and spent<view["remaining"]:
             alloc[selected]=alloc.get(selected,0)+1
         elif action=="add-rest" and selected is not None and r[selected]["owner"]==seat and spent<view["remaining"]:
             alloc[selected]=alloc.get(selected,0)+view["remaining"]-spent
