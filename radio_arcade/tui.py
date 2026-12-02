@@ -877,7 +877,8 @@ class ArcadeTUI(App):
                      "YOUR DRAW" if turn==mine else f"{turn} IS DRAWING")
                     +f"  ·  {poker['deck_count']} cards in the deck",classes="poker-meta"))
                 if "hand" in poker:
-                    await board.mount(Static(poker["phase"].upper()+" · "+poker["match_status"],classes="poker-meta"))
+                    await board.mount(Static(poker.get("phase_label",poker["phase"].upper())+
+                        " · "+poker["match_status"],classes="poker-meta"))
                     await board.mount(Static(poker["stack_status"],classes="poker-meta"))
                     if poker["hand_result"]:await board.mount(Static(poker["hand_result"],classes="poker-result"))
                 if poker.get("variant"):

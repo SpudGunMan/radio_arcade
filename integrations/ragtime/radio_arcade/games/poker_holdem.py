@@ -66,9 +66,12 @@ def showdown(s, winner=None, folded=False):
         s["stacks"][1] += pot - pot // 2
     else:
         s["stacks"][winner] += pot
+    # A fold ends the hand immediately: never reveal unreached streets.
+    # Called all-ins and regular river showdowns show the complete board.
+    shown = s["visible"] if folded else 5
     s.update(phase="between", last_winner=winner, last_pot=pot,
              folded=int(folded), pot=0, committed=[0, 0], checked=0,
-             turn=0, visible=5)
+             turn=0, visible=shown)
     if min(s["stacks"]) == 0 or (s["limit"] and s["hand"] >= s["limit"]):
         s["phase"] = "showdown"
         s["finished"] = True
@@ -158,7 +161,12 @@ def decode(b):
             or (phase == "prebet" and (street != 0 or visible != 0))
             or (phase == "postbet" and (street not in (1,2,3)
                                        or visible != (0,3,4,5)[street]))
-            or (phase in ("between","showdown") and (pot or ca or cb or visible != 5))
+            # Accept legacy saves which revealed all five cards on a fold;
+            # their view will mask undealt streets. New folded snapshots
+            # record the actually reached community-card count.
+            or (phase in ("between","showdown") and
+                (pot or ca or cb or (not folded and visible != 5) or
+                 (folded and visible not in (5,(0,3,4,5,5)[street]))))
             or (phase in ("prebet","postbet") and abs(ca-cb) > (a,c)[turn])
             or (phase == "between" and (min(a,c) == 0 or (limit and hand >= limit)))
             or (phase == "showdown" and min(a,c) > 0 and not (limit and hand == limit))):

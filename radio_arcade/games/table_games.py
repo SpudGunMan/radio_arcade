@@ -274,6 +274,10 @@ class PokerGame(TableGame):
         community = s.get("board", [])
         is_shared = "variant" in s
         visible = s.get("visible", 0)
+        # Older saves marked all five cards visible after any fold. Never
+        # show community cards for streets the table never reached.
+        if is_shared and s["folded"]:
+            visible = min(visible,(0,3,4,5,5)[s["street"]])
         hands=[]
         for player, hand in zip(players,s["hands"]):
             cards=[]
@@ -285,7 +289,8 @@ class PokerGame(TableGame):
             hands.append(dict(player=player,cards=cards,count=len(cards),
                               hand_name=(self.HAND_NAMES[poker_holdem.best_rank(
                                   self, hand, community[:visible], s["variant"])[0]]
-                                  if visible >= 3 else "Waiting for flop")
+                                  if visible >= 3 else
+                                  "No showdown" if s["folded"] else "Waiting for flop")
                               if is_shared else self.hand_name(hand)))
         lines=["FIVE-CARD DRAW  ·  ONE DRAW EACH  ·  BEST HAND WINS",
                "Choose up to three cards to replace, or stand pat.",
@@ -305,7 +310,14 @@ class PokerGame(TableGame):
                                       card_id=c) for c in community[:visible]]
                 data["board_count"] = visible
                 data["phase"] = s["phase"]
-                data["street"] = ("Pre-flop","Flop","Turn","River","Showdown")[min(s["street"],4)]
+                street_names = ("Pre-flop","Flop","Turn","River","Showdown")
+                if s["folded"]:
+                    data["street"] = "Folded " + street_names[min(s["street"],4)].lower()
+                elif s["phase"] in ("between","showdown"):
+                    data["street"] = ("All-in showdown" if s["street"]<4
+                                      else "Showdown")
+                else:
+                    data["street"] = street_names[min(s["street"],4)]
                 data["max_discards"] = 0
             data.update(phase=s["phase"],hand=s["hand"],limit=s["limit"],pot=s["pot"],
                         stacks=s["stacks"],last_pot=s["last_pot"],
@@ -315,6 +327,10 @@ class PokerGame(TableGame):
             data["stack_status"]=" · ".join(f"{p}: {chips} chips" for p,chips in zip(players,s["stacks"]))
             data["hand_result"]=(f"{data['last_winner']} wins {s['last_pot']} chips"
                                  if data["last_winner"] else f"Split pot · {s['last_pot']} chips") if s["last_pot"] else ""
+            if is_shared and s["folded"] and s["last_winner"]>=0:
+                data["hand_result"] += f" · {players[1-s['last_winner']]} folded"
+            data["phase_label"]=("HAND OVER" if s["phase"]=="between" else
+                                 "MATCH COMPLETE" if s["phase"]=="showdown" else s["phase"].upper())
             data["controls"]=tournament.choices(s)
             if s["phase"]!="draw": choices=data["controls"]
             lines=[data["match_status"],data["stack_status"],data["hand_result"]]

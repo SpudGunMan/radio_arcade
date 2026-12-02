@@ -55,6 +55,69 @@ class PokerVariantTests(unittest.TestCase):
                         self.assertFalse(state["finished"])
                         self.assertGreater(state["hand"],hands)
 
+    def test_preflop_twenty_chip_bet_and_fold_does_not_reveal_board(self):
+        for variant in ("holdem","omaha"):
+            state=h.initial(self.players,2026,5,variant)
+            state=self.step(state,t.BET20)
+            state=self.step(state,t.FOLD)
+            self.assertEqual(state["stacks"],[105,95])
+            self.assertEqual(state["last_pot"],30)
+            self.assertEqual(state["street"],0)
+            self.assertEqual(state["phase"],"between")
+            self.assertEqual(state["visible"],0)
+            view=self.game.view_model(state,self.players)["poker"]
+            self.assertEqual(view["board"],[])
+            self.assertEqual(view["street"],"Folded pre-flop")
+            self.assertEqual(view["phase_label"],"HAND OVER")
+            self.assertEqual(view["hand_result"],"N0AAA wins 30 chips · N0BBB folded")
+            self.assertEqual(view["hands"][0]["hand_name"],"No showdown")
+            legacy=state.copy();legacy["visible"]=5
+            restored=self.game.decode_state(self.game.encode_state(legacy))
+            self.assertEqual(restored,legacy)
+            old_view=self.game.view_model(restored,self.players)["poker"]
+            self.assertEqual(old_view["board"],[])
+            self.assertEqual(old_view["board_count"],0)
+
+    def test_flop_and_turn_are_revealed_only_after_betting(self):
+        for variant in ("holdem","omaha"):
+            for street,revealed in ((1,3),(2,4),(3,5)):
+                state=h.initial(self.players,123,5,variant)
+                for _ in range(street):
+                    state=self.step(state,t.CHECK_CALL)
+                    state=self.step(state,t.CHECK_CALL)
+                self.assertEqual(state["phase"],"postbet")
+                self.assertEqual(state["visible"],revealed)
+                self.assertEqual(len(self.game.view_model(state,self.players)["poker"]["board"]),revealed)
+                state=self.step(state,t.BET5)
+                state=self.step(state,t.FOLD)
+                self.assertEqual(state["visible"],revealed)
+                view=self.game.view_model(state,self.players)["poker"]
+                self.assertEqual(view["board_count"],revealed)
+                self.assertTrue(view["street"].startswith("Folded "))
+                self.assertIn("folded",view["hand_result"])
+
+    def test_all_in_runout_and_river_showdown_are_fully_revealed(self):
+        for variant in ("holdem","omaha"):
+            state=h.initial(self.players,991,5,variant)
+            state=self.step(state,t.ALL_IN)
+            self.assertEqual(state["visible"],0)
+            state=self.step(state,t.CHECK_CALL)
+            self.assertEqual(state["phase"],"showdown")
+            self.assertEqual(state["visible"],5)
+            view=self.game.view_model(state,self.players)["poker"]
+            self.assertEqual(view["street"],"All-in showdown")
+            self.assertEqual(view["phase_label"],"MATCH COMPLETE")
+            self.assertEqual(len(view["board"]),5)
+
+            state=h.initial(self.players,76,5,variant)
+            for _ in range(4):
+                state=self.step(state,t.CHECK_CALL)
+                state=self.step(state,t.CHECK_CALL)
+            self.assertEqual(state["phase"],"between")
+            view=self.game.view_model(state,self.players)["poker"]
+            self.assertEqual(view["street"],"Showdown")
+            self.assertEqual(len(view["board"]),5)
+
     def test_omaha_exactly_two_hole_cards(self):
         # A five-heart royal flush on the board works in Hold'em, but is
         # deliberately *not* an Omaha straight flush with only clubs in hand.
@@ -242,6 +305,43 @@ class DesktopCardPresentationTests(unittest.TestCase):
         self.assertIsNotNone(draw)
         draw.click()
         self.assertEqual(sent,[bytes([255])])
+        root.close()
+
+    def test_holdem_fold_desktop_renders_only_unreached_card_backs(self):
+        from types import SimpleNamespace
+        from PySide6.QtWidgets import QApplication,QWidget,QVBoxLayout,QLabel
+        from radio_arcade.desktop import ArcadeWindow
+        os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
+        app=QApplication.instance() or QApplication([])
+        game=PokerGame();players=("N0AAA","N0BBB")
+        def render(state):
+            root=QWidget();layout=QVBoxLayout(root);sent=[]
+            stub=SimpleNamespace(board_layout=layout,_poker_discards={},
+                                 _submit_action=sent.append,
+                                 settings=SimpleNamespace(callsign="N0AAA",
+                                     observer_mode=False,transport="practice",tx_enabled=True))
+            session=dict(id="P-FOLD",status="active",pending_action=None,
+                         resync_pending=False,current_player=None)
+            ArcadeWindow._render_poker(stub,session,game.view_model(state,players))
+            root.show();app.processEvents()
+            return root
+        state=h.initial(players,2026,5,"holdem")
+        state=game.apply_action(state,players,players[0],bytes([t.BET20]))
+        state=game.apply_action(state,players,players[1],bytes([t.FOLD]))
+        root=render(state)
+        cards=root.findChildren(QLabel,"pokerCommunityCard")
+        self.assertEqual([card.text() for card in cards],["◆"]*5)
+        labels=[label.text().upper() for label in root.findChildren(QLabel)]
+        self.assertTrue(any("FOLDED PRE-FLOP" in label for label in labels))
+        self.assertTrue(any("HAND OVER" in label for label in labels))
+        root.close()
+        state=h.initial(players,2026,5,"holdem")
+        state=game.apply_action(state,players,players[0],bytes([t.CHECK_CALL]))
+        state=game.apply_action(state,players,players[1],bytes([t.CHECK_CALL]))
+        root=render(state)
+        cards=root.findChildren(QLabel,"pokerCommunityCard")
+        self.assertEqual(len(cards),5)
+        self.assertEqual(sum(card.text()=="◆" for card in cards),2)
         root.close()
 
     def test_poker_variant_creation_dialog_and_holdem_board(self):

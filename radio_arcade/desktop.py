@@ -3381,7 +3381,7 @@ class ArcadeWindow(QMainWindow):
         meta.setObjectName("pokerMuted");meta.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(meta)
 
         if "hand" in poker:
-            meta.setText(poker["phase"].upper()+" · "+poker["match_status"])
+            meta.setText(poker.get("phase_label",poker["phase"].upper())+" · "+poker["match_status"])
             chips=QLabel(poker["stack_status"]);chips.setAlignment(Qt.AlignmentFlag.AlignCenter)
             chips.setStyleSheet("color:#ffe08a;font-weight:800;");box.addWidget(chips)
             if poker["hand_result"]:
@@ -3421,6 +3421,7 @@ class ArcadeWindow(QMainWindow):
             for position in range(5):
                 card=poker["board"][position] if position<len(poker["board"]) else None
                 label=QLabel(card["value"]+card["suit"] if card else "◆")
+                label.setObjectName("pokerCommunityCard")
                 label.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 label.setStyleSheet("background:#fffaf0;color:"+
                     ("#c73548" if card and card["color"]=="red" else "#172e32" if card else "#344f71")+

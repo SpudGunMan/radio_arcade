@@ -32,7 +32,14 @@ after the draw: check, call, fold, bet/raise 5, 10 or 20, or commit the
 effective remaining stack. Wagers are capped at the smaller available
 effective stack, so no side pots are needed. A called all-in before the
 draw still lets both players draw; no further betting is possible.
-Folds immediately settle the hand; ties split the pot. Next hand deals
+Folds immediately settle the hand **without revealing undealt community
+cards**. Folding pre-flop leaves all five board cards face-down; folding on
+the flop keeps only three face-up; later folds preserve the cards already
+revealed. A called all-in reveals all five community cards for the runout.
+The display labels these outcomes as a fold or showdown rather than leaving
+the last betting street as the apparent active phase. Existing saved hands
+from older builds are still readable, but their views mask unreached streets.
+Ties split the pot. Next hand deals
 a new public deterministic deck, alternating opening seat. The match
 ends at the selected hand limit or when a player has zero chips after
 settlement. The larger remaining stack wins; equal stacks tie. Unlimited

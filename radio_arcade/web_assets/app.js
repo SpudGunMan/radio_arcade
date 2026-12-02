@@ -2568,7 +2568,7 @@ function renderPoker(session,view,block){
     node("span","","♧ "+data.deck_count+" in the deck"));
   table.append(status);
   if(data.hand!==undefined){
-    status.children[0].textContent=data.phase.toUpperCase()+" · "+data.match_status;
+    status.children[0].textContent=(data.phase_label||data.phase.toUpperCase())+" · "+data.match_status;
     table.append(node("p","poker-hand-heading",data.stack_status));
     if(data.hand_result)table.append(node("p","poker-result",data.hand_result));
   }
