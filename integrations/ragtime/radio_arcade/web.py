@@ -681,7 +681,9 @@ class ArcadeRequestHandler(BaseHTTPRequestHandler):
         asset_names = {"/": "index.html", "/index.html": "index.html",
                        "/app.js": "app.js", "/style.css": "style.css",
                        "/wayfarer.css": "wayfarer.css",
-                       "/tank-teal.png": "tank-teal.png", "/tank-amber.png": "tank-amber.png"}
+                       "/tank-teal.png": "tank-teal.png", "/tank-amber.png": "tank-amber.png",
+                       "/globus-icon.png": "globus-icon.png",
+                       "/world-conquest-globus-icon.png": "world-conquest-globus-icon.png"}
         name = asset_names.get(path)
         # Explicitly permit bundled naval art (not arbitrary asset paths).
         naval_art = {p.name for p in ASSETS.glob("battleship-*.png")}
