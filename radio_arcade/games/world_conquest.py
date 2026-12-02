@@ -12,7 +12,10 @@ from secrets import randbits
 from .world_geo import TERRITORIES, CONTINENTS, region_polygons, region_polygon_parts
 
 VERSION = 2
+CLASSIC_VERSION = 3  # opt-in; v1/v2 RF replays retain their exact rules
 LEGACY_VERSION = 1
+TRADE_CARDS = 0x13
+
 # v2 adds individual reinforcement commits and one-dice-round battles.
 PLACE_REGION = 0x12
 ROLL_ONCE = 0x21
@@ -55,6 +58,45 @@ def _owned_path(owner, seat, start, end):
                 seen.add(j); pending.append(j)
     return False
 
+def _risk_deck(seed):
+    """The full 42 territory cards plus two wilds, reproducible by every peer."""
+    cards=list(range(44))
+    Random(seed ^ 0xA712F6B3).shuffle(cards)
+    return cards
+
+
+def _trade_value(number):
+    return (4,6,8,10,12)[number] if number < 5 else 15 + 5*(number-5)
+
+
+def _valid_set(cards):
+    if len(set(cards)) != 3 or any(not 0 <= c < 44 for c in cards):
+        return False
+    types=[c % 3 for c in cards if c < 42]
+    return len(set(types)) <= 1 or len(set(types)) == len(types)
+
+
+def valid_card_sets(mask):
+    """Available legal three-card trades; one tiny 4-byte RF action per set."""
+    from itertools import combinations
+    held=[card for card in range(44) if mask & (1 << card)]
+    return [cards for cards in combinations(held,3) if _valid_set(cards)]
+
+
+def _draw_card(state, seat):
+    deck=_risk_deck(state["card_seed"])
+    held=0
+    for hand in state["hands"]:held |= hand
+    for offset in range(44):
+        index=(state["deck_index"]+offset)%44
+        card=deck[index]
+        if not held & (1 << card):
+            state["hands"][seat] |= 1 << card
+            state["deck_index"]=(index+1)%44
+            return card
+    raise ValueError("Risk card deck exhausted")
+
+
 def _varint(value):
     if not 0 <= value <= MAX_ARMIES:
         raise ValueError("army count out of bounds")
@@ -95,24 +137,44 @@ class WorldConquestGame:
         self._check_roster(players)
         return self.initial_from_rng(players, randbits(32) or 1)
 
-    def initial_from_rng(self, players, seed):
+    def initial_from_rng(self, players, seed, *, rules="quick"):
+
         """Reconstruct the original initial map from its public 32-bit RNG seed."""
         self._check_roster(players)
         if type(seed) is not int or not 1 <= seed < (1 << 32):
             raise ValueError("invalid World Conquest initial map seed")
+        if rules not in ("quick", "classic"):
+            raise ValueError("unknown World Conquest ruleset")
         rng = Random(seed)
         order = list(range(42)); rng.shuffle(order)
         n = len(players)
-        # Two players get 14 regions each and 14 defensive neutrals.
-        # Other counts distribute the remainder as neutral.
         owner = [NEUTRAL] * 42
         allotment = 14 if n == 2 else 42 // n
-        for idx, territory in enumerate(order[:allotment*n]):
-            owner[territory] = idx % n
-        armies = [2 if o == NEUTRAL else 3 for o in owner]
-        return {"version": VERSION, "n": n, "owner": owner, "armies": armies, "turn": 0,
-                "phase": "reinforce", "remaining": _bonus(owner,0),
-                "rng": seed, "round": 1, "finished": False, "winner": -1}
+        for idx, territory in enumerate(order[:allotment*n] if rules == "quick" else order):
+            owner[territory] = idx % n if n != 2 or idx < 28 else NEUTRAL
+        if rules == "classic":
+            # Classic-sized armies, seeded placement. This eliminates 70+
+            # setup RF moves, but preserves the traditional troop budgets.
+            supply = {2:40,3:35,4:30,5:25,6:20}[n]
+            armies=[1]*42
+            for seat in range(n):
+                owned=[i for i,o in enumerate(owner) if o==seat]
+                for _ in range(supply-len(owned)):
+                    armies[rng.choice(owned)] += 1
+            if n==2:
+                neutrals=[i for i,o in enumerate(owner) if o==NEUTRAL]
+                for _ in range(40-len(neutrals)):
+                    armies[rng.choice(neutrals)] += 1
+        else:
+            armies=[2 if o==NEUTRAL else 3 for o in owner]
+        state={"version": CLASSIC_VERSION if rules=="classic" else VERSION,
+               "n": n, "owner": owner, "armies": armies, "turn": 0,
+               "phase": "reinforce", "remaining": _bonus(owner,0),
+               "rng": seed, "round": 1, "finished": False, "winner": -1}
+        if rules=="classic":
+            state.update(hands=[0]*n, card_seed=seed, deck_index=0,
+                         trades=0, captured=False)
+        return state
 
     def validate_roster(self, state, players):
         self._check_roster(players)
@@ -144,7 +206,17 @@ class WorldConquestGame:
         s["owner"][target] = s["turn"]
         s["armies"][target] = occupy
         s["armies"][source] -= occupy
-        if all(owner == s["turn"] for owner in s["owner"]):
+        if s.get("version",1)>=CLASSIC_VERSION:
+            s["captured"]=True
+            # Eliminating a station transfers its publicly observable cards.
+            # Nobody has to transmit additional hand data on the radio.
+            for enemy in range(s["n"]):
+                if enemy!=s["turn"] and enemy not in s["owner"]:
+                    s["hands"][s["turn"]] |= s["hands"][enemy]
+                    s["hands"][enemy]=0
+        if (all(owner == s["turn"] for owner in s["owner"]) or
+            (s.get("version",1)>=CLASSIC_VERSION and s["n"]==2 and
+             not any(o in (1-s["turn"],) for o in s["owner"]))):
             s["phase"] = "finished"; s["finished"] = True
             s["winner"] = s["turn"]; s["remaining"] = 0
 
@@ -157,6 +229,27 @@ class WorldConquestGame:
         seat = s["turn"]
         op = action[0]
         if s["phase"] == "reinforce":
+            if s.get("version",1)>=CLASSIC_VERSION and op==TRADE_CARDS and len(action)==4:
+                cards=tuple(action[1:])
+                mask=s["hands"][seat]
+                if not _valid_set(cards) or any(not mask & (1<<c) for c in cards):
+                    raise ValueError("not a held matching Risk card set")
+                for card in cards:s["hands"][seat] &= ~(1<<card)
+                value=_trade_value(s["trades"])
+                if s["remaining"]+value>255:
+                    raise ValueError("reinforcement reserve overflow")
+                s["remaining"]+=value
+                s["trades"]+=1
+                # Exactly one territory bonus (+2), if any traded card is owned.
+                extra=next((c for c in cards if c<42 and s["owner"][c]==seat),None)
+                if extra is not None:
+                    if s["armies"][extra]>MAX_ARMIES-2:
+                        raise ValueError("territory card bonus exceeds army cap")
+                    s["armies"][extra]+=2
+                return s
+            if (s.get("version",1)>=CLASSIC_VERSION and
+                    s["hands"][seat].bit_count()>=5):
+                raise ValueError("trade Risk cards before reinforcing with five or more")
             if op == 0x10 and len(action) == 2:
                 territory = action[1]
                 if territory >= 42 or s["owner"][territory] != seat:
@@ -203,7 +296,9 @@ class WorldConquestGame:
                     raise ValueError("territories are not adjacent")
                 if s["owner"][source] != seat or s["owner"][target] == seat:
                     raise ValueError("not an enemy border")
-                if not 1 <= dice <= 3 or s["armies"][source] < 2:
+                if (not 1 <= dice <= 3 or s["armies"][source] < 2 or
+                    (s.get("version",1)>=CLASSIC_VERSION and
+                     dice>=s["armies"][source])):
                     raise ValueError("invalid attack dice")
                 if occupy and occupy > s["armies"][source]-1:
                     raise ValueError("occupation exceeds army supply")
@@ -217,8 +312,14 @@ class WorldConquestGame:
                         else: s["armies"][source] -= 1
                     if s["armies"][target] == 0:
                         available = s["armies"][source]-1
-                        # Cannot exceed available. At most 255 selected, zero means all.
-                        number = min(occupy,available) if occupy else available
+                        # The final victorious roll determines the minimum troop
+                        # movement, not the original preference or dice cap.
+                        if s.get("version",1)>=CLASSIC_VERSION:
+                            if occupy and occupy < len(attacker):
+                                raise ValueError("must occupy with at least the last attack dice")
+                            number=occupy if occupy else available
+                        else:
+                            number=min(occupy,available) if occupy else available
                         self._capture(s,source,target,number)
                         break
                     if op == ROLL_ONCE:
@@ -227,6 +328,9 @@ class WorldConquestGame:
                 raise ValueError("invalid attack phase action")
         elif s["phase"] == "fortify":
             if op == 0x41 and len(action) == 1:
+                if s.get("version",1)>=CLASSIC_VERSION and s["captured"]:
+                    _draw_card(s,seat)
+                    s["captured"]=False
                 self._next(s)
             elif op == 0x40 and len(action) == 4:
                 _,source,target,count=action
@@ -234,9 +338,14 @@ class WorldConquestGame:
                     or not 1 <= count < s["armies"][source]
                     or s["owner"][source] != seat or s["owner"][target] != seat
                     or s["armies"][target]+count > MAX_ARMIES
+                    or (s.get("version",1)>=CLASSIC_VERSION and
+                        target not in TERRITORIES[source].adjacent)
                     or not _owned_path(s["owner"],seat,source,target)):
                     raise ValueError("invalid connected fortification")
                 s["armies"][source] -= count; s["armies"][target] += count
+                if s.get("version",1)>=CLASSIC_VERSION and s["captured"]:
+                    _draw_card(s,seat)
+                    s["captured"]=False
                 self._next(s)
             else:
                 raise ValueError("invalid fortification")
@@ -247,7 +356,7 @@ class WorldConquestGame:
     def encode_state(self, state):
         n = state["n"]
         version = state.get("version", VERSION)
-        if (version not in (LEGACY_VERSION, VERSION) or not 2 <= n <= 6
+        if (version not in (LEGACY_VERSION, VERSION, CLASSIC_VERSION) or not 2 <= n <= 6
                 or not 0 <= state["turn"] < n or state["phase"] not in PHASES):
             raise ValueError("invalid game metadata")
         head = bytearray((version,n,state["turn"],PHASES.index(state["phase"]),
@@ -264,13 +373,22 @@ class WorldConquestGame:
             head.append((o<<5)| (a if a<=30 else 31))
             if a > 30:
                 extensions.extend(_varint(a-31))
+        if version>=CLASSIC_VERSION:
+            if (len(state["hands"])!=n or not 0<=state["trades"]<=255 or
+                    not 0<=state["deck_index"]<44 or
+                    not 1<=state["card_seed"]<(1<<32) or
+                    any(not 0<=mask<(1<<44) for mask in state["hands"])):
+                raise ValueError("invalid Risk card state")
+            extensions.extend((int(bool(state["captured"])),state["trades"],state["deck_index"]))
+            extensions.extend(state["card_seed"].to_bytes(4,"big"))
+            for mask in state["hands"]:extensions.extend(mask.to_bytes(6,"big"))
         payload = bytes(head+extensions)
         if len(payload) > 200:
             raise ValueError("World Conquest state too large")
         return payload
 
     def decode_state(self, payload):
-        if len(payload) < 53 or payload[0] not in (LEGACY_VERSION, VERSION):
+        if len(payload) < 53 or payload[0] not in (LEGACY_VERSION, VERSION, CLASSIC_VERSION):
             raise ValueError("invalid World Conquest state version/length")
         version,n,turn,phase,remaining,hi,lo = payload[:7]
         if not 2 <= n <= 6 or turn >= n or phase > 3:
@@ -289,28 +407,44 @@ class WorldConquestGame:
         for idx in extended:
             value,at = _read_varint(payload, at)
             armies[idx] = 31+value
+        classic={}
+        if version>=CLASSIC_VERSION:
+            if len(payload)!=at+7+n*6:
+                raise ValueError("invalid classic card state length")
+            captured,trades,deck_index=payload[at:at+3]
+            card_seed=int.from_bytes(payload[at+3:at+7],"big")
+            hands=[int.from_bytes(payload[at+7+i*6:at+13+i*6],"big") for i in range(n)]
+            if captured>1 or deck_index>=44 or not card_seed or any(hand>>44 for hand in hands):
+                raise ValueError("invalid classic card values")
+            if any(hands[i]&hands[j] for i in range(n) for j in range(i+1,n)):
+                raise ValueError("duplicate Risk card")
+            classic=dict(hands=hands,captured=bool(captured),trades=trades,
+                         deck_index=deck_index,card_seed=card_seed)
+            at=len(payload)
         if at != len(payload) or any(a<1 for a in armies):
             raise ValueError("invalid army inventory")
         finished = phase==3
         winner = turn if finished else -1
-        if finished and any(o != turn for o in owner):
+        if finished and (any(o != turn for o in owner) if version<CLASSIC_VERSION or n!=2
+                         else (1-turn) in owner):
             raise ValueError("invalid winner")
         if not finished and turn not in owner:
             raise ValueError("inactive turn holder")
         if phase != 0 and remaining:
             raise ValueError("unexpected reinforcement reserve")
-        if phase == 0 and (not 1 <= remaining <= _bonus(owner,turn)
+        if phase == 0 and (not 1 <= remaining <= (255 if version >= CLASSIC_VERSION else _bonus(owner,turn))
                            or (version == LEGACY_VERSION and remaining != _bonus(owner,turn))):
             raise ValueError("incorrect reinforcement budget")
         return {"version":version,"n":n,"owner":owner,"armies":armies,"turn":turn,
                 "phase":PHASES[phase],"remaining":remaining,"round":(hi<<8)|lo,
-                "rng":rng,"finished":finished,"winner":winner}
+                "rng":rng,"finished":finished,"winner":winner,**classic}
 
     def describe_action(self, action):
         if not action: raise ValueError("empty action")
         op = action[0]
         if op == 0x10 and len(action)==2 and action[1]<42: return f"reinforce {TERRITORIES[action[1]].name}"
         if op == 0x11 and len(action)>=3 and (len(action)-1)%2==0: return f"allocate reinforcements to {(len(action)-1)//2} regions"
+        if op==TRADE_CARDS and len(action)==4:return "trade three Risk cards for armies"
         if op == PLACE_REGION and len(action)==3 and action[1]<42:
             return f"place {action[2]} armies in {TERRITORIES[action[1]].name}"
         if op in (0x20, ROLL_ONCE) and len(action)==5 and action[1]<42 and action[2]<42:
@@ -334,6 +468,13 @@ class WorldConquestGame:
         scores=[{"name":p,"regions":owner.count(i),"armies":sum(a for o,a in zip(owner,armies) if o==i)}
                 for i,p in enumerate(players)]
         return {"kind":"world-conquest","title":self.name,
+                "rules":"classic" if state.get("version",1)>=CLASSIC_VERSION else "quick",
+                "card_count":[hand.bit_count() for hand in state.get("hands",[])],
+                "hand_cards":[card for card in range(44) if state.get("hands",[0]*n)[seat] & (1<<card)]
+                    if state.get("version",1)>=CLASSIC_VERSION else [],
+                "card_sets":[list(t) for t in valid_card_sets(state["hands"][seat])]
+                    if state.get("version",1)>=CLASSIC_VERSION and state["phase"]=="reinforce" else [],
+                "trades":state.get("trades",0),
                 "step_actions":state.get("version",1)>=2, "phase":state["phase"],
                 "round":state["round"],"turn":players[seat], "turn_seat":seat,
                 "remaining":state["remaining"],"regions":regions,"scores":scores,

@@ -182,6 +182,24 @@ class BrowserResponsiveness(unittest.TestCase):
         self.assertFalse(self.js("Boolean(document.querySelector('.poker-table .poker-footnote'))"))
         self.assertTrue(self.js("!/(?:no cash|no prizes)/i.test(document.querySelector('.poker-table').textContent)"))
 
+    def test_classic_world_rules_can_be_selected_from_create_dialog(self):
+        self.start()
+        self.js("chooseGame({key:'world-conquest',name:'World Conquest'});true")
+        self.assertTrue(self.js("document.querySelector('#create-dialog').open"))
+        self.assertTrue(self.js("!document.querySelector('#create-world-rules-label').hidden"))
+        self.js("document.querySelector('#create-form').elements.world_rules.value='classic';true")
+        self.js("document.querySelector('#create-form').requestSubmit();true")
+        for _ in range(90):
+            if self.js("state.session?.view?.rules==='classic'"):
+                break
+            self.pause(100)
+        self.assertTrue(self.js("state.session?.view?.rules==='classic'"))
+        self.assertEqual(self.js("state.session.view.card_count.length"),2)
+        self.assertTrue(self.js("Boolean(document.querySelector('.world-map'))"))
+        self.assertTrue(self.js("document.querySelector('.world-card-line')?.textContent.includes('Risk cards')"))
+        self.assertTrue(self.js("Boolean(document.querySelector('.world-legend'))"))
+        self.assertEqual(self.js("document.querySelectorAll('[data-world-region]').length"),42)
+
     def test_board_first_toggle_frees_height_and_persists(self):
         self.controller.engine.create_game('tic-tac-toe')
         self.browser.resize(1366,850)

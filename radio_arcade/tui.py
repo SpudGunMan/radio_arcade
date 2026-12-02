@@ -514,6 +514,9 @@ class ArcadeTUI(App):
                                  value="draw",allow_blank=False,id="poker-variant")
                     yield Select((("5 hands",5),("10 hands",10),("Unlimited",0),("Quick Draw hand",1)),
                                  value=5,allow_blank=False,id="poker-hands")
+                    yield Select((("Quick Conquest · legacy", "quick"),
+                                  ("Classic seeded Risk", "classic")),
+                                 value="quick",allow_blank=False,id="world-rules")
                     yield Select((("Direct invitation", "direct"), ("Hosted broadcast table", "hosted")),
                                  value="direct", allow_blank=False, id="table-mode")
                     yield Input(placeholder="Opponent callsign", id="peer-input")
@@ -1333,6 +1336,7 @@ class ArcadeTUI(App):
         visible=game=="poker"
         self.query_one("#poker-variant",Select).display=visible
         self.query_one("#poker-hands",Select).display=visible
+        self.query_one("#world-rules",Select).display=game=="world-conquest"
 
     @on(Select.Changed, "#game-select")
     def _poker_game_selected(self, event):
@@ -1346,8 +1350,9 @@ class ArcadeTUI(App):
         hosted = self.query_one("#table-mode", Select).value == "hosted"
         options=({"variant":self.query_one("#poker-variant",Select).value,
                   "hands":self.query_one("#poker-hands",Select).value}
-                 if game=="poker" else None)
-        if options and options["variant"]!="draw" and options["hands"]==1:
+                 if game=="poker" else {"rules":self.query_one("#world-rules",Select).value}
+                 if game=="world-conquest" else None)
+        if game=="poker" and options and options["variant"]!="draw" and options["hands"]==1:
             self.notify("Quick hands are only available for Draw",severity="warning");return
         self._run_action(partial(self.engine.create_game, str(game), None if hosted else peer,
                                  hosted=hosted,options=options), select_session=True)
@@ -1703,6 +1708,13 @@ class ArcadeTUI(App):
             f"ROUND {view['round']}   ·   {phase.upper()}   ·   {view['turn']} TO PLAY",
             classes="world-tui-phase"))
         if phase=="reinforce":
+            if view.get("rules")=="classic":
+                await board.mount(Static("♣ CARDS: "+
+                   (", ".join(str(c+1) if c<42 else "Wild" for c in view["hand_cards"]) or "none"),
+                   classes="world-tui-muted"))
+                if view.get("card_sets"):
+                    await board.mount(Button("♣ Trade three cards 📡",id="world-trade",
+                                   classes="world-action",disabled=not can))
             owned=[r for r in regions if r["owner"]==seat]
             if plan["selected"] not in [r["id"] for r in owned]:
                 plan["selected"]=owned[0]["id"] if owned else None
@@ -1756,7 +1768,8 @@ class ArcadeTUI(App):
                     for i in regions[from_id]["neighbors"]:
                         if i not in connected and regions[i]["owner"]==seat:
                             connected.add(i);frontier.append(i)
-                destinations=[regions[i] for i in sorted(connected) if i!=source]
+                destinations=[regions[i] for i in sorted(connected) if i!=source and
+                              (view.get("rules")!="classic" or i in regions[source]["neighbors"])]
             if plan["target"] not in [r["id"] for r in destinations]:
                 plan["target"]=destinations[0]["id"] if destinations else None
             if destinations:
@@ -1852,7 +1865,9 @@ class ArcadeTUI(App):
             await self._show_session(sid)
             return
         action=None
-        if cmd=="commit" and plan["alloc"] and (spent==view["remaining"] or
+        if cmd=="trade" and view.get("rules")=="classic" and view.get("card_sets"):
+            action=bytes((0x13,*view["card_sets"][0]))
+        elif cmd=="commit" and plan["alloc"] and (spent==view["remaining"] or
                 (view.get("step_actions") and len(plan["alloc"])==1)):
             pairs=sorted(plan["alloc"].items())
             action=((bytes((0x10,pairs[0][0])) if pairs[0][1]==view["remaining"]
@@ -1866,6 +1881,8 @@ class ArcadeTUI(App):
             src,dst=plan["source"],plan["target"]
             if src is not None and dst is not None and dst in regions[src]["neighbors"]:
                 dice=int(self.query_one("#world-dice",Select).value)
+                if view.get("rules")=="classic":
+                    dice=min(dice,regions[src]["armies"]-1)
                 action=bytes((0x21 if cmd=="attack" and view.get("step_actions")
                               else 0x20,src,dst,dice,0))
         elif cmd=="fortify" and view["phase"]=="fortify":

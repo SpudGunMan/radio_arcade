@@ -487,6 +487,13 @@ class CreateTableDialog(QDialog):
         intro.setWordWrap(True); intro.setObjectName("muted"); box.addWidget(intro)
         self.poker_variant = None
         self.poker_hands = None
+        self.world_rules = None
+        if game.key == "world-conquest":
+            box.addWidget(QLabel("World Conquest rules"))
+            self.world_rules=QComboBox()
+            self.world_rules.addItem("Quick Conquest · original compact rules", "quick")
+            self.world_rules.addItem("Classic seeded · Risk cards, occupation, army budgets", "classic")
+            box.addWidget(self.world_rules)
         if game.key == "poker":
             box.addWidget(QLabel("Poker variant"))
             self.poker_variant = QComboBox()
@@ -532,12 +539,14 @@ class CreateTableDialog(QDialog):
 
     @property
     def options(self):
+        if self.world_rules is not None:return {"rules":self.world_rules.currentData()}
         if self.poker_variant is None:return None
         return {"variant":self.poker_variant.currentData(),"hands":self.poker_hands.currentData()}
 
     def _update(self):
         hosted = self.mode.currentData() == "hosted"
-        self.peer_label.setVisible(not hosted); self.peer_input.setVisible(not hosted)
+        self.peer_label.setVisible(not hosted and self.settings.transport!="practice")
+        self.peer_input.setVisible(not hosted and self.settings.transport!="practice")
         self.error.hide()
         if hosted:
             self.hint.setText("Announce this game to listening stations. You choose when to start and act as host.")
@@ -1603,10 +1612,10 @@ class ArcadeWindow(QMainWindow):
             QMessageBox.information(self, "Station unavailable", "Connect your station in Settings or choose local practice.")
             return
         self.game_choice.setCurrentIndex(index)
-        if self.settings.transport == "practice":
+        if self.settings.transport == "practice" and key!="world-conquest":
             self._create_table(key, None, False)
             return
-        if not self.settings.tx_enabled:
+        if not self.settings.tx_enabled and self.settings.transport!="practice":
             QMessageBox.information(self, "TX paused", "Enable TX before creating a radio table.")
             return
         game = next((g for g in self._library_catalog() if g.key == key), None)
@@ -1635,8 +1644,10 @@ class ArcadeWindow(QMainWindow):
     def _show_arcade_scores(self):
         dialog,_,body=themed_scroll_dialog(self,"Heard high scores",690,640)
         body.addWidget(info_label("🏆  ARCADE POINTS · COMMUNITY SCORES","gameTitle"))
-        body.addWidget(info_label("Win +1,000 · Draw +400 · Participation +100. "
-                                  "These are hearsay scores, not authenticated records.","muted"))
+        body.addWidget(info_label("Best single-match performance (0–1,000). "
+                                  "Win, fewer turns, and game objectives earn points. "
+                                  "Old cumulative career totals are marked Legacy. "
+                                  "Heard claims are not authenticated.","muted"))
         scores=self.engine.arcade_leaderboard() if self.engine else []
         if not scores:
             body.addWidget(info_label("No scores yet · finish a match or hear a score postcard.","muted"))
@@ -1648,9 +1659,15 @@ class ArcadeWindow(QMainWindow):
             except (KeyError,ValueError):
                 title=f"Game #{score['game_id']}"
                 glyph="✦"
+            version=score.get("scoring_version",1)
+            metrics=score.get("metrics") or {}
+            note=(f" · {metrics['result']} · {metrics['turns']} rounds/moves · "
+                  f"pace {metrics['pace']} + skill {metrics['technique']}"
+                  if version==2 and metrics.get("turns") else "")
             body.addWidget(info_label(f"{pos:02d}  {glyph}  {score['player']} · {title}  "
-                                      f"{score['score']:,} pts · "
-                                      +("Witnessed" if score["source"]=="witnessed" else "Heard claim")))
+                                      f"{score['score']:,} {'/ 1,000 Best' if version==2 else 'Legacy career'} "
+                                      +("· Witnessed" if score["source"]=="witnessed" else "· Heard claim")
+                                      +note))
         if (self.engine and not self.settings.observer_mode and
                 self.settings.transport=="broadcast" and self.settings.tx_enabled):
             gossip=QPushButton("📡 Share one score postcard (RF)")
@@ -5423,6 +5440,18 @@ class ArcadeWindow(QMainWindow):
                 if child.widget(): child.widget().deleteLater()
             phase=view["phase"]
             if phase=="reinforce":
+                if view.get("rules")=="classic":
+                    held=view.get("hand_cards",[])
+                    if held:
+                        label=QLabel("RISK CARDS · "+", ".join(
+                            str(c+1) if c<42 else "Wild" for c in held))
+                        label.setObjectName("worldSubtitle");label.setWordWrap(True);place(label)
+                    if view.get("card_sets"):
+                        cards=view["card_sets"][0]
+                        make_button("♣ TRADE SET 📡",lambda c=cards:self._submit_action(bytes((0x13,*c))),primary=True)
+                    elif len(held)>=5:
+                        label=QLabel("Five cards: trade a set to place armies")
+                        label.setObjectName("worldSubtitle");place(label)
                 rid=plan["selected"]
                 friendly=rid is not None and regions[rid]["owner"]==view["turn_seat"]
                 def commit():
@@ -5447,7 +5476,10 @@ class ArcadeWindow(QMainWindow):
                 status=("%s → %s" %(regions[src]["name"],regions[dst]["name"])
                         if src is not None and dst is not None
                         else "Pick a friendly source, then enemy neighbor")
-                dice=QSpinBox();dice.setRange(1,3);dice.setValue(3)
+                dice=QSpinBox()
+                max_dice=(min(3,regions[src]["armies"]-1) if src is not None and
+                          view.get("rules")=="classic" else 3)
+                dice.setRange(1,max(1,max_dice));dice.setValue(max(1,max_dice))
                 make_button("⚄ ROLL ONCE 📡" if view.get("step_actions") else "⚔ ATTACK 📡",
                             lambda:self._submit_action(bytes(
                                 (0x21 if view.get("step_actions") else 0x20,src,dst,dice.value(),0))),
@@ -5465,7 +5497,8 @@ class ArcadeWindow(QMainWindow):
                 qty.setRange(1,min(255,regions[src]["armies"]-1)
                              if src is not None and regions[src]["armies"]>1 else 1)
                 valid=src is not None and dst is not None and src!=dst and (
-                    regions[src]["owner"]==view["turn_seat"]==regions[dst]["owner"])
+                    regions[src]["owner"]==view["turn_seat"]==regions[dst]["owner"]) and (
+                    view.get("rules")!="classic" or dst in regions[src]["neighbors"])
                 make_button("♟ FORTIFY ↗",lambda:self._submit_action(
                     bytes((0x40,src,dst,qty.value()))),valid,primary=True)
                 make_button("END TURN ↗",lambda:self._submit_action(bytes((0x41,))))

@@ -303,10 +303,23 @@ function renderLeaderboard(scores=[]) {
     const game=names.get(score.game_id)||{name:"Game #"+score.game_id,key:""};
     const row=node("div","leaderboard-row");
     const icon=(GAME_PREVIEWS[game.key]||["✦"])[0];
+    const isBest=score.scoring_version===2;
+    const metrics=score.metrics||{};
+    const description=isBest?metrics.turns?
+      `${metrics.result} · ${metrics.turns} moves/rounds · pace +${metrics.pace} · skill +${metrics.technique} · ${metrics.detail}`:
+      "Best match · breakdown available only to the original witness":
+      "Legacy career XP · not directly comparable with best-match results";
+    row.title=description;
     row.append(node("span","leaderboard-rank",String(index+1)),node("span","leaderboard-icon",icon),
                node("span","leaderboard-owner",score.player),node("span","leaderboard-game",game.name),
-               node("strong","leaderboard-score",Number(score.score).toLocaleString()),
-               node("span","leaderboard-source",score.source==="witnessed"?"Witnessed":"Heard claim"));
+               node("strong","leaderboard-score",Number(score.score).toLocaleString()+
+                    (isBest?" / 1k":"")),
+               node("span","leaderboard-source",(isBest?"Best":"Legacy")+" · "+
+                    (score.source==="witnessed"?"Witnessed":"Heard claim")));
+    if(isBest&&metrics.turns){
+      const detail=node("small","leaderboard-detail",description);
+      row.append(detail);
+    }
     root.append(row);
   }
   root.scrollTop=scroll;
@@ -2241,6 +2254,18 @@ function renderWorldConquest(session, view, host) {
       node("p","world-turn-meta",view.finished?"🏆 "+view.winner+" WINS THE WORLD":view.turn+" has the turn"));
     tools.append(head);
     const actions=node("div","world-actions-grid");tools.append(actions);
+    if(view.rules==="classic"){
+      const cards=node("div","world-card-line","♣ Risk cards: "+
+        (view.hand_cards.length?view.hand_cards.map(c=>c<42?view.regions[c].name:"Wild").join(" · "):"none"));
+      tools.append(cards);
+      if(view.phase==="reinforce"&&view.card_sets.length){
+        const cardSet=view.card_sets[0];
+        actions.append(pill("♣ Trade three cards 📡",()=>submitAction([0x13,...cardSet]),true));
+      }
+      if(view.phase==="reinforce"&&view.hand_cards.length>=5){
+        tools.append(node("p","world-hint","Trade a card set before committing reinforcements."));
+      }
+    }
     const help=node("p","world-action-help");
     let phaseHint="";
     if(view.phase==="reinforce") {
@@ -2273,15 +2298,18 @@ function renderWorldConquest(session, view, host) {
       const diceLabel=node("label","world-dice-label","⚄  ATTACK DICE");
       const dice=node("select","world-select");
       for(let i=1;i<=3;i++){const o=node("option","",i+" dice");o.value=String(i);dice.append(o);}
-      dice.value="3";dice.disabled=!can;diceLabel.append(dice);
+      const maxDice=view.rules==="classic"&&plan.source!==null?
+        Math.max(1,Math.min(3,view.regions[plan.source].armies-1)):3;
+      dice.value=String(maxDice);dice.disabled=!can;diceLabel.append(dice);
       actions.append(diceLabel);
       const valid=plan.source!==null&&plan.target!==null&&view.regions[plan.source].neighbors.includes(plan.target)
         &&owned(view.regions[plan.source])&&!owned(view.regions[plan.target])&&view.regions[plan.source].armies>1;
       actions.append(pill(view.step_actions?"⚄  Roll once 📡":"⚔  Attack this border 📡",()=>{
-        submitAction([view.step_actions?0x21:0x20,plan.source,plan.target,Number(dice.value),0]);
+        submitAction([view.step_actions?0x21:0x20,plan.source,plan.target,
+          Math.min(Number(dice.value),maxDice),0]);
       },valid,true));
       if(view.step_actions)actions.append(pill("⚔  Fight to finish 📡",()=>{
-        submitAction([0x20,plan.source,plan.target,Number(dice.value),0]);
+        submitAction([0x20,plan.source,plan.target,Math.min(Number(dice.value),maxDice),0]);
       },valid));
       actions.append(pill("End attacks ↗",()=>submitAction([0x30])));
       phaseHint=plan.source!==null&&plan.target!==null
@@ -2295,7 +2323,8 @@ function renderWorldConquest(session, view, host) {
       amount.value="1";amountLabel.append(amount);actions.append(amountLabel);
       const valid=plan.source!==null&&plan.target!==null&&plan.source!==plan.target&&
         owned(view.regions[plan.source])&&owned(view.regions[plan.target])&&
-        view.regions[plan.source].armies>1;
+        view.regions[plan.source].armies>1&&
+        (view.rules!=="classic"||view.regions[plan.source].neighbors.includes(plan.target));
       actions.append(pill("♟  Fortify ↗",()=>{
         const count=Number(amount.value);
         if(!Number.isInteger(count)||count<1||count>Number(amount.max)){notify("Choose a valid army count.");return;}
@@ -3359,10 +3388,13 @@ function closeDialog(id){const dialog=$("#"+id);if(dialog.open)dialog.close();}
 async function chooseGame(game){
   if(!canTransmit()||state.creating)return;
   closeDialog("library-dialog");$("#game-select").value=game.key;updateGamePreview();
-  if(isPractice()&&game.key!=="poker"){await createTable(game.key,"",false);return;}
+  if(isPractice()&&game.key!=="poker"&&game.key!=="world-conquest"){
+    await createTable(game.key,"",false);return;
+  }
   const form=$("#create-form");form.dataset.game=game.key;form.elements.mode.value="direct";
   form.elements.mode.querySelector('[value="hosted"]').disabled=state.snapshot.transport!=="broadcast";
   form.elements.poker_variant.value="draw";form.elements.poker_hands.value="5";
+  form.elements.world_rules.value="quick";
   form.elements.peer.value="";
   $("#create-heading").textContent="New "+game.name+" table";
   $("#create-description").textContent=(GAME_PREVIEWS[game.key]||["",""])[1];
@@ -3370,10 +3402,11 @@ async function chooseGame(game){
 }
 function updateCreateDialog(){
   const form=$("#create-form"),hosted=form.elements.mode.value==="hosted",peer=form.elements.peer.value.trim();
-  const poker=form.dataset.game==="poker",practice=isPractice();
+  const poker=form.dataset.game==="poker",world=form.dataset.game==="world-conquest",practice=isPractice();
   $("#create-peer-label").hidden=hosted||practice;
   form.elements.peer.disabled=hosted||practice;
   form.elements.mode.parentElement.hidden=practice;
+  $("#create-world-rules-label").hidden=!world;
   $("#create-poker-variant-label").hidden=!poker;
   $("#create-poker-hands-label").hidden=!poker;
   form.elements.poker_hands.querySelector('[value="1"]').disabled=form.elements.poker_variant.value!=="draw";
@@ -3392,7 +3425,8 @@ async function createTable(game,peer,hosted,options=null){
 $("#create-form").addEventListener("submit",async event=>{
   event.preventDefault();const f=event.currentTarget,hosted=f.elements.mode.value==="hosted",peer=hosted?"":f.elements.peer.value.trim().toUpperCase();
   if(peer&&(peer===state.snapshot.callsign||! /^[A-Z0-9/-]{1,15}$/.test(peer))){$("#create-error").textContent="Enter a different, valid station callsign.";$("#create-error").hidden=false;return;}
-  const options=f.dataset.game==="poker"?{variant:f.elements.poker_variant.value,hands:Number(f.elements.poker_hands.value)}:null;
+  const options=f.dataset.game==="poker"?{variant:f.elements.poker_variant.value,hands:Number(f.elements.poker_hands.value)}:
+    f.dataset.game==="world-conquest"?{rules:f.elements.world_rules.value}:null;
   $("#create-submit").disabled=true;try{await createTable(f.dataset.game,peer,hosted,options);}finally{$("#create-submit").disabled=false;}
 });
 $("#create-form").elements.mode.addEventListener("change",updateCreateDialog);

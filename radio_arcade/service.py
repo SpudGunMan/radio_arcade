@@ -628,16 +628,17 @@ class ArcadeService:
 
     def _record_game_score(self, session: dict[str, Any]) -> None:
         if session["status"] == "finished" and session.get("state"):
-            from .score_gossip import arcade_awards
+            from .score_gossip import arcade_awards,arcade_performance
             try:
                 game = self.registry.by_id(session["game_id"])
                 state = game.decode_state(session["state"])
                 view = game.view_model(state, tuple(session["players"]))
                 # The score is a witnessed game result, not an RF claim.
-                self.store.record_arcade_result(session["id"], session["game_id"],
-                                                arcade_awards({**session, "view": view,
-                                                    "forfeited_by": session.get("forfeited_by") or
-                                                       (session.get("last_actor") if session.get("last_action")==FORFEIT_ACTION else None)}))
+                finished={**session,"view":view,
+                          "forfeited_by":session.get("forfeited_by") or
+                              (session.get("last_actor") if session.get("last_action")==FORFEIT_ACTION else None)}
+                self.store.record_arcade_result(session["id"],session["game_id"],
+                    arcade_awards(finished),performance=arcade_performance(finished))
             except Exception as exc:
                 # Optional leaderboard accounting must never invalidate or
                 # delay a valid committed game move when a plugin lacks a view.
@@ -837,8 +838,12 @@ class ArcadeService:
     def _validate_game_options(game_key: str, options: dict | None) -> dict:
         if options is None or options == {}:
             return {}
+        if game_key=="world-conquest" and isinstance(options,dict) and set(options)=={"rules"}:
+            if options["rules"] not in ("classic","quick"):
+                raise ValueError("choose Quick Conquest or Classic seeded rules")
+            return {"rules":options["rules"]}
         if game_key != "poker" or not isinstance(options, dict) or set(options) != {"variant", "hands"}:
-            raise ValueError("game options are only supported for Poker")
+            raise ValueError("game options are supported for Poker or World Conquest")
         variant, hands = options["variant"], options["hands"]
         if variant not in ("draw", "holdem", "omaha") or type(hands) is not int or hands not in (0, 1, 5, 10):
             raise ValueError("choose Five-card Draw, Texas Hold'em or Omaha, and a valid match length")
@@ -1257,6 +1262,11 @@ class ArcadeService:
             players = tuple(row["players"])
             state = (game.new_seeded_state(players, int(sid, 16))
                      if callable(getattr(game, "new_seeded_state", None)) else game.new_state(players))
+            if game.key=="world-conquest":
+                options=row.get("game_options") or {}
+                if options.get("rules")=="classic":
+                    # All peers agree by decoding v3. v1/v2 are unchanged.
+                    state=game.initial_from_rng(players,state["rng"],rules="classic")
             # Poker table options are stored in the local lobby, then encoded
             # into the START snapshot so all peers learn the rules. Never rely
             # on an untransmitted local preference when applying an action.
@@ -1873,10 +1883,11 @@ class ArcadeService:
             # Prefer our own four-game postcard, then rotate neighbor rumors.
             origins=([self.callsign] if self.callsign in origins else []) + [p for p in origins if p!=self.callsign]
             origin=origins[self._gossip_next_index % len(origins)]
-            entries=self.store.arcade_top_for(origin,4 if origin==self.callsign else 3)
+            entries,score_version=self.store.arcade_gossip_top_for(
+                origin,4 if origin==self.callsign else 3)
             if not entries:
                 return False
-            payload=encode_gossip(origin,self.callsign,entries)
+            payload=encode_gossip(origin,self.callsign,entries,version=score_version)
             packet=Packet(255,Kind.SCORE_GOSSIP,0,0,0,self.callsign,"*",payload)
             self._transmit(encode(packet))
             self._gossip_next_index+=1
@@ -1890,11 +1901,11 @@ class ArcadeService:
             return
         from .score_gossip import decode_gossip
         try:
-            origin,entries=decode_gossip(packet.payload,packet.source)
+            origin,entries,score_version=decode_gossip(packet.payload,packet.source,include_version=True)
             # Ignore own echoes; over-the-air claims remain unverified.
             if origin == self.callsign:
                 return
-            if self.store.hear_arcade_scores(origin,entries):
+            if self.store.hear_arcade_scores(origin,entries,version=score_version):
                 self._emit("arcade_scores_updated", origin=origin, heard_from=packet.source)
         except ValueError:
             return

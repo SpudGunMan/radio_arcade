@@ -61,14 +61,15 @@ _POKER_OPTIONS = {
 def _seeded_state(game_id: int, players: tuple[str,...], sid: int, option: int, extra: bytes=b"") -> bytes:
     from .games.base import builtin_registry
     game = builtin_registry(load_plugins=False).by_id(game_id)
-    if extra and option not in (12,13):
+    if extra and option not in (12,13,14):
         raise ValueError("unexpected seeded START options")
     if game_id in _SEEDED_SIMPLE and option == 0:
         state=game.new_state(players)
     elif game_id==18 and option==11:
         state=game.new_seeded_state(players,sid)
-    elif game_id==17 and option==12 and len(extra)==4:
-        state=game.initial_from_rng(players,int.from_bytes(extra,"big"))
+    elif game_id==17 and option in (12,14) and len(extra)==4:
+        state=game.initial_from_rng(players,int.from_bytes(extra,"big"),
+                                    rules="classic" if option==14 else "quick")
     elif game_id==7 and option==13 and len(extra)==1:
         state=game.initial_from_map(players,extra[0])
     elif game_id==16 and option in _POKER_OPTIONS:
@@ -94,7 +95,9 @@ def _seed_option(game_id: int, state: bytes) -> tuple[int,bytes] | None:
         try:decoded=builtin_registry(load_plugins=False).by_id(game_id).decode_state(state)
         except ValueError:return None
         if game_id==7:return (13,bytes((decoded["map"],)))
-        return (12,decoded["rng"].to_bytes(4,"big"))
+        return (14 if decoded.get("version",1)>=3 else 12,
+                decoded["card_seed"].to_bytes(4,"big") if decoded.get("version",1)>=3
+                else decoded["rng"].to_bytes(4,"big"))
     if game_id!=16:return None
     from .games.table_games import PokerGame
     try: decoded=PokerGame().decode_state(state)

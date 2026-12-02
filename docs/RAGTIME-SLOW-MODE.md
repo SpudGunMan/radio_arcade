@@ -48,7 +48,7 @@ Tests exercise round trips, two fake Ragtime stations playing a complete game, l
 
 The Ragtime-only `FB 04` codec reduces direct two-player START records to 13 bytes for UNO, Poker, Battleship, Wayfarer, and several fixed-start games, 14 bytes for Scorched Earth, or 17 bytes for World Conquest. A byte-for-byte regenerated-state check rejects any initial state that cannot be encoded losslessly; older canonical frames and full recovery snapshots remain supported. Compatibility requires two updated peers (or selecting Legacy game packets).
 
-`SCORE_GOSSIP` postcard records carry four sender game totals or three relayed totals in 19–20 bytes of application data in common cases; the Ragtime short wrapper adds 16 bytes. They are **unverified** word-of-mouth claims, never a play-dependent commitment. Auto gossip now runs only on a prolonged *local turn* (3 minutes after local turn began, 90 seconds after the last observed Arcade RX/TX), with a 30-second cancel window and 45-minute minimum repeat interval. Pending moves/outbox items, a busy Ragtime App queue or a not-ready/held Ragtime broadcast path, incoming Arcade traffic or making a move invalidate the countdown. The web global strip, desktop strip, and Ragtime native controls show the countdown with Cancel. No idle/background automatic gossip between matches and no transmit from observers. Manual gossip may transmit between games or on our turn if no game delivery is pending. Radio silence is inferred from Arcade App activity; only Data2G/Ragtime can arbitrate real RF availability. The goal is to avoid wasting a scheduled low-rate burst on score traffic when it can delay a game move.
+`SCORE_GOSSIP` postcard records carry four sender game high scores or three relayed scores in 19–20 bytes of application data in common cases; the Ragtime short wrapper adds 16 bytes. They are **unverified** word-of-mouth claims, never a play-dependent commitment. Auto gossip now runs only on a prolonged *local turn* (3 minutes after local turn began, 90 seconds after the last observed Arcade RX/TX), with a 30-second cancel window and 45-minute minimum repeat interval. Pending moves/outbox items, a busy Ragtime App queue or a not-ready/held Ragtime broadcast path, incoming Arcade traffic or making a move invalidate the countdown. The web global strip, desktop strip, and Ragtime native controls show the countdown with Cancel. No idle/background automatic gossip between matches and no transmit from observers. Manual gossip may transmit between games or on our turn if no game delivery is pending. Radio silence is inferred from Arcade App activity; only Data2G/Ragtime can arbitrate real RF availability. The goal is to avoid wasting a scheduled low-rate burst on score traffic when it can delay a game move.
 
 **Progress UI contract:** the Radio Arcade desktop and web clients show global *submit/queued/awaiting commit/idle* phases. The engine's `transmitting` event is an application-to-transport handoff, **not a verified on-air start or completion timestamp**. The progress bars are indeterminate until a transport supplies real RF timing. Never claim a fabricated percent of radio airtime.
 
@@ -76,3 +76,22 @@ panel padding. Turn information, menu actions, and the RF transmission status
 remain accessible. This is a local presentation choice, transmits nothing,
 and persists per callsign. The responsive short-window layout still applies
 normally when the operator has not forced compact mode.
+
+## 2026-12-02: World Conquest Classic seed and performance scoring
+
+Opt-in World Conquest rules state v3 uses `FB 04` START option `14` plus the
+same four-byte seed as quick option `12`. Both directed STARTs remain 17 bytes
+before Ragtime overhead. The same deterministic map can reconstruct proper
+Risk setup army budgets, public card hands and draw order; game rules are
+versioned so v1/v2 peers keep their old game interpretation. Card trades add
+four action bytes before existing compact App framing.
+
+`SCORE_GOSSIP` payload v2 switches cumulative totals to **best single-match
+Arcade Performance** (0–1,000) without growing the postcard. A score is earned
+from win/draw/loss outcome, a pace reward for efficient committed actions, and
+game-specific objectives (e.g., retained armies/territories/continents). The
+source stores exact breakdowns locally; radio gossip only repeats game IDs and
+scores as unverified claims. Payload v1 continues to mean legacy cumulative
+career totals and is never silently mixed with v2 performance bests. Earlier
+receivers that cannot decode v2 can ignore it. Radio idle gossip behavior is
+otherwise unchanged.

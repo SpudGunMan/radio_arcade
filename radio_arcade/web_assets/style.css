@@ -1259,3 +1259,7 @@ body { min-width: 320px; min-height: 100svh; overflow-x: hidden; font-size: 14px
   max-width:370px}
 @media(max-width:450px){.dots-board{--dots-node:21px;--dots-link:clamp(34px,14vw,56px);padding:9px}}
 @media(prefers-reduced-motion:reduce){.dots-edge::before{transition:none}}
+
+/* Best-run scoring exposes a concise, inspectable performance explanation. */
+.leaderboard-row .leaderboard-detail{grid-column:3/-1;font-size:11px;
+  color:#9eb9ca;line-height:1.45;white-space:normal;overflow-wrap:anywhere}

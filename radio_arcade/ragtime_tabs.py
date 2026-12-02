@@ -1020,7 +1020,7 @@ class NativeArcadeTabs:
         if self.send_feedback:
             side.append(ui.label("RADIO · " + self.send_feedback))
         if self.lobby_view == "scores":
-            side.append(ui.label("ARCADE POINTS · HEARD CLAIMS ARE UNVERIFIED"))
+            side.append(ui.label("BEST MATCHES / 1,000 · PACE + OBJECTIVES · HEARD CLAIMS UNVERIFIED"))
         elif self.lobby_view == "match":
             heard = self._heard_cqs()
             chosen = self._selected_cq()
@@ -1184,6 +1184,11 @@ class NativeArcadeTabs:
         ]
         if game_key is None:
             fields.insert(0, ui.choice_field("game", options, value=key, label="Game"))
+        if key=="world-conquest":
+            fields.append(ui.choice_field("world_rules",[
+                ui.option("quick","Quick Conquest · original"),
+                ui.option("classic","Classic seeded Risk")],
+                value="quick",label="World Conquest rules"))
         if key == "poker" or (game_key is None and info and info.key == "poker"):
             fields += [
                 ui.choice_field("poker_variant",[ui.option("draw","Five-card Draw"),
@@ -1226,6 +1231,8 @@ class NativeArcadeTabs:
                 if game=="poker" and "poker_variant" in values:
                     opts={"variant":values["poker_variant"],
                           "hands":int(values.get("poker_hands","5"))}
+                elif game=="world-conquest":
+                    opts={"rules":values.get("world_rules","quick")}
                 sid = self._engine().create_game(game, peer=peer, options=opts)
             elif info.min_players == 1:
                 sid = self._engine().create_game(game)
@@ -2698,7 +2705,7 @@ class NativeArcadeTabs:
         scores=engine.arcade_leaderboard(20) if engine else []
         canvas.font(20,bold=True);canvas.text_colour(ARCADE["amber"])
         canvas.text(24,y,"🏆  HEARD-ON-AIR HIGH SCORES")
-        _arcade_eyebrow(canvas,24,y+31,"WIN +1,000 · DRAW +400 · PLAY +100 · CLAIMS UNVERIFIED",width=canvas.width-48)
+        _arcade_eyebrow(canvas,24,y+31,"BEST RUN / 1,000 · PACE + OBJECTIVES · HEARD CLAIMS UNVERIFIED",width=canvas.width-48)
         if not scores:
             canvas.font(14);canvas.text_colour(ARCADE["muted"])
             canvas.text(24,y+70,"Complete or overhear a match to see scores.")
@@ -2717,7 +2724,8 @@ class NativeArcadeTabs:
             canvas.text(canvas.width-35,top+8,f"{row['score']:,}",anchor="ne")
             if canvas.width>=560:
                 _arcade_eyebrow(canvas,canvas.width-166,top+23,
-                                "HEARD" if row["source"]=="gossip" else "WITNESSED")
+                                ("BEST" if row.get("scoring_version")==2 else "LEGACY")+" · "+
+                                ("HEARD" if row["source"]=="gossip" else "WITNESSED"))
 
     def _paint_game(self, canvas, row, tab):
         """Authoritative board, or a local replay; never mix them."""
@@ -2979,6 +2987,8 @@ class NativeArcadeTabs:
                 (("next-owned" if compact_pick else "clear"),
                  ("NEXT OWNED ▶" if compact_pick else "CLEAR"),
                  (any(r["owner"]==seat for r in view["regions"]) if compact_pick else spent>0))]
+            if view.get("rules")=="classic" and view.get("card_sets"):
+                commands.insert(0,("trade","♣ TRADE SET 📡",True))
         elif phase=="attack":
             ready=plan["source"] is not None and plan["target"] is not None and (
                 plan["target"] in view["regions"][plan["source"]]["neighbors"])
@@ -3135,7 +3145,8 @@ class NativeArcadeTabs:
                     for i in r[from_id]["neighbors"]:
                         if i not in reachable and r[i]["owner"]==seat:
                             reachable.add(i);frontier.append(i)
-                choices=sorted(i for i in reachable if i!=source)
+                choices=sorted(i for i in reachable if i!=source and
+                      (view.get("rules")!="classic" or i in r[source]["neighbors"]))
                 current=target
             if choices:
                 next_index=(choices.index(current)+1 if current in choices else 0)%len(choices)
@@ -3153,6 +3164,9 @@ class NativeArcadeTabs:
             alloc[selected]-=1
             if not alloc[selected]: del alloc[selected]
         elif action=="clear": alloc.clear()
+        elif action=="trade" and view.get("rules")=="classic" and view.get("card_sets"):
+            self._perform(self._engine().legal_action,hit["sid"],
+                          bytes((0x13,*view["card_sets"][0])))
         elif action=="commit" and spent>0 and (spent==view["remaining"] or
                                                (view.get("step_actions") and len(alloc)==1)):
             pairs=sorted(alloc.items())
@@ -3165,11 +3179,14 @@ class NativeArcadeTabs:
                 and r[target]["owner"]!=seat and r[source]["armies"]>1):
                 self._perform(self._engine().legal_action,hit["sid"],
                               bytes((0x21 if action=="attack" and view.get("step_actions")
-                                     else 0x20,source,target,3,0)))
+                                     else 0x20,source,target,
+                                     min(3,r[source]["armies"]-1) if view.get("rules")=="classic" else 3,0)))
         elif action=="attack-end":
             self._perform(self._engine().legal_action,hit["sid"],b"\x30")
         elif action in ("move-one","move-max") and source is not None and target is not None:
-            if source!=target and r[source]["owner"]==r[target]["owner"]==seat and r[source]["armies"]>1:
+            if (source!=target and r[source]["owner"]==r[target]["owner"]==seat and
+                    r[source]["armies"]>1 and
+                    (view.get("rules")!="classic" or target in r[source]["neighbors"])):
                 amount=1 if action=="move-one" else min(255,r[source]["armies"]-1)
                 self._perform(self._engine().legal_action,hit["sid"],
                               bytes((0x40,source,target,amount)))

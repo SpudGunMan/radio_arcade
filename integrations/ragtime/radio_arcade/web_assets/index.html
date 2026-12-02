@@ -141,7 +141,7 @@
 
     <dialog id="leaderboard-dialog" class="settings-dialog" aria-labelledby="leaderboard-title"><div class="settings-card">
       <div class="settings-top"><h2 id="leaderboard-title">🏆 Heard-on-air high scores</h2><button type="button" class="icon-button" data-close-dialog="leaderboard-dialog" aria-label="Close leaderboard">×</button></div>
-      <p class="settings-intro">Arcade Points · Win +1,000 · Draw +400 · Participation +100. Heard claims are not authenticated. Scores travel only in occasional idle gossip bursts.</p>
+      <p class="settings-intro">Best match (0–1,000 Arcade Points): win, fewer turns, and game objectives earn points. Scores are personal bests—not the total number of games played. Older totals are marked Legacy career. Heard claims are unverified; gossip is short and occasional.</p>
       <div id="leaderboard-body" class="leaderboard-body"></div>
       <button type="button" class="button secondary" data-close-dialog="leaderboard-dialog">Close</button>
     </div></dialog>
@@ -168,6 +168,12 @@
       <div class="settings-top"><h2 id="create-heading">Create a table</h2><button type="button" class="icon-button" data-close-dialog="create-dialog" aria-label="Close creation dialog">×</button></div>
       <p id="create-description" class="settings-intro"></p>
       <label>How do you want others to join?<select class="field" name="mode"><option value="direct">Invite a station directly</option><option value="hosted">Open table · stations discover and join</option></select></label>
+      <label id="create-world-rules-label" hidden>World Conquest rules
+        <select class="field" name="world_rules">
+          <option value="quick">Quick Conquest · classic compact game</option>
+          <option value="classic">Classic seeded · Risk cards and army budgets</option>
+        </select>
+      </label>
       <label id="create-poker-variant-label" hidden>Poker variant<select class="field" name="poker_variant"><option value="draw">Five-card Draw</option><option value="holdem">Texas Hold'em</option><option value="omaha">Omaha</option></select></label>
       <label id="create-poker-hands-label" hidden>Match length<select class="field" name="poker_hands"><option value="5">5 hands</option><option value="10">10 hands</option><option value="0">Unlimited · until a player is out of chips</option><option value="1">Quick hand · Five-card Draw only</option></select></label>
       <label id="create-peer-label">Opponent callsign (optional)<input class="field" name="peer" maxlength="15" placeholder="N0CALL" autocomplete="off"></label>

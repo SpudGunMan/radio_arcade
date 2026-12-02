@@ -149,6 +149,10 @@ def choose(game, state, players, actor, rng=random, difficulty="standard"):
         armies=state["armies"]
         from .games.world_geo import TERRITORIES
         if phase=="reinforce":
+            if state.get("version",1)>=3 and state["hands"][seat].bit_count()>=5:
+                from .games.world_conquest import valid_card_sets,TRADE_CARDS
+                sets=valid_card_sets(state["hands"][seat])
+                return bytes((TRADE_CARDS,*sets[0])) if sets else None
             borders=[i for i in range(42) if regions[i]==seat and
                      any(regions[j]!=seat for j in TERRITORIES[i].adjacent)]
             choices=borders or [i for i in range(42) if regions[i]==seat]
@@ -159,7 +163,7 @@ def choose(game, state, players, actor, rng=random, difficulty="standard"):
                      and armies[i]>armies[j]+1]
             if borders and rng.random()<.75:
                 i,j=max(borders,key=lambda x:armies[x[0]]-armies[x[1]])
-                return bytes((0x20,i,j,3,0))
+                return bytes((0x20,i,j,min(3,armies[i]-1),0))
             return b"\x30"
         if phase=="fortify":
             return b"\x41"
