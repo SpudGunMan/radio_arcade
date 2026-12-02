@@ -1862,7 +1862,7 @@ class ArcadeService:
         """One bounded broadcast, never sent by receive-only observers."""
         if self.observer_mode or not self.tx_enabled or not getattr(self.transport, "supports_broadcast", not hasattr(self.transport,"connect_peer")):
             return False
-        from .score_gossip import encode_gossip
+        from .score_gossip import encode_gossip,MAX_GOSSIP_PAYLOAD
         with self._lock:
             # A manual postcard can be sent outside a match or on *our* idle
             # turn. Never seize somebody else's turn or an outstanding queue.
@@ -1880,14 +1880,35 @@ class ArcadeService:
             origins=self.store.arcade_gossip_origins()
             if not origins:
                 return False
-            # Prefer our own four-game postcard, then rotate neighbor rumors.
+            # Every postcard carries our locally witnessed solo records,
+            # regardless of whose multiplayer scores we are forwarding.
+            # The solo scorer may be external to the normal game catalog.
+            solo_ids={g.game_id for g in self.registry.catalog() if g.max_players==1}
+            own_solos=self.store.arcade_solo_bests_for(self.callsign,solo_game_ids=solo_ids)
+            # Prefer our own multiplayer scores, then rotate neighbor rumors.
             origins=([self.callsign] if self.callsign in origins else []) + [p for p in origins if p!=self.callsign]
             origin=origins[self._gossip_next_index % len(origins)]
             entries,score_version=self.store.arcade_gossip_top_for(
-                origin,4 if origin==self.callsign else 3)
-            if not entries:
+                origin,4 if origin==self.callsign else 3,
+                exclude_game_ids=(g for g,_ in own_solos) if origin==self.callsign else ())
+            if not entries and not own_solos:
                 return False
-            payload=encode_gossip(origin,self.callsign,entries,version=score_version)
+            if own_solos:
+                # Add all solo bests to each packet whenever they fit; for a
+                # future catalog too large for 200B, chunk/rotate naturally.
+                main_len=3+len(origin.encode('ascii'))*(origin!=self.callsign)+4*len(entries)
+                available=max(0,(MAX_GOSSIP_PAYLOAD-main_len-2)//4)
+                if available<1:
+                    return False
+                if len(own_solos)>available:
+                    start=(self._gossip_next_index*available)%len(own_solos)
+                    solo_entries=[own_solos[(start+i)%len(own_solos)] for i in range(available)]
+                else:
+                    solo_entries=own_solos
+            else:
+                solo_entries=[]
+            payload=encode_gossip(origin,self.callsign,entries,version=score_version,
+                                  solo_entries=solo_entries)
             packet=Packet(255,Kind.SCORE_GOSSIP,0,0,0,self.callsign,"*",payload)
             self._transmit(encode(packet))
             self._gossip_next_index+=1
@@ -1901,12 +1922,21 @@ class ArcadeService:
             return
         from .score_gossip import decode_gossip
         try:
-            origin,entries,score_version=decode_gossip(packet.payload,packet.source,include_version=True)
-            # Ignore own echoes; over-the-air claims remain unverified.
-            if origin == self.callsign:
+            origin,entries,score_version,solo_entries=decode_gossip(
+                packet.payload,packet.source,include_version=True,include_solo=True)
+            # Ignore own echoes; gossip is unverified. The solo annex always
+            # belongs to packet.source, not a relayed third-party origin.
+            if packet.source==self.callsign:
                 return
-            if self.store.hear_arcade_scores(origin,entries,version=score_version):
-                self._emit("arcade_scores_updated", origin=origin, heard_from=packet.source)
+            changed=set()
+            if origin!=self.callsign and entries and self.store.hear_arcade_scores(
+                    origin,entries,version=score_version):
+                changed.add(origin)
+            if solo_entries and self.store.hear_arcade_scores(
+                    packet.source,solo_entries,version=2):
+                changed.add(packet.source)
+            for subject in sorted(changed):
+                self._emit("arcade_scores_updated", origin=subject, heard_from=packet.source)
         except ValueError:
             return
 

@@ -242,22 +242,43 @@ class SessionStore:
                 UNION SELECT player FROM arcade_high_scores ORDER BY player""").fetchall()
         return [row[0] for row in rows]
 
+    def arcade_solo_bests_for(self, player: str, *, solo_game_ids=()) -> list[tuple[int,int]]:
+        """Only this station's locally witnessed single-player best results.
+
+        A solo run can live outside the normal game registry (e.g., Globus
+        Geography) or inside a registered game with a 1-player session.
+        Gossip rumors are NEVER reattributed as a local solo result.
+        """
+        fixed_ids=set(solo_game_ids)
+        with self._lock:
+            rows=self.db.execute("""SELECT game_id,score,metrics FROM arcade_personal_bests
+                WHERE player=? AND source='witnessed' ORDER BY game_id""",(player,)).fetchall()
+        result=[]
+        for row in rows:
+            try:meta=json.loads(row["metrics"])
+            except (ValueError,TypeError):meta={}
+            if (isinstance(meta,dict) and
+                    (meta.get("result")=="solo" or meta.get("solo") is True or
+                     row["game_id"] in fixed_ids) and
+                    1<=int(row["score"])<=1000):
+                result.append((int(row["game_id"]),int(row["score"])))
+        return result
+
     def arcade_top_for(self, player: str, limit: int=4) -> list[tuple[int,int]]:
         return self.arcade_gossip_top_for(player,limit)[0]
 
-    def arcade_gossip_top_for(self,player: str,limit=4):
+    def arcade_gossip_top_for(self,player: str,limit=4,*,exclude_game_ids=()):
+        """Ordinary postcard contents; excluded solo games go in the annex."""
+        excluded=set(exclude_game_ids)
         with self._lock:
-            # Version 2 only: best match, not cumulative wins.
             rows=self.db.execute("""SELECT game_id,score FROM arcade_personal_bests
-                WHERE player=? ORDER BY score DESC,game_id LIMIT ?""",
-                (player,min(limit,4))).fetchall()
+                WHERE player=? ORDER BY score DESC,game_id""",(player,)).fetchall()
             version=2
             if not rows:
                 rows=self.db.execute("""SELECT game_id,score FROM arcade_high_scores
-                    WHERE player=? ORDER BY score DESC,game_id LIMIT ?""",
-                    (player,min(limit,4))).fetchall()
+                    WHERE player=? ORDER BY score DESC,game_id""",(player,)).fetchall()
                 version=1
-        return [(int(r[0]),int(r[1])) for r in rows],version
+        return [(int(r[0]),int(r[1])) for r in rows if r[0] not in excluded][:min(limit,4)],version
 
     def load_wayfarer_local(self, session: str, actor: str) -> dict[str, Any]:
         with self._lock:

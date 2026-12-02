@@ -95,3 +95,24 @@ scores as unverified claims. Payload v1 continues to mean legacy cumulative
 career totals and is never silently mixed with v2 performance bests. Earlier
 receivers that cannot decode v2 can ignore it. Radio idle gossip behavior is
 otherwise unchanged.
+
+## 2026-12-02: Solo-game best scores in every gossip postcard
+
+`SCORE_GOSSIP` v3 carries two score subjects in **one** RF packet: the old
+0–4 normal scores (which may be relayed from another station), plus the
+packet sender's locally witnessed solo-game **personal bests**. Each solo
+entry is one game ID and a u24 0–1,000 Arcade Performance score. A new solo
+quiz such as Globus Geography (game #19) can be present even if it is not
+registered as an RF game; completed 1-player sessions are also recognized.
+There is no quiz-traffic radio session. Nothing about target countries,
+answer locations, player guesses or timing details is broadcast.
+
+One solo record adds six bytes to the prior postcard (version/score-format
+byte, count byte, game ID and u24 score); an example four-score self postcard
+rises from 19 to 25 payload bytes before framing. A solo-only one-game
+postcard is nine bytes. All sender solo results fit in each postcard until
+the catalog gets large, after which the encoder rotates bounded chunks across
+ordinary existing gossip opportunities (200-byte payload cap). Existing
+v1/v2 packets remain readable, but older clients must upgrade to decode v3.
+Receiving stations learn both the normal origin and the sender's solo scores,
+without treating third-party rumors as the sender's own results.

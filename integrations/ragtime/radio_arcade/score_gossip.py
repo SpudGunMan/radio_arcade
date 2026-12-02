@@ -3,7 +3,9 @@
 Protocol v1: version:u8, origin-length:u8 (zero means sender),
 origin ASCII, count:u8, repeated (game-id:u8, cumulative-points:u24).
 Gossip v2 retains v1's byte size but contains best-run scores (0–1000),
-not cumulative career XP. v1 still decodes and stays in its legacy ledger.
+not cumulative career XP. v3 appends the packet sender's own solo-game
+personal bests to *every* postcard (including third-party rumors). Each
+section keeps its own score subject; old v1/v2 packets remain decodable.
 Gossip is a *claim*, not a signed/verified leaderboard. Never transmit session
 identities, opponents, personal history or unbounded text in gossip.
 """
@@ -11,6 +13,10 @@ from __future__ import annotations
 
 MAX_POINTS = 0xFFFFFF
 MAX_ITEMS = 4
+# Leave 40 bytes for the full v6 packet header, callsigns and future framing.
+# Today's one-player games all fit; if more are added, rotate chunks without
+# silently dropping games or allocating extra RF packets.
+MAX_GOSSIP_PAYLOAD = 200
 
 
 def arcade_awards(session: dict) -> dict[str, int]:
@@ -109,56 +115,120 @@ def arcade_performance(session: dict) -> dict[str, dict]:
         entry[player]={"score":score,"result":status,"turns":turns,
                        "actions":actions,"rounds":rounds,
                        "pace":speed,"technique":skill,"outcome":base,
-                       "detail":descriptor,"game_id":session.get("game_id")}
+                       "detail":descriptor,"game_id":session.get("game_id"),
+                       "solo":len(players)==1}
     return entry
 
 
-def encode_gossip(origin: str, sender: str, entries: list[tuple[int, int]], *, version: int = 1) -> bytes:
-    from .service import station_name
-    origin, sender = station_name(origin), station_name(sender)
-    name = b"" if origin == sender else origin.encode("ascii")
-    limit = 4 if not name else 3  # typical 6-character call stays within one FSK codeword
-    if not entries or len(entries) > limit:
-        raise ValueError("gossip must contain 1-4 scores (3 for relayed scores)")
-    if version not in (1,2):raise ValueError("invalid gossip scoring version")
-    payload = bytearray((version, len(name)))
-    payload.extend(name)
-    payload.append(len(entries))
-    seen = set()
+def _append_score_entries(payload: bytearray, entries: list[tuple[int,int]], *,
+                          version: int) -> None:
+    """Shared validation for both subjects in a bundled score postcard."""
+    seen=set()
     for game_id, score in entries:
-        if type(game_id) is not int or not 1 <= game_id <= 254 or game_id in seen or type(score) is not int or not 1 <= score <= (1000 if version==2 else MAX_POINTS):
+        if (type(game_id) is not int or not 1 <= game_id <= 254 or game_id in seen
+                or type(score) is not int or not 1 <= score <=
+                (1000 if version == 2 else MAX_POINTS)):
             raise ValueError("invalid or duplicate gossip entry")
         seen.add(game_id)
         payload.append(game_id)
-        payload.extend(score.to_bytes(3, "big"))
+        payload.extend(score.to_bytes(3,"big"))
+
+
+def encode_gossip(origin: str, sender: str, entries: list[tuple[int,int]], *,
+                  version: int=1, solo_entries: list[tuple[int,int]] | None=None) -> bytes:
+    """v3 carries unrelated gossip plus *sender-owned* solo bests in one packet.
+
+    v3: [3, main_score_version(1/2), origin_length, origin?, main_count,
+         (game,u24)*main_count, solo_count, (game,u24)*solo_count].
+    The solo section is always attributed to the outer RF sender, never the
+    relayed origin. Without solo scores, emit the exact v1/v2 wire format.
+    """
+    from .service import station_name
+    origin, sender=station_name(origin),station_name(sender)
+    solo=list(solo_entries or ())
+    name=b"" if origin==sender else origin.encode("ascii")
+    limit=4 if not name else 3
+    if version not in (1,2) or len(entries)>limit or (not entries and not solo):
+        raise ValueError("invalid gossip version, count, or empty postcard")
+    if len(solo)>255:
+        raise ValueError("too many solo scores for one postcard")
+    if solo and origin==sender and set(g for g,_ in entries)&set(g for g,_ in solo):
+        raise ValueError("solo games must not be duplicated in the main section")
+    payload=bytearray((3,version,len(name))) if solo else bytearray((version,len(name)))
+    payload.extend(name)
+    payload.append(len(entries))
+    _append_score_entries(payload,entries,version=version)
+    if solo:
+        payload.append(len(solo))
+        _append_score_entries(payload,solo,version=2)
+        if len(payload)>MAX_GOSSIP_PAYLOAD:
+            raise ValueError("gossip exceeds bounded packet payload")
     return bytes(payload)
 
 
-def decode_gossip(data: bytes, sender: str, *, include_version=False) -> tuple:
+def decode_gossip(data: bytes, sender: str, *, include_version=False,
+                  include_solo=False) -> tuple:
     from .service import station_name
-    if type(data) is not bytes or len(data) < 7 or data[0] not in (1,2) or data[1] > 15:
+    if type(data) is not bytes or len(data)<3 or data[0] not in (1,2,3):
         raise ValueError("invalid gossip version or length")
-    n = data[1]
-    if len(data) < 3 + n:
+    bundled=data[0]==3
+    if bundled:
+        if len(data)<6 or data[1] not in (1,2):
+            raise ValueError("invalid bundled score format")
+        main_version=data[1]
+        position=2
+        if len(data)>MAX_GOSSIP_PAYLOAD:
+            raise ValueError("gossip exceeds bounded packet payload")
+    else:
+        main_version=data[0]
+        position=1
+    n=data[position]
+    if n>15 or len(data)<position+2+n:
         raise ValueError("truncated gossip origin")
     try:
-        origin = station_name(data[2:2+n].decode("ascii")) if n else station_name(sender)
-    except (UnicodeError, ValueError) as exc:
+        origin=station_name(data[position+1:position+1+n].decode("ascii")) if n else station_name(sender)
+    except (UnicodeError,ValueError) as exc:
         raise ValueError("invalid gossip origin") from exc
-    count = data[2+n]
-    if not 1 <= count <= (3 if n else 4) or len(data) != 3+n+count*4:
-        raise ValueError("invalid gossip count or packet length")
-    entries = []
-    seen = set()
-    for i in range(count):
-        offset = 3+n+4*i
-        game_id = data[offset]
-        score = int.from_bytes(data[offset+1:offset+4], "big")
-        if not 1 <= game_id <= 254 or not 1 <= score <= (1000 if data[0]==2 else MAX_POINTS) or game_id in seen:
+    position+=1+n
+    count=data[position]
+    position+=1
+    if count>(3 if n else 4) or (not bundled and count==0):
+        raise ValueError("invalid gossip count")
+    if len(data)<position+4*count+(1 if bundled else 0):
+        raise ValueError("truncated gossip scores")
+    entries=[]
+    seen=set()
+    for _ in range(count):
+        game_id=data[position]
+        score=int.from_bytes(data[position+1:position+4],"big")
+        if (not 1<=game_id<=254 or game_id in seen or
+                not 1<=score<=(1000 if main_version==2 else MAX_POINTS)):
             raise ValueError("invalid gossip score")
         seen.add(game_id)
-        entries.append((game_id, score))
-    return (origin,entries,data[0]) if include_version else (origin,entries)
+        entries.append((game_id,score))
+        position+=4
+    solos=[]
+    if bundled:
+        solo_count=data[position]
+        position+=1
+        if not solo_count or len(data)!=position+solo_count*4:
+            raise ValueError("invalid solo count or postcard length")
+        seen_solo=set()
+        for _ in range(solo_count):
+            game_id=data[position]
+            score=int.from_bytes(data[position+1:position+4],"big")
+            if not 1<=game_id<=254 or game_id in seen_solo or not 1<=score<=1000:
+                raise ValueError("invalid solo best-run score")
+            seen_solo.add(game_id)
+            solos.append((game_id,score))
+            position+=4
+        if origin==station_name(sender) and seen&seen_solo:
+            raise ValueError("duplicate score subjects in bundled postcard")
+    elif position!=len(data):
+        raise ValueError("invalid gossip packet length")
+    if include_solo:
+        return (origin,entries,main_version,solos) if include_version else (origin,entries,solos)
+    return (origin,entries,main_version) if include_version else (origin,entries)
 
 
 class PassiveScoreWitness:
