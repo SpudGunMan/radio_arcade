@@ -475,6 +475,7 @@ class NativeArcadeTabs:
             self.show_lobby(focus=False)
 
     def station_changed(self):
+        self.bridge.geo_challenge.stop()
         for tab in list(self.opened):
             if tab != LOBBY:
                 self.plugin.close_tab(tab)
@@ -994,6 +995,7 @@ class NativeArcadeTabs:
                     ui.item("find", "Find players (CQ)…"),
                     ui.item("games", "Game library"),
                     ui.item("scores", "Heard high scores"),
+                    ui.item("geo-launch", "Globus Geography · Solo offline"),
                     ui.item("hidden", "Tables set aside"),
                     ui.item("refresh", "Refresh tables"),
                     ui.separator(),
@@ -1020,7 +1022,10 @@ class NativeArcadeTabs:
         if self.send_feedback:
             side.append(ui.label("RADIO · " + self.send_feedback))
         if self.lobby_view == "scores":
-            side.append(ui.label("BEST MATCHES / 1,000 · PACE + OBJECTIVES · HEARD CLAIMS UNVERIFIED"))
+            side += [ui.label("SOLO / OFFLINE GAMES · NO RF TO PLAY"),
+                     ui.button("geo-launch", "🌐 Play Globus Geography",
+                               tip="10 locations per run · click Globus"),
+                     ui.label("BEST RUNS / 1,000 · HEARD CLAIMS UNVERIFIED")]
         elif self.lobby_view == "match":
             heard = self._heard_cqs()
             chosen = self._selected_cq()
@@ -1827,6 +1832,9 @@ class NativeArcadeTabs:
     def control(self, tab, control, value, what):
         if tab not in self.opened:
             return
+        if tab == "arcade:geo":
+            self.bridge.geo_challenge.control(control,value,what)
+            return
         if control == "cancel-score-gossip":
             engine=self._engine()
             if engine:engine.cancel_score_gossip()
@@ -1855,7 +1863,7 @@ class NativeArcadeTabs:
                 self._error("Web interface unavailable; enable the built-in web view")
             return
         if tab == LOBBY and control in ("actions", "table-actions"):
-            if value in ("new", "find", "games", "scores", "hidden", "refresh", "full", "web") and control == "actions":
+            if value in ("new", "find", "games", "scores", "geo-launch", "hidden", "refresh", "full", "web") and control == "actions":
                 self.control(tab, value, None, "")
             elif value in ("open", "accept", "archive", "restore", "hide", "unhide") and control == "table-actions":
                 self.control(tab, value, None, "")
@@ -1867,6 +1875,8 @@ class NativeArcadeTabs:
                 self._find_players()
             elif control == "games":
                 self._open_game_library()
+            elif control == "geo-launch":
+                self.bridge.geo_challenge.open()
             elif control == "scores":
                 self.lobby_view = "scores"
                 self._layout(LOBBY, self._lobby_layout())
@@ -2124,6 +2134,9 @@ class NativeArcadeTabs:
                 self.library_page = max(0, self.library_page + (1 if command.endswith("next") else -1))
                 self._layout(LOBBY, self._lobby_layout())
                 self.plugin.refresh(LOBBY)
+            elif command == "geo-launch":
+                self.bridge.geo_challenge.open()
+                return
             elif command == "scores":
                 self.lobby_view = "tables" if self.lobby_view=="scores" else "scores"
                 self.plugin.refresh(LOBBY)
@@ -2240,6 +2253,9 @@ class NativeArcadeTabs:
         _arcade_backdrop(canvas)
         if tab == LOBBY:
             self._paint_lobby(canvas)
+            return
+        if tab == "arcade:geo":
+            self.bridge.geo_challenge.paint(canvas)
             return
         if tab.startswith("watch:"):
             monitor = getattr(self.bridge, "spectators", None)
@@ -2705,18 +2721,23 @@ class NativeArcadeTabs:
         scores=engine.arcade_leaderboard(20) if engine else []
         canvas.font(20,bold=True);canvas.text_colour(ARCADE["amber"])
         canvas.text(24,y,"🏆  HEARD-ON-AIR HIGH SCORES")
-        _arcade_eyebrow(canvas,24,y+31,"BEST RUN / 1,000 · PACE + OBJECTIVES · HEARD CLAIMS UNVERIFIED",width=canvas.width-48)
+        _arcade_eyebrow(canvas,24,y+31,"BEST RUN / 1,000 · HEARD CLAIMS UNVERIFIED",width=canvas.width-48)
+        self._canvas_button(canvas,LOBBY,"geo-launch","🌐  GLOBUS GEOGRAPHY · SOLO",
+                            24,y+53,min(320,max(80,canvas.width-48)),36)
         if not scores:
             canvas.font(14);canvas.text_colour(ARCADE["muted"])
-            canvas.text(24,y+70,"Complete or overhear a match to see scores.")
+            canvas.text(24,y+110,"Play a solo game or overhear a match to see scores.")
             return
-        for i,row in enumerate(scores[:min(len(scores),max(0,(canvas.height-y-60)//36))]):
+        for i,row in enumerate(scores[:min(len(scores),max(0,(canvas.height-y-112)//36))]):
             try:
-                game=engine.registry.by_id(row["game_id"])
-                label="%s  %s · %s" % (GAME_GLYPHS.get(game.key,"◈"),row["player"],game.name)
+                if row["game_id"]==19:
+                    label="🌐  %s · Globus Geography"%row["player"]
+                else:
+                    game=engine.registry.by_id(row["game_id"])
+                    label="%s  %s · %s" % (GAME_GLYPHS.get(game.key,"◈"),row["player"],game.name)
             except ValueError:
                 label="✦  %s · Game #%s"%(row["player"],row["game_id"])
-            top=y+57+i*36
+            top=y+108+i*36
             _arcade_panel(canvas,24,top,max(120,canvas.width-48),32,accent=ARCADE["violet"])
             canvas.text_colour(ARCADE["text"]);canvas.font(13,bold=True)
             canvas.text(35,top+8,_arcade_fit(label,max(85,canvas.width-180),13,bold=True))
@@ -4344,6 +4365,8 @@ class NativeArcadeTabs:
             self.plugin.refresh(e.tab)
 
     def closed(self, tab):
+        if tab == "arcade:geo":
+            self.bridge.geo_challenge.stop()
         # Closing a tab is not the same as reading its messages. Preserve its
         # unread count so it is still visible when the table is reopened.
         self._forget(tab)

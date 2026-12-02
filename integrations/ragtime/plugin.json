@@ -13,7 +13,8 @@
     "broadcast",
     "session",
     "menu",
-    "tabs"
+    "tabs",
+    "globus"
   ],
   "seals": false,
   "url": "https://github.com/tcarwash/radio_arcade",

@@ -1657,13 +1657,15 @@ class ArcadeWindow(QMainWindow):
                 title=game.name
                 glyph=GAME_GLYPHS.get(game.key,"✦")
             except (KeyError,ValueError):
-                title=f"Game #{score['game_id']}"
-                glyph="✦"
+                title="Globus Geography" if score['game_id']==19 else f"Game #{score['game_id']}"
+                glyph="🌐" if score['game_id']==19 else "✦"
             version=score.get("scoring_version",1)
             metrics=score.get("metrics") or {}
             note=(f" · {metrics['result']} · {metrics['turns']} rounds/moves · "
                   f"pace {metrics['pace']} + skill {metrics['technique']}"
-                  if version==2 and metrics.get("turns") else "")
+                  if version==2 and metrics.get("turns") else
+                  f" · {metrics.get('difficulty','Solo')} · {metrics.get('rounds',10)} locations · "
+                  f"avg {metrics.get('avg_km','—')} km" if version==2 and score['game_id']==19 else "")
             body.addWidget(info_label(f"{pos:02d}  {glyph}  {score['player']} · {title}  "
                                       f"{score['score']:,} {'/ 1,000 Best' if version==2 else 'Legacy career'} "
                                       +("· Witnessed" if score["source"]=="witnessed" else "· Heard claim")

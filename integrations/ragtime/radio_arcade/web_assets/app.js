@@ -300,12 +300,16 @@ function renderLeaderboard(scores=[]) {
   if(!scores.length){root.append(node("p","","No witnessed or heard scores yet. Complete a game or hear a score postcard."));return;}
   const names=new Map((state.snapshot?.catalog||[]).map(g=>[g.game_id,g]));
   for(const [index,score] of scores.entries()){
-    const game=names.get(score.game_id)||{name:"Game #"+score.game_id,key:""};
+    const game=names.get(score.game_id)||(score.game_id===19
+      ? {name:"Globus Geography",key:"globus-geography"}
+      : {name:"Game #"+score.game_id,key:""});
     const row=node("div","leaderboard-row");
-    const icon=(GAME_PREVIEWS[game.key]||["✦"])[0];
+    const icon=score.game_id===19?"🌐":(GAME_PREVIEWS[game.key]||["✦"])[0];
     const isBest=score.scoring_version===2;
     const metrics=score.metrics||{};
-    const description=isBest?metrics.turns?
+    const description=isBest&&score.game_id===19&&metrics.result==="solo"
+      ? `Solo · ${metrics.difficulty||metrics.mode||"Geography"} · ${metrics.rounds||10} locations · avg ${metrics.avg_km??"—"} km · ${metrics.avg_seconds??"—"} s`
+      : isBest?metrics.turns?
       `${metrics.result} · ${metrics.turns} moves/rounds · pace +${metrics.pace} · skill +${metrics.technique} · ${metrics.detail}`:
       "Best match · breakdown available only to the original witness":
       "Legacy career XP · not directly comparable with best-match results";
@@ -316,7 +320,7 @@ function renderLeaderboard(scores=[]) {
                     (isBest?" / 1k":"")),
                node("span","leaderboard-source",(isBest?"Best":"Legacy")+" · "+
                     (score.source==="witnessed"?"Witnessed":"Heard claim")));
-    if(isBest&&metrics.turns){
+    if(isBest&&(metrics.turns||score.game_id===19)){
       const detail=node("small","leaderboard-detail",description);
       row.append(detail);
     }

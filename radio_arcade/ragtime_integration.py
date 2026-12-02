@@ -738,6 +738,8 @@ class RagtimeArcade:
         self.tabs = NativeArcadeTabs(plugin, self)
         from .world_globus import WorldGlobus
         self.world_globus = WorldGlobus(plugin, self)
+        from .geo_challenge_ragtime import GeoChallengeRagtime
+        self.geo_challenge = GeoChallengeRagtime(plugin, self)
         plugin.on_ready(self._ready)
         plugin.on_message(lambda message: self.transport.received(message))
         plugin.on_transport(self._transport)
@@ -754,6 +756,7 @@ class RagtimeArcade:
 
     def _ready(self):
         self.world_globus.bind()  # Host capability may be negotiated at hello.
+        self.geo_challenge.bind()
         self._create_engine()
         # Ragtime permits at most 12 submenu entries. The full catalog lives
         # in the native Arcade lobby; the station menu is a quick-access list.
@@ -770,6 +773,7 @@ class RagtimeArcade:
         self.plugin.set_menu([
             {"id": "open", "label": "Open Radio Arcade"},
             {"id": "web", "label": "Open Radio Arcade in browser"},
+            {"id": "geo", "label": "Globus Geography · Solo (offline)"},
             {"id": "invite", "label": "Invite to a game", "needs": "any", "items": games},
             {"id": "ragchew", "label": "Ask for a ragchew", "needs": "broadcast"},
         ])
@@ -816,6 +820,7 @@ class RagtimeArcade:
             self.plugin.log("Cannot persist Radio Arcade compatibility mode:", exc)
 
     def _create_engine(self):
+        self.geo_challenge.stop()
         if self.world_globus.session_id:
             self.world_globus.disable()  # New station/engine must not reuse prior game overlay.
         if not self.plugin.call:
@@ -1477,6 +1482,8 @@ class RagtimeArcade:
             self.raise_window()
         elif item == "web":
             self.open_web_window()
+        elif item == "geo":
+            self.geo_challenge.open()
         elif item == "ragchew" and call:
             self.plugin.request_call(call, "for a Radio Arcade game")
         elif item.startswith(("game:", "accept:", "sync:")) and call and self.engine:
@@ -1641,6 +1648,7 @@ class RagtimeArcade:
         self.transport.close()
 
     def shutdown(self):
+        self.geo_challenge.stop()
         self.world_globus.disable()
         self._close_engine()
         if self.qt_app:

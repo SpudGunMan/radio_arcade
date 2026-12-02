@@ -139,6 +139,52 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(self.aa.engine.session(sid)["status"], "active")
         self.assertEqual(self.ab.engine.session(sid)["status"], "active")
 
+    def test_globus_geography_solo_from_scores_records_best_without_rf(self):
+        from types import SimpleNamespace
+        from radio_arcade.geo_challenge import GAME_ID
+        layers, callbacks = {}, []
+        self.pa.has_globus = True
+        self.pa.globus_layer = lambda layer,title,marks,**kw: layers.__setitem__(layer,list(marks))
+        self.pa.globus_remove = lambda layer: layers.pop(layer,None)
+        self.pa.globus_listen = lambda *args,**kwargs: None
+        self.pa.on_globus_click = lambda callback: callbacks.append(callback)
+        before=(len(self.a.sent),len(self.b.sent))
+        self.a.control("arcade","actions","scores")
+        pump(self.a,self.b)
+        self.assertIsNotNone(self.a.find_control("arcade","geo-launch"))
+        self.a.control("arcade","geo-launch")
+        pump(self.a,self.b)
+        tab="arcade:geo"
+        self.assertIn(tab,self.a.tabs)
+        self.a.control(tab,"geo-mode","dxcc","change")
+        self.a.control(tab,"geo-start")
+        pump(self.a,self.b)
+        game=self.aa.geo_challenge.game
+        self.assertEqual(game.mode,"dxcc")
+        self.assertEqual(game.phase,"question")
+        self.assertIn("arcade-geo-guess",layers)
+        self.assertEqual(len(callbacks),1)
+        for q in game.questions:
+            callbacks[0](SimpleNamespace(lat=q.lat,lon=q.lon,mark=None))
+            pump(self.a,self.b)
+            self.assertEqual(game.phase,"feedback")
+            self.assertEqual(len(layers["arcade-geo-guess"]),3)
+            self.a.control(tab,"geo-next")
+            pump(self.a,self.b)
+        self.assertEqual(game.phase,"finished")
+        self.assertEqual(game.total,1000)
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+        best=next(item for item in self.aa.engine.arcade_leaderboard()
+                  if item["game_id"]==GAME_ID)
+        self.assertEqual(best["score"],1000)
+        self.assertEqual(best["player"],"AG7SU")
+        self.assertFalse(layers)
+        self.a.control(tab,"geo-home")
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.tabs.lobby_view,"scores")
+        self.a.paint("arcade",width=900,height=580)
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+
     def test_world_conquest_globus_button_is_optional_and_reuses_native_moves(self):
         from radio_arcade.world_globus import WorldGlobus, REGIONS_LAYER, ARMIES_LAYER
         sid=self._invite("world-conquest")
