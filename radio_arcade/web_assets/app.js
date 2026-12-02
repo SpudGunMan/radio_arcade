@@ -2096,6 +2096,7 @@ function previewWayfarerDraft(view, action){
                 "crystal grotto","abandoned guardroom","sunken vault","stone gallery"];
   let x=view.location%16, y=Math.floor(view.location/16);
   let inventory=view.inventory_mask||0, claimedKeys=view.keys_claimed||0, gates=view.gates||0;
+  let newEvents=0;
   const claimed=new Set([...(view.claimed_rooms||[]),
     ...(view.pending_events||[]).filter(item=>item[0]===0).map(item=>item[1])]);let collected=0;
   const world=view.world_objects||{keys:[],vaults:[],answers:[]};
@@ -2104,23 +2105,147 @@ function previewWayfarerDraft(view, action){
     if(x<0||y<0||x>=16||y>=16)throw Error("The passage ends: route leaves the map");
     const pos=y*16+x, vault=world.vaults.indexOf(pos), key=world.keys.indexOf(pos);
     if(code===4 && (view.tile_codes[pos]&8) && !claimed.has(pos) && (vault<0 || (gates&(1<<vault)))){
-      claimed.add(pos);collected++;
+      claimed.add(pos);collected++;newEvents++;
     }else if(code===5 && key>=0 && !(claimedKeys&(1<<key))){
-      inventory|=1<<key;claimedKeys|=1<<key;
+      inventory|=1<<key;claimedKeys|=1<<key;newEvents++;
     }else if(code>=6){
       if(vault<0)throw Error("There is no inscribed vault here");
       if(!(inventory&(1<<vault)))throw Error("You need the matching sigil");
       if(code-6!==world.answers[vault])throw Error("The inscription calls for another direction");
+      if(!(gates&(1<<vault)))newEvents++;
       gates|=1<<vault;
     }
   }
   const title=places[view.tile_codes[y*16+x]&7];
-  return {position:y*16+x, title, collected, inventory, gates,
-          summary:title+" · ("+(x+1)+", "+(y+1)+") · +"+collected+
-                  " relics · "+action.length+" RF action bytes"};
+  return {position:y*16+x, title, collected, newEvents, inventory, gates,
+          summary:title+" · "+(x+1)+", "+(y+1)+(newEvents?" · ✧ "+newEvents+" discovery":"")};
 }
 
 function renderWayfarer(session, view, block) {
+  if(view.version===3){
+    const editable=!isObserver()&&session.status==="active"&&
+      session.current_player===state.snapshot?.callsign;
+    const canRadio=editable&&(isPractice()||!!state.snapshot?.tx_enabled)&&!session.pending_action;
+    const scene=node("section","wf-adventure");
+    const upper=node("div","wf-overline","✦  THE WAYFARER'S JOURNAL  /  LOST ROAD");
+    const header=node("div","wf-hero");
+    const glyph=node("div","wf-sigil","✧");
+    const heading=node("div","wf-heading");
+    heading.append(node("p","wf-coordinate","🧭 "+(view.location%16+1)+", "+(Math.floor(view.location/16)+1)
+      +"   ·   "+(view.journal?.explored||0)+" rooms explored"));
+    heading.append(node("h2","wf-room",view.room||"The unknown"));
+    heading.append(node("p","wf-prose",view.description||"A quiet passage lies ahead."));
+    header.append(glyph,heading);
+    scene.append(upper,header);
+    const score=node("div","wf-score");
+    score.append(node("span","", "✧  "+(view.provisional_score||0)+" relics"));
+    score.append(node("span","", "🗝  "+(view.inventory?.length||0)+" sigils"));
+    if(view.pending_count)score.append(node("span","wf-pending",
+      "◈  "+view.pending_count+" shared discover"+(view.pending_count===1?"y":"ies")+" in satchel"));
+    if(session.pending_action)score.append(node("span","wf-pending","⏳ Awaiting radio confirmation"));
+    scene.append(score);
+    const compile=(value)=>compileWayfarer(value||"look",64);
+    const preview=(value)=>{
+      const steps=compile(value);
+      const result=previewWayfarerDraft(view,steps);
+      // RF is triggered only by the player's current *interaction*, not a
+      // walk or any background queue change.
+      const radio=canRadio&&steps.some(x=>x>=4)&&
+        ((view.pending_count||0)+result.newEvents)>0;
+      return {steps,result,radio};
+    };
+    const play=async(command)=>{
+      if(!editable)return;
+      await sendCommand("play_wayfarer",{session_id:session.id,text:command});
+    };
+    const main=node("div","wf-main");
+    const compass=node("div","wf-compass");
+    compass.append(node("div","wf-compass-label","THE PATH"));
+    const pad=node("div","wf-pad");
+    for(const [direction,glyph,index] of [
+      ["north","↑",1],["west","←",3],["east","→",5],["south","↓",7]]){
+      const button=node("button","wf-direction",glyph);
+      button.type="button";
+      const col=view.location%16,row=Math.floor(view.location/16);
+      const blocked=(direction==="north"&&row===0)||(direction==="south"&&row===15)||
+        (direction==="west"&&col===0)||(direction==="east"&&col===15);
+      button.disabled=!editable||blocked;
+      button.title=blocked?"The passage ends here":"Go "+direction+" · local, no RF";
+      button.style.gridArea=["","1 / 2","","2 / 1","","2 / 3","","3 / 2"][index];
+      button.onclick=()=>play(direction);
+      pad.append(button);
+    }
+    pad.append(node("div","wf-compass-center","✦"));
+    compass.append(pad,node("p","wf-note","Steps are yours alone · no airtime"));
+    const encounters=node("div","wf-encounters");
+    encounters.append(node("div","wf-compass-label","WHAT WILL YOU DO?"));
+    const addAct=(command,label)=>{
+      const b=node("button","wf-action",label);
+      b.type="button";b.disabled=!editable;
+      try{if(preview(command).radio)b.append(node("span","wf-rf","📡"));}catch(_){}
+      b.title="Interact"+(b.querySelector(".wf-rf")?" · will batch shared progress over RF":" · local");
+      b.onclick=()=>play(command);
+      encounters.append(b);
+    };
+    addAct("search","🔎  Search here");
+    if(view.object==="sigil")addAct("take sigil","✧  Take the sigil");
+    if(view.object==="vault"){
+      const answers=node("select","wf-answer");
+      for(const option of ["north","east","south","west"]){
+        const o=node("option","",option[0].toUpperCase()+option.slice(1));o.value=option;answers.append(o);
+      }
+      answers.disabled=!editable;
+      const answerButton=node("button","wf-action","🗝  Answer the inscription");
+      answerButton.disabled=!editable||!view.inventory?.length;
+      // Any successful vault unlock can change the shared world.
+      answerButton.append(node("span","wf-rf",canRadio?"📡":""));
+      answerButton.onclick=()=>play("answer "+answers.value);
+      encounters.append(answers,answerButton);
+    }
+    const notes=node("details","wf-notes");
+    notes.append(node("summary","","📜  Inventory & journal"));
+    notes.append(node("p","",view.inventory?.join(", ")||"Your pack is empty."));
+    notes.append(node("p","","Rooms in journal: "+(view.journal?.explored||0)+
+      " · Confirmed: "+(view.journal?.confirmed||0)));
+    encounters.append(notes);
+    main.append(compass,encounters);
+    scene.append(main);
+
+    const route=node("div","wf-route");
+    const routeHead=node("div","wf-route-heading","✦  PLAN AN EXPEDITION");
+    const routeRow=node("div","wf-route-row");
+    const input=node("input","wf-command");
+    input.type="text";input.placeholder="east 3, search, south 2, take sigil …";
+    input.setAttribute("aria-label","Plan a Wayfarer expedition");
+    input.disabled=!editable;
+    const go=node("button","button primary wf-go","▶  Set out");
+    go.disabled=true;
+    const hint=node("p","wf-route-hint","Chain actions; discoveries travel together in one RF batch.");
+    const update=()=>{
+      try{
+        const {steps,result,radio}=preview(input.value);
+        go.disabled=!editable||!steps.length;
+        go.textContent=radio?"▶  Set out  📡":"▶  Set out";
+        hint.textContent=(steps.length?result.summary:"Travel or search to begin")+
+          (radio?" · 📡 Shared discoveries bundled for radio":" · Only local exploration");
+      }catch(err){go.disabled=true;hint.textContent=err.message;}
+    };
+    input.addEventListener("input",update);
+    input.addEventListener("keydown",(ev)=>{
+      if(ev.key==="Enter"&&!go.disabled){ev.preventDefault();go.click();}
+    });
+    go.onclick=()=>play(input.value);
+    routeRow.append(input,go);
+    route.append(routeHead,routeRow,hint);
+    scene.append(route);
+    const footer=node("p","wf-rf-legend",
+      "📡 Marks actions that queue radio traffic. Travel, looking and reading never transmit.");
+    scene.append(footer);
+    if(view.checkin_feedback)scene.append(node("p","wf-feedback",view.checkin_feedback));
+    block.append(scene);
+    update();
+    return;
+  }
   for(const line of view.lines)block.append(node("p","turn-meta",line));
   const journal=view.journal;
   if(journal)block.append(node("p","turn-meta",
@@ -2633,7 +2758,7 @@ document.querySelectorAll("[data-onboard]").forEach(b=>b.addEventListener("click
 }));
 
 async function sendCommand(command, extra = {}) {
-  const move=["legal_action","place_word","exchange_word","place_battleship_fleet","checkin_wayfarer"].includes(command)&&extra.session_id;
+  const move=["legal_action","place_word","exchange_word","place_battleship_fleet","checkin_wayfarer","play_wayfarer"].includes(command)&&extra.session_id;
   if(move&&state.submitting.has(extra.session_id))return null;
   if(move){state.submitting.add(extra.session_id);if(state.session?.id===extra.session_id)setTurnBanner(state.session);}
   try {

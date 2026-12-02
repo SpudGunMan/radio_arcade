@@ -2,9 +2,12 @@
 
 Wayfarer is built-in Radio Arcade game **18**. New v3 games let every player
 explore a shared **seed-generated** 16×16 world independently, *including while
-TX is disabled*. Players deliberately **Check in** only when there are
-meaningful shared changes (unique relics, sigils, opened vaults). **Walking,
-reading, map discovery and journal entries are never RF events.**
+TX is disabled*. There is **no separate RF check-in button in the new game
+experience**: players simply explore. The service batches meaningful shared
+discoveries (unique relics, sigils, opened vaults) whenever an explicit
+search, take, or puzzle action can share them. A **📡 icon** marks actions
+which may queue an RF transmission. **Walking, reading, map discovery and
+journal entries never transmit.**
 
 The code is in the same `feature/new-table-games` branch as World Conquest.
 Desktop, web, terminal and Ragtime native tabs share the same authoritative
@@ -81,29 +84,51 @@ and were roughly 26–28 bytes; v3 removes those positions. The seed is
 intentionally repeated in the snapshot for standalone recovery and validated
 against the game instance ID.
 
-## User workflow
+## User workflow — play the adventure
 
-Every UI has two separate operations: **Explore locally / no RF** and
-**Check in shared changes / RF**. The screen shows provisional versus
-confirmed world changes, local room descriptions, an inventory and the number
-of queued shared events. TX can be disabled during exploration; a check-in
-requires TX permission. Check-ins are not triggered by location changes,
-periodic timers, app startup or keyboard input.
+The desktop and browser show a room-focused adventure scene, compass,
+contextual Search/Take/Solve actions, a small expedition planner, and a
+compact journal/satchel counter. The native Ragtime canvas uses a shorter
+contextual button list; the terminal client uses the same service rules.
+There is no separate 'RF check-in' primary action in v3.
+
+- **Walk, look, and read:** local movement and journal persistence only,
+  even with TX off. Clicking directions never transmits.
+- **Search, take a sigil, or solve a vault:** perform the action locally.
+  If any useful shared discoveries are now queued, and TX is permitted,
+  submit **one** compact check-in batch through the existing coordinator.
+  The **📡** marker appears when the action may transmit. Multiple
+  discoveries within a planned route and any earlier provisional
+  discoveries are combined into the same batch (up to 16 events).
+- **TX off or previous send still pending:** gameplay continues locally;
+  discoveries remain provisional in SQLite, with no implicit retransmit.
+  After TX is enabled or the previous send is settled, an explicit
+  search/take/solve can share the saved pending batch. There is no
+  periodic or startup transmission and movement itself never flushes it.
+- **Queued vs. confirmed:** the client never labels an accepted RF queue
+  as verified. Other players see globally confirmed claims only after
+  the coordinator COMMIT; loss/restart recovery uses the existing
+  persistence and snapshot convergence.
 
 The public engine methods are:
 
-- `explore_wayfarer(session_id, commands)`: persist local position, visits and
-  speculative events; no radio send
-- `preview_wayfarer(session_id, commands)`: preview a route and journal visits
-  without moving the local character or sending RF
-- `checkin_wayfarer(session_id)`: coalesce and send only useful shared changes;
-  if none remain, return with no transmission
-- `wayfarer_journal(session_id)`: read that station's local journal
+- `play_wayfarer(session_id, commands)`: local expedition, followed by
+  at most one conditional radio batch for an explicit shared-world
+  interaction. Returns `radio: local|queued|saved_offline|waiting_for_ack`.
+  'queued' means submitted through the radio transport, *not* verified
+  reception or completion.
+- `explore_wayfarer(session_id, commands)`: legacy strictly-local
+  expedition API (kept for compatibility and nontransmitting scripts).
+- `preview_wayfarer(session_id, commands)`: local-only projection.
+- `checkin_wayfarer(session_id)`: lower-level, explicit batch API kept
+  for existing third-party clients, tests and recovery tools.
+- `wayfarer_journal(session_id)`: local journal.
 
-The web client uses matching non-transmitting `explore_wayfarer` and
-`preview_wayfarer` API commands. The `checkin_wayfarer` command obeys the
-normal TX-disabled gate. The Ragtime plugin uses the same service API and
-native tab controls rather than bypassing the coordinator.
+The web client exposes `play_wayfarer` without the unconditional
+TX-disabled gate, since a user must be able to move and save while offline.
+Only the conditional shared batch enters normal transmission permission
+checks. The UI distinguishes actions that can affect shared state rather
+than suggesting that all expedition bytes travel over the air.
 
 ## Convergence and limits
 
@@ -124,7 +149,8 @@ attempted.
 
 Current limitations: no optional shared presence/positions, NPC conversations,
 trading, shared combat, or anti-cheat proof of route. There is no background
-periodic check-in. The explicit check-in is intentional to minimize airtime.
+periodic check-in; sending only follows an explicit, RF-marked player
+interaction and never a passive timer or movement.
 
 ## Validation
 

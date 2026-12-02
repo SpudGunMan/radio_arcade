@@ -1,0 +1,73 @@
+
+/* Wayfarer — a playful, uncluttered adventure surface.  The 📡 marker
+   always denotes a user-initiated action that may actually queue RF. */
+.wf-adventure{
+  width:min(100%,850px);margin:6px auto 0;padding:22px 25px 19px;
+  display:flex;flex-direction:column;gap:15px;color:#e8e7da;
+  background:radial-gradient(ellipse at 84% 4%,rgba(129,145,87,.20),transparent 48%),
+    radial-gradient(ellipse at 5% 95%,rgba(50,135,133,.13),transparent 45%),
+    linear-gradient(140deg,#182e34,#16242e 58%,#292835);
+  border:1px solid rgba(198,182,124,.45);border-radius:20px;
+  box-shadow:0 18px 45px rgba(0,0,0,.2),inset 0 0 0 1px rgba(255,255,255,.025)
+}
+.wf-overline,.wf-compass-label,.wf-route-heading{
+  font-size:10px;letter-spacing:.17em;font-weight:800;color:#e8c58d
+}
+.wf-hero{display:flex;align-items:flex-start;gap:17px}
+.wf-sigil{display:grid;place-items:center;flex:0 0 70px;height:75px;
+  font-size:40px;color:#efc97e;background:linear-gradient(145deg,#335154,#25343a);
+  border:1px solid #718b79;border-radius:17px;box-shadow:inset 0 0 0 4px #263b3b}
+.wf-heading{min-width:0}.wf-room{font-family:Georgia,serif;font-size:clamp(22px,3vw,30px);
+  color:#ffebbe;line-height:1.25;margin:3px 0 8px}
+.wf-coordinate{margin:1px 0 4px;font-size:11px;color:#b6c9b1}
+.wf-prose{font-size:14px;line-height:1.65;color:#d3dfd4;max-width:70ch;margin:0}
+.wf-score{display:flex;gap:15px;flex-wrap:wrap;font-size:12px;color:#dfdfc9;
+  padding:11px 14px;border-radius:9px;background:rgba(12,28,30,.55);
+  border:1px solid rgba(126,164,138,.21)}
+.wf-pending{color:#f0ce87}
+.wf-main{display:grid;grid-template-columns:minmax(145px,200px) 1fr;gap:22px;align-items:start}
+.wf-compass,.wf-encounters{display:flex;flex-direction:column;gap:10px}
+.wf-pad{display:grid;grid-template-columns:repeat(3,48px);
+  grid-template-rows:repeat(3,42px);gap:5px;align-items:center;justify-content:center}
+.wf-pad button,.wf-action,.wf-go{
+  cursor:pointer;transition:background .15s,border-color .15s,transform .15s;
+}
+.wf-direction{
+  display:grid;place-items:center;padding:0;font-size:22px;font-weight:700;
+  color:#dcebd7;background:linear-gradient(#324e50,#1b363e);
+  border:1px solid #68948b;border-radius:10px}
+.wf-direction:hover:not(:disabled){background:#49756b;border-color:#b9e4b0;transform:translateY(-1px)}
+.wf-compass-center{grid-area:2 / 2;display:grid;place-items:center;
+  color:#dabc85;font-size:20px;pointer-events:none}
+.wf-note,.wf-rf-legend{font-size:11px;color:#b5c5b7;margin:0;line-height:1.45}
+.wf-encounters{gap:8px}
+.wf-action{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  font-size:13px;text-align:left;padding:12px 15px;color:#e9f3e4;
+  background:#304448;border:1px solid #607b74;border-radius:10px;min-height:44px}
+.wf-action:hover:not(:disabled){background:#426466;border-color:#b0ddc4}
+.wf-rf{margin-left:auto;color:#e6c178;font-size:16px}
+.wf-encounters .wf-answer,.wf-route-row .wf-command{
+  border:1px solid #6a827d;border-radius:9px;background:#132b31;color:#e9eee3;
+  padding:9px 12px;min-width:0}
+.wf-notes{font-size:12px;color:#c5d5c7;margin-top:2px}
+.wf-notes summary{cursor:pointer;color:#d8c18f;padding:7px 0}
+.wf-notes p{margin:4px 0 6px 12px}
+.wf-route{padding:13px 16px;border-radius:13px;border:1px solid rgba(206,180,111,.25);
+  background:rgba(17,30,36,.58);display:flex;flex-direction:column;gap:9px}
+.wf-route-row{display:flex;gap:8px}
+.wf-route-row .wf-command{flex:1;font-size:13px}
+.wf-go{white-space:nowrap;font-weight:800;border:1px solid #e3c080;
+  color:#22212a;background:#cba76b;border-radius:10px;padding:10px 17px}
+.wf-go:hover:not(:disabled){background:#e1bd7b}
+.wf-route-hint{font-size:11px;line-height:1.5;color:#b2c9bd;margin:0}
+.wf-adventure button:disabled,.wf-adventure input:disabled{opacity:.42;cursor:default}
+.wf-feedback{margin:0;font-size:11px;color:#bdceaf}
+@media(max-width:650px){
+  .wf-adventure{padding:15px;gap:12px}
+  .wf-hero{gap:10px}
+  .wf-sigil{flex-basis:54px;height:58px;font-size:30px}
+  .wf-main{grid-template-columns:1fr;gap:13px}
+  .wf-compass{align-items:center}
+  .wf-encounters{width:100%}
+  .wf-route-row{flex-direction:column}
+}

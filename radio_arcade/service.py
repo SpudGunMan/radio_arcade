@@ -227,6 +227,40 @@ class ArcadeService:
             self._emit("session_updated",sid,session=self.session(sid),local_only=True)
             return result
 
+    def play_wayfarer(self, session_id: str | int, commands: str) -> dict[str, Any]:
+        """Play a complete expedition: local steps, then one shared-world batch.
+
+        This is an explicit user action (never a timer, startup hook or
+        ambient refresh). Routes, looking and journal entries require no
+        radio. Search/take/solve are *potentially* shared actions, and
+        coalesce all stored provisional claims into one check-in. A disabled
+        transmitter or in-flight check-in never prevents local exploration:
+        new claims remain safely persisted for the next interaction.
+        """
+        from .games.wayfarer import parse_expedition
+        action = parse_expedition(commands, limit=64)
+        with self._lock:
+            result = self.explore_wayfarer(session_id, commands)
+            result["radio"] = "local"
+            if not any(code >= 4 for code in action) or not result["pending_count"]:
+                return result
+            sid = self._sid(session_id)
+            row = self._sessions[sid]
+            if not self.tx_enabled:
+                result["radio"] = "saved_offline"
+                return result
+            if row["pending_action"] is not None:
+                result["radio"] = "waiting_for_ack"
+                return result
+            # We intentionally send the *entire* compacted pending queue,
+            # including discoveries from earlier local/offline expeditions.
+            # checkin_wayfarer calls the existing RF gate and coordinator;
+            # never bypass its arbitration or claim verified on queue.
+            batch = self.checkin_wayfarer(sid)
+            result["radio"] = "queued" if batch["transmitted"] else "local"
+            result["shared_batch"] = batch
+            return result
+
     def _rebase_wayfarer_local(self, row: dict[str, Any]) -> None:
         """Reconcile known conflicts locally after committed shared-world updates."""
         if row["game_id"] != 18 or self.observer_mode or self.callsign not in row["players"] or row["state"] is None:

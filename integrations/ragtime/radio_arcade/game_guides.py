@@ -1,8 +1,9 @@
 """Short, shared guides for the built-in games. No game logic lives here."""
 GUIDES = {
-    "wayfarer": ["A shared 64-bit game instance ID generates the same 256-room world for every station.",
-                  "Move and search locally, then transmit up to eight commands as one expedition.",
-                  "Use north/east/south/west (or N/E/S/W), numbers to repeat a direction, and search. First to eight relics wins."],
+    "wayfarer": ["A shared game ID grows the same mysterious 256-room world for every station.",
+                  "Use the compass to travel without radio, or plan a route with several commands.",
+                  "A 📡 on Search, Take, Solve or Set out warns that shared discoveries may be sent in one RF batch. Local progress survives TX-off.",
+                  "Seek eight relics and an opened vault; the coordinator confirms unique claims."],
     "world-conquest": [
         "Reinforce: place your entire supply or allocate it among your territories.",
         "Attack: select a border you own, then attack a neighboring region with synchronized dice until one side loses.",

@@ -859,20 +859,24 @@ class ArcadeTUI(App):
                            and (is_local or (not session["pending_action"] and not session.get("resync_pending")
                                             and (self.settings.transport == "practice" or
                                                  (self.settings.tx_enabled and turn == self.settings.callsign)))))
-                for line in state["lines"]:
-                    await board.mount(Static(line, markup=False))
-                await board.mount(Static("Local-first: up to 64 commands; look/inventory/journal cost no RF. Check in separately.",classes="muted"))
+                if is_local:
+                    await board.mount(Static("✦  THE WAYFARER'S JOURNAL",classes="word-meta"))
+                    await board.mount(Static("⌁  " + state.get("room","Unknown room").title(),classes="word-meta"))
+                    await board.mount(Static(state.get("description","A winding path awaits."),markup=False))
+                    await board.mount(Static(f"✧ {state.get('provisional_score',0)} relics  ·  "
+                        f"🧭 {state.get('location',0)%16+1},{state.get('location',0)//16+1}  ·  "
+                        f"📖 {state.get('journal',{}).get('explored',0)} rooms",classes="muted"))
+                else:
+                    for line in state["lines"]:
+                        await board.mount(Static(line, markup=False))
+                await board.mount(Static("Plan a route. 📡 means that action will share discoveries as one RF batch.",classes="muted"))
                 await board.mount(Input(placeholder="e.g. east 2, south, take sigil", id="wayfarer-command", disabled=not enabled))
                 await board.mount(Static("Enter commands for a local preview; nothing has transmitted.", id="wayfarer-preview", classes="muted"))
-                await board.mount(Button("Explore locally (no RF)" if is_local else "Transmit expedition",
+                await board.mount(Button("▶ Set out" if is_local else "Transmit expedition",
                                          id="wayfarer-send", disabled=not enabled, variant="primary"))
-                if is_local:
-                    await board.mount(Static(f"{state.get('pending_count',0)} provisional shared changes · "
+                if is_local and (state.get("pending_count") or state.get("checkin_feedback")):
+                    await board.mount(Static(f"✧ {state.get('pending_count',0)} discoveries in your satchel · "
                                              f"{state.get('checkin_feedback','')}",classes="muted"))
-                    await board.mount(Button("Check in shared changes (RF)",id="wayfarer-checkin",
-                                             disabled=not enabled or not state.get("pending_count") or
-                                             bool(session.get("pending_action")) or
-                                             (self.settings.transport!="practice" and not self.settings.tx_enabled)))
                 for i, choice in enumerate(state["choices"]):
                     await board.mount(Button(choice["label"], id=f"wayfarer-choice-{i}", classes="wayfarer-choice", disabled=not enabled))
             elif state["kind"] == "piles":
@@ -1413,9 +1417,16 @@ class ArcadeTUI(App):
             session = self.engine.session(self.selected_id)
             action = parse_expedition(event.value or "look",limit=64 if session["view"].get("version")==3 else 8)
             result = self.engine.preview_wayfarer(self.selected_id, event.value or "look")
-            message = (f"Local: {result['description']}"
-                       f" · Journal {result['journal']['explored']} rooms"
-                       f" · {len(action)} RF bytes when sent")
+            is_local = session["view"].get("version")==3
+            radio = (is_local and any(x>=4 for x in action) and result.get("pending_count",0)>0
+                     and self.engine.tx_enabled and not session.get("pending_action"))
+            message = (f"{result['description']} · "
+                       f"✧ {result.get('new_events',0)} discoveries "
+                       + ("· 📡 Share pending batch" if radio else "· Local"))
+            try:
+                self.query_one("#wayfarer-send", Button).label = (
+                    "▶ Set out  📡" if radio else "▶ Set out" if is_local else "Transmit expedition")
+            except Exception: pass
         except (ValueError, KeyError, TypeError) as exc:
             message = str(exc)
         try: self.query_one("#wayfarer-preview", Static).update(message)
@@ -1434,16 +1445,11 @@ class ArcadeTUI(App):
                 return
             view = self.engine.session(self.selected_id)["view"]
             if view.get("version") == 3:
-                self._run_action(partial(self.engine.explore_wayfarer, self.selected_id, command))
+                self._run_action(partial(self.engine.play_wayfarer, self.selected_id, command))
             else:
                 self._run_action(partial(self.engine.legal_action, self.selected_id, action))
         except ValueError as exc:
             self.notify(str(exc), severity="error")
-
-    @on(Button.Pressed, "#wayfarer-checkin")
-    def _wayfarer_checkin(self):
-        if self.engine and self.selected_id:
-            self._run_action(partial(self.engine.checkin_wayfarer, self.selected_id))
 
     @on(Button.Pressed, "#plugin-submit")
     def _plugin_submit(self):

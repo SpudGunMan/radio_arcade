@@ -2933,6 +2933,179 @@ class ArcadeWindow(QMainWindow):
                 widget.setParent(None)
                 widget.deleteLater()
 
+    def _render_wayfarer_adventure(self, session: dict, view: dict):
+        """Compact local-first adventure UI; RF happens only on marked acts."""
+        from .games.wayfarer import parse_expedition
+
+        sid = session["id"]
+        local_ok = (not self.settings.observer_mode and session["status"] == "active"
+                    and session["current_player"] == self.settings.callsign)
+        tx_ok = self.engine.tx_enabled and session.get("pending_action") is None
+        widget = QFrame()
+        widget.setObjectName("wayfarerAdventure")
+        widget.setStyleSheet("""
+            QFrame#wayfarerAdventure {
+                background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
+                    stop:0 #142a30,stop:0.55 #182c37,stop:1 #262637);
+                border: 1px solid #5d695f; border-radius: 18px;
+            }
+            QFrame#wayfarerAdventure QLabel { background: transparent; border: none; }
+            QFrame#wayfarerAdventure QPushButton {
+                background: #263b42; border: 1px solid #577778; border-radius: 9px;
+                padding: 9px 14px; color: #e8eee4; font-weight: 700;
+            }
+            QFrame#wayfarerAdventure QPushButton:hover { background: #355760; border-color: #9cd6ad; }
+            QFrame#wayfarerAdventure QPushButton:disabled { color: #778889; background: #1a292e; }
+            QFrame#wayfarerAdventure QLineEdit {
+                color: #ecf3e6; background: #101f28; border: 1px solid #59716a;
+                border-radius: 9px; padding: 11px;
+            }
+            QFrame#wayfarerAdventure QPushButton#wayfarerHero {
+                background: #b17f41; color: #161d21; border: 1px solid #eecb86;
+            }
+        """)
+        widget.setMaximumWidth(820)
+        widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        column = QVBoxLayout(widget)
+        column.setContentsMargins(22, 17, 22, 18)
+        column.setSpacing(10)
+
+        eyebrow = QLabel("✦  W A Y F A R E R    /    T H E   L O S T   R O A D")
+        eyebrow.setStyleSheet("color:#e8c58d; font-size:11px; font-weight:800;")
+        column.addWidget(eyebrow)
+
+        title = QLabel("⌁  " + view.get("room", "Unknown passage").title())
+        title.setStyleSheet("font-size:28px; font-weight:800; color:#fff0cc;")
+        column.addWidget(title)
+
+        description = QLabel(view.get("description", "A quiet path winds ahead."))
+        description.setWordWrap(True)
+        description.setStyleSheet("font-size:15px; color:#d2dfd7; line-height:1.5;")
+        column.addWidget(description)
+
+        journal = view.get("journal") or {}
+        pending = view.get("pending_count", 0)
+        pos = view.get("location", 0)
+        badges = QLabel(
+            f"🧭  {pos%16+1}, {pos//16+1}     ✧  {view.get('provisional_score',0)} relics"
+            f"     📖  {journal.get('explored',0)} rooms explored"
+            f"     ✦  {len(view.get('inventory',[]))} sigils")
+        badges.setStyleSheet("color:#c3dbc7; font-size:12px;")
+        column.addWidget(badges)
+
+        if pending or session.get("pending_action") or view.get("checkin_feedback"):
+            state = (f"✧  {pending} discoveries in your satchel · "
+                     + ("⏳ Sharing is in progress" if session.get("pending_action")
+                        else "Saved locally · your next discovery action can bundle them"
+                        if pending else str(view.get("checkin_feedback") or "Shared progress confirmed")))
+            badge = QLabel(state)
+            badge.setWordWrap(True)
+            badge.setStyleSheet("font-size:12px; color:#f8d796;")
+            column.addWidget(badge)
+
+        row = QHBoxLayout()
+        row.setSpacing(14)
+        # The small compass and contextual verbs are the entire primary
+        # control surface, rather than 15 competing command buttons.
+        compass = QGridLayout()
+        compass.setSpacing(6)
+        for label, direction, r, c in (
+            ("↑", "north", 0, 1), ("←", "west", 1, 0),
+            ("↓", "south", 2, 1), ("→", "east", 1, 2)
+        ):
+            button = QPushButton(label)
+            button.setFixedSize(58, 47)
+            button.setToolTip(f"Travel {direction} · local, no RF")
+            px, py = pos % 16, pos // 16
+            blocked = ((direction == "north" and py == 0)
+                       or (direction == "south" and py == 15)
+                       or (direction == "west" and px == 0)
+                       or (direction == "east" and px == 15))
+            button.setEnabled(local_ok and not blocked)
+            button.clicked.connect(lambda checked=False, cmd=direction:
+                                   self._run(partial(self.engine.play_wayfarer, sid, cmd)))
+            compass.addWidget(button, r, c)
+        row.addLayout(compass)
+        verbs = QVBoxLayout()
+        verbs.setSpacing(6)
+        def add_verb(command, label):
+            try:
+                preview = self.engine.preview_wayfarer(sid, command)
+                intent = (tx_ok and preview.get("pending_count", 0) > 0
+                          and any(a >= 4 for a in parse_expedition(command, limit=64)))
+                name = label + ("  📡" if intent else "")
+            except ValueError:
+                name = label
+            button = QPushButton(name)
+            button.setEnabled(local_ok)
+            button.clicked.connect(lambda checked=False, cmd=command:
+                                   self._run(partial(self.engine.play_wayfarer, sid, cmd)))
+            verbs.addWidget(button)
+        add_verb("search", "🔎  Search this room")
+        if view.get("object") == "sigil":
+            add_verb("take sigil", "✦  Claim the sigil")
+        if view.get("object") == "vault":
+            pick = QComboBox()
+            for name in ("north", "east", "south", "west"):
+                pick.addItem("↗  " + name.title(), name)
+            pick.setToolTip("Choose your answer to the vault inscription")
+            pick.setEnabled(local_ok)
+            verbs.addWidget(pick)
+            solve = QPushButton("🗝  Solve the vault" + ("  📡" if tx_ok else ""))
+            solve.setEnabled(local_ok and bool(view.get("inventory")))
+            solve.clicked.connect(lambda: self._run(partial(
+                self.engine.play_wayfarer, sid, "answer " + pick.currentData())))
+            verbs.addWidget(solve)
+        row.addLayout(verbs, 1)
+        column.addLayout(row)
+
+        command = QLineEdit()
+        command.setPlaceholderText("Plan a journey: east 3, search, south 2, take sigil …")
+        command.setEnabled(local_ok)
+        run = QPushButton("▶  Set out")
+        run.setObjectName("wayfarerHero")
+        run.setEnabled(False)
+        result = QLabel("Plan several steps together; any discoveries are sent as one compact batch.")
+        result.setWordWrap(True)
+        result.setStyleSheet("color:#bccfbd; font-size:12px;")
+        def preview_route(text):
+            try:
+                actions = parse_expedition(text or "look", limit=64)
+                preview = self.engine.preview_wayfarer(sid, text or "look")
+                rf = (tx_ok and any(code >= 4 for code in actions)
+                      and preview.get("pending_count", 0) > 0)
+                run.setText("▶  Set out  📡" if rf else "▶  Set out")
+                run.setEnabled(local_ok and bool(actions))
+                summary = preview["description"]
+                if preview.get("new_events"):
+                    summary += f"  · ✧ {preview['new_events']} new discovery(s)"
+                result.setText(summary + (" · 📡 Shared changes will be bundled"
+                                         if rf else " · Local exploration"))
+            except (ValueError, KeyError) as exc:
+                run.setEnabled(False)
+                result.setText(str(exc))
+        command.textChanged.connect(preview_route)
+        def travel():
+            if run.isEnabled() and command.text().strip():
+                self._run(partial(self.engine.play_wayfarer, sid, command.text()))
+        run.clicked.connect(travel)
+        command.returnPressed.connect(travel)
+        controls = QHBoxLayout()
+        controls.addWidget(command, 4)
+        controls.addWidget(run, 1)
+        column.addLayout(controls)
+        column.addWidget(result)
+        footer = QLabel("📡  An action with this icon will queue your accumulated discoveries for RF.  "
+                        "Travel and reading never transmit.")
+        footer.setWordWrap(True)
+        footer.setStyleSheet("color:#a7beae; font-size:11px;")
+        column.addWidget(footer)
+        preview_route("")
+        # Let the adventure fill the available game area instead of
+        # collapsing into a narrow, awkward column around its buttons.
+        self.board_layout.setAlignment(Qt.AlignmentFlag(0))
+        self.board_layout.addWidget(widget)
+
     def _render_state(self, session: dict):
         view = session["view"]
         self.board_layout.setAlignment(Qt.AlignmentFlag(0) if view["kind"] in ("scorched-earth", "world-conquest") else Qt.AlignmentFlag.AlignCenter)
@@ -2940,6 +3113,8 @@ class ArcadeWindow(QMainWindow):
             self._render_scorched(session, view)
         elif view["kind"] == "world-conquest":
             self._render_world_conquest(session, view)
+        elif view["kind"] == "table-game" and session["game_id"] == 18 and view.get("version") == 3:
+            self._render_wayfarer_adventure(session, view)
         elif view["kind"] == "table-game":
             host = QWidget(); box = QVBoxLayout(host)
             enabled = (not self.settings.observer_mode and session["status"] == "active"

@@ -111,7 +111,7 @@ class NativeTabTests(unittest.TestCase):
         self.a.paint(tab, width=700, height=560)
         self.assertEqual(self.aa.tabs.hitboxes[tab]["kind"], "wayfarer")
         original = self.aa.engine.session(sid)["state"]
-        for command in ("east", "east", "search"):
+        for command in ("east", "east"):
             self.a.paint(tab, width=700, height=560)
             rect = next(rect for rect in self.aa.tabs.hitboxes[tab]["rects"] if rect[4] == command)
             x, y, w, h, _ = rect
@@ -120,7 +120,7 @@ class NativeTabTests(unittest.TestCase):
             pump(self.a, self.b)
         self.assertEqual(self.aa.engine.session(sid)["state"], original)
         self.assertEqual(self.ab.engine.session(sid)["state"], original)
-        self.assertEqual(self.aa.tabs.wayfarer_drafts[tab]["actions"], [1,1,4])
+        self.assertEqual(self.aa.tabs.wayfarer_drafts[tab]["actions"], [1,1])
         self.a.paint(tab, width=700, height=560)
         rect = next(rect for rect in self.aa.tabs.hitboxes[tab]["rects"] if rect[4] == "send")
         x, y, w, h, _ = rect
@@ -130,18 +130,28 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(self.aa.engine.session(sid)["revision"], 0)
         self.assertEqual(self.aa.engine.session(sid)["state"], self.ab.engine.session(sid)["state"])
         self.assertEqual(self.aa.engine.session(sid)["view"]["location"], 2)
-        # Force an actual shared-world claim, then use the native RF Check in.
+        # Walking remains local. The next *played* Search marks a radio
+        # action and bundles the shared discovery without a Check in button.
         from radio_arcade.games.wayfarer import world_relic_slots, story_positions
         seed=int(sid,16)
         target=next(i for i in world_relic_slots(seed) if i not in story_positions(seed)[1])
         x,y=target%16,target//16
-        route=(["east"]*(x-2) if x>=2 else ["west"]*(2-x)) + ["south"]*y+["search"]
+        route=(["east"]*(x-2) if x>=2 else ["west"]*(2-x)) + ["south"]*y
         for i in range(0,len(route),8):
-            self.aa.engine.explore_wayfarer(sid,", ".join(route[i:i+8]))
+            self.aa.engine.play_wayfarer(sid,", ".join(route[i:i+8]))
         self.assertEqual(self.aa.engine.session(sid)["revision"],0)
-        self.assertGreater(self.aa.engine.session(sid)["view"]["pending_count"],0)
+        self.assertEqual(self.aa.engine.session(sid)["view"]["pending_count"],0)
         self.a.paint(tab,width=700,height=560)
-        rect=next(rect for rect in self.aa.tabs.hitboxes[tab]["rects"] if rect[4]=="checkin")
+        actions=self.aa.tabs.hitboxes[tab]["rects"]
+        self.assertFalse(any(rect[4]=="checkin" for rect in actions))
+        self.assertTrue(any(rect[4]=="search" for rect in actions))
+        rect=next(rect for rect in actions if rect[4]=="search")
+        x,y,w,h,_=rect
+        self.a.pointer(tab,"down",x+w/2,y+h/2)
+        self.a.pointer(tab,"up",x+w/2,y+h/2)
+        self.a.paint(tab,width=700,height=560)
+        self.assertGreater(self.aa.engine.preview_wayfarer(sid,"search")["new_events"],0)
+        rect=next(rect for rect in self.aa.tabs.hitboxes[tab]["rects"] if rect[4]=="send")
         x,y,w,h,_=rect
         self.a.pointer(tab,"down",x+w/2,y+h/2)
         self.a.pointer(tab,"up",x+w/2,y+h/2)

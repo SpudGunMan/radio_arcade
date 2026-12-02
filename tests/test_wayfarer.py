@@ -191,6 +191,53 @@ class WayfarerRadio(unittest.TestCase):
         self.guest.close()
         self.directory.cleanup()
 
+    def test_play_expedition_batches_prior_discoveries_on_one_radio_action(self):
+        sid=self.host.create_game("wayfarer",hosted=True);self.air.pump()
+        self.guest.join_game(sid);self.air.pump();self.host.start_game(sid);self.air.pump()
+        seed=int(sid,16)
+        positions=[i for i in world_relic_slots(seed) if i not in story_positions(seed)[1]][:2]
+        self.air.frames.clear()
+        first=self.guest.play_wayfarer(sid,"east")
+        self.assertEqual(first["radio"],"local")
+        self.assertFalse(self.air.frames)
+        local_walk(self.guest,sid,positions[0])
+        self.guest.explore_wayfarer(sid,"search")  # existing local-only API
+        self.assertEqual(self.guest.session(sid)["view"]["pending_count"],1)
+        self.assertFalse(self.air.frames)
+        local_walk(self.guest,sid,positions[1])
+        result=self.guest.play_wayfarer(sid,"search")
+        self.assertEqual(result["radio"],"queued")
+        self.assertEqual(result["shared_batch"]["events"],2)
+        # One logical ACTION with two unique-world claims, not two separate
+        # check-ins or any RF for the walking/journaling.
+        kinds=[packet.kind for packet in self.air.frames]
+        self.assertEqual(kinds.count(Kind.ACTION),1)
+        self.air.pump()
+        shared=self.guest.registry.by_id(18).decode_state(self.guest.session(sid)["state"])
+        self.assertEqual(shared["scores"],[0,2])
+        self.assertEqual(self.host.session(sid)["state"],self.guest.session(sid)["state"])
+        self.assertEqual(self.guest.session(sid)["view"]["pending_count"],0)
+
+    def test_play_while_tx_off_saves_locally_then_next_search_can_share(self):
+        sid=self.host.create_game("wayfarer",hosted=True);self.air.pump()
+        self.guest.join_game(sid);self.air.pump();self.host.start_game(sid);self.air.pump()
+        seed=int(sid,16)
+        target=next(i for i in world_relic_slots(seed) if i not in story_positions(seed)[1])
+        self.air.frames.clear()
+        self.guest.set_tx_enabled(False)
+        local_walk(self.guest,sid,target)
+        result=self.guest.play_wayfarer(sid,"search")
+        self.assertEqual(result["radio"],"saved_offline")
+        self.assertEqual(result["pending_count"],1)
+        self.assertEqual(self.air.frames,[])
+        self.guest.set_tx_enabled(True)
+        result=self.guest.play_wayfarer(sid,"search") # same room; retry queued claims
+        self.assertEqual(result["radio"],"queued")
+        self.assertEqual(result["new_events"],0)
+        self.assertEqual(result["shared_batch"]["events"],1)
+        self.air.pump()
+        self.assertEqual(self.guest.session(sid)["view"]["pending_count"],0)
+
     def test_offline_progress_queued_locally_across_database_reopen(self):
         sid=self.host.create_game("wayfarer",hosted=True);self.air.pump()
         self.guest.join_game(sid);self.air.pump();self.host.start_game(sid);self.air.pump()
@@ -378,6 +425,40 @@ class WayfarerWeb(unittest.TestCase):
             finally:
                 controller.close()
 
+    def test_web_play_action_batches_discoveries_without_separate_checkin(self):
+        import json
+        import os
+        from unittest.mock import patch
+        from radio_arcade.settings import Settings
+        from radio_arcade.web import WebController
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+                os.environ, {"RADIO_ARCADE_HOME": directory}):
+            controller=WebController(Settings(callsign="N0AAA",transport="practice"))
+            try:
+                status,created=controller.dispatch("POST","/api/command",json.dumps({
+                    "command":"create_game","game":"wayfarer"}).encode())
+                self.assertEqual(status,200)
+                sid=created["session_id"]
+                seed=int(sid,16)
+                target=next(i for i in world_relic_slots(seed)
+                            if i not in story_positions(seed)[1])
+                x,y=target%16,target//16
+                route=([f"east {x}"] if x else [])+([f"south {y}"] if y else [])
+                if route:
+                    status,walk=controller.dispatch("POST","/api/command",json.dumps({
+                        "command":"play_wayfarer","session_id":sid,
+                        "text":", ".join(route)}).encode())
+                    self.assertEqual(status,200)
+                    self.assertEqual(walk["exploration"]["radio"],"local")
+                status,found=controller.dispatch("POST","/api/command",json.dumps({
+                    "command":"play_wayfarer","session_id":sid,
+                    "text":"search"}).encode())
+                self.assertEqual(status,200)
+                self.assertEqual(found["exploration"]["radio"],"queued")
+                self.assertTrue(found["exploration"]["shared_batch"]["transmitted"])
+            finally:
+                controller.close()
+
     def test_no_tx_web_session_allows_local_explore_but_blocks_checkin(self):
         import json
         from radio_arcade.settings import Settings
@@ -396,6 +477,11 @@ class WayfarerWeb(unittest.TestCase):
                 "command":"explore_wayfarer","session_id":sid,"text":"east 2, search"}).encode())
             self.assertEqual(status,200)
             self.assertEqual(reply["session"]["view"]["location"],2)
+            self.assertEqual(air.frames,[])
+            status,play=ui.dispatch("POST","/api/command",json.dumps({
+                "command":"play_wayfarer","session_id":sid,"text":"search"}).encode())
+            self.assertEqual(status,200)
+            self.assertEqual(play["exploration"]["radio"],"local")
             self.assertEqual(air.frames,[])
             status,reply=ui.dispatch("POST","/api/command",json.dumps({
                 "command":"checkin_wayfarer","session_id":sid}).encode())

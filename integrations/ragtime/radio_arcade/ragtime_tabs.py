@@ -2614,7 +2614,7 @@ class NativeArcadeTabs:
         self.plugin.refresh(tab)
 
     def _paint_wayfarer(self, canvas, row, tab):
-        """Native Ragtime explorer: deterministic local simulation + one RF commit."""
+        """Compact adventure canvas: local travel and visibly marked RF play."""
         from .games.wayfarer import ACTION_NAMES
         from textwrap import wrap
         view = row["view"]
@@ -2645,40 +2645,55 @@ class NativeArcadeTabs:
                 draft["error"] = str(exc)
         canvas.text_colour(ARCADE["text"])
         canvas.font(13, bold=True)
-        canvas.text(20, 134, view["lines"][0][:int(max(25, canvas.width / 7))])
+        canvas.text(20, 134, "✦  W A Y F A R E R   ·   THE LOST ROAD")
+        canvas.font(19, bold=True)
+        canvas.text_colour(ARCADE["amber"])
+        canvas.text(20, 157, (preview.get("room") if preview else view.get("room", "Unknown room")).title()[:35])
+        canvas.text_colour(ARCADE["text"])
         canvas.font(12)
         description = preview["description"] if preview else view.get("description", "")
         max_chars = max(24, int((canvas.width - 45) / 7))
-        for i, line in enumerate(wrap(description, max_chars)[:4]):
-            canvas.text(20, 155 + i * 17, line)
+        for i, line in enumerate(wrap(description, max_chars)[:3]):
+            canvas.text(20, 183 + i * 17, line)
         canvas.text_colour(ARCADE["muted"])
         canvas.font(11)
-        canvas.text(20, 224, view["lines"][2][:max_chars])
+        position = preview.get("location") if preview else view.get("location", 0)
         inventory = ", ".join(preview["inventory"] if preview else view.get("inventory", [])) or "empty"
-        canvas.text(20, 240, "Inventory: " + inventory[:max_chars-12])
+        canvas.text(20, 240, f"🧭 {position%16+1},{position//16+1}    ✧ {view.get('provisional_score',0)} relics"
+                    f"    🗝 {inventory[:max(8,max_chars-38)]}")
         journal = view.get("journal", {})
-        canvas.text(20, 256, "Journal %d rooms · %d pending shared changes (RF only at check-in)" %
+        canvas.text(20, 256, "📖 %d rooms  ·  ◈ %d discoveries in satchel  ·  📡 marks radio actions" %
                     (journal.get("explored", 0), view.get("pending_count", 0)))
-        formatted = " ".join(ACTION_NAMES[action].upper() for action in actions)
+        formatted = " › ".join(ACTION_NAMES[action].upper() for action in actions)
         canvas.text_colour(ARCADE["mint"])
         canvas.font(12, bold=True)
-        canvas.text(20, 276, ("DRAFT %d/8: %s" % (len(actions), formatted or "empty"))[:max_chars])
+        canvas.text(20, 276, ("YOUR ROUTE %d/8: %s" % (len(actions), formatted or "choose a direction"))[:max_chars])
         if draft.get("error"):
             canvas.text_colour(ARCADE["amber"])
             canvas.font(11)
             canvas.text(20, 293, draft["error"][:max_chars])
-        options = [("north", "NORTH"), ("east", "EAST"), ("south", "SOUTH"),
-                   ("west", "WEST"), ("search", "SEARCH"), ("take", "TAKE SIGIL"),
-                   ("answer north", "ANSWER N"), ("answer east", "ANSWER E"),
-                   ("answer south", "ANSWER S"), ("answer west", "ANSWER W"),
-                   ("undo", "UNDO"), ("clear", "CLEAR"),
-                   ("send", "EXPLORE LOCAL" if view.get("version") == 3 else "TRANSMIT"),
-                   ("checkin", "CHECK IN · RF")] if view.get("version") == 3 else [
-                   ("north", "NORTH"), ("east", "EAST"), ("south", "SOUTH"),
-                   ("west", "WEST"), ("search", "SEARCH"), ("take", "TAKE SIGIL"),
-                   ("answer north", "ANSWER N"), ("answer east", "ANSWER E"),
-                   ("answer south", "ANSWER S"), ("answer west", "ANSWER W"),
-                   ("undo", "UNDO"), ("clear", "CLEAR"), ("send", "TRANSMIT")]
+        obj = preview.get("object") if preview else view.get("object")
+        radio_intent = (view.get("version") == 3 and bool(actions)
+                        and any(code >= 4 for code in actions)
+                        and bool(preview and preview.get("pending_count"))
+                        and self._engine().tx_enabled and not row.get("pending_action"))
+        if view.get("version") == 3:
+            options = [("north", "↑ NORTH"), ("east", "EAST →"),
+                       ("south", "↓ SOUTH"), ("west", "← WEST"),
+                       ("search", "🔎 SEARCH")]
+            if obj == "sigil":
+                options.append(("take", "✦ TAKE SIGIL"))
+            if obj == "vault":
+                options.extend((f"answer {d}", "ANSWER " + d.upper()[0]) for d in
+                               ("north", "east", "south", "west"))
+            options += [("undo", "↶ UNDO"), ("clear", "CLEAR"),
+                        ("send", "▶ PLAY ROUTE  📡" if radio_intent else "▶ PLAY ROUTE")]
+        else:
+            options = [("north", "NORTH"), ("east", "EAST"), ("south", "SOUTH"),
+                       ("west", "WEST"), ("search", "SEARCH"), ("take", "TAKE SIGIL"),
+                       ("answer north", "ANSWER N"), ("answer east", "ANSWER E"),
+                       ("answer south", "ANSWER S"), ("answer west", "ANSWER W"),
+                       ("undo", "UNDO"), ("clear", "CLEAR"), ("send", "TRANSMIT")]
         rects = []
         columns = 4 if canvas.width >= 420 else 3
         width = max(68, (canvas.width - 40) / columns)
@@ -2691,13 +2706,11 @@ class NativeArcadeTabs:
             if command == "take": enabled = enabled and obj == "sigil"
             if command.startswith("answer "): enabled = enabled and obj == "vault" and bool(preview and preview["inventory"])
             if command == "send": enabled = enabled and not draft.get("error")
-            if command == "checkin":
-                enabled = active and view.get("pending_count", 0) > 0 and not row.get("pending_action")
             canvas.brush(ARCADE["raised"])
             canvas.pen(ARCADE["muted"], 1)
             canvas.rect(x+2, y+2, width-4, 29, radius=5)
             canvas.text_colour(ARCADE["text"] if enabled else ARCADE["muted"])
-            canvas.font(11, bold=(command in ("send", "checkin")))
+            canvas.font(11, bold=command == "send")
             canvas.text(x+9, y+10, label)
             if enabled: rects.append((x, y, width, 33, command))
         self.hitboxes[tab] = dict(kind="wayfarer", sid=row["id"],
@@ -2715,13 +2728,10 @@ class NativeArcadeTabs:
                     (row.get("pending_action") or row.get("resync_pending")))):
             return
         actions = draft["actions"]
-        if command == "checkin":
-            if row["view"].get("version") == 3 and not row.get("pending_action"):
-                self._perform(self._engine().checkin_wayfarer,row["id"])
-        elif command == "send":
+        if command == "send":
             if actions and not draft.get("error"):
                 if row["view"].get("version") == 3:
-                    operation = self._engine().explore_wayfarer
+                    operation = self._engine().play_wayfarer
                     payload = ", ".join(ACTION_NAMES[i] for i in actions)
                 else:
                     operation = self._engine().legal_action

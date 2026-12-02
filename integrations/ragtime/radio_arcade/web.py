@@ -266,6 +266,12 @@ class WebController:
             game = engine.registry.by_id(engine.session(sid)["game_id"])
             if not self.settings.can_offer_game(game.key):
                 raise ValueError(f"Enable Experimental games in settings to invite players to {game.name}.")
+        if name == "play_wayfarer":
+            if not isinstance(data.get("text", ""), str) or len(data.get("text", "")) > 256:
+                raise ValueError("invalid Wayfarer expedition")
+            result = engine.play_wayfarer(sid, data.get("text", ""))
+            return {"ok": True, "exploration": result,
+                    "session": self._public_session(engine.session(sid))}
         if name == "explore_wayfarer":
             if not isinstance(data.get("text", ""), str) or len(data.get("text", "")) > 256:
                 raise ValueError("invalid Wayfarer local command")
@@ -658,6 +664,7 @@ class ArcadeRequestHandler(BaseHTTPRequestHandler):
             return
         asset_names = {"/": "index.html", "/index.html": "index.html",
                        "/app.js": "app.js", "/style.css": "style.css",
+                       "/wayfarer.css": "wayfarer.css",
                        "/tank-teal.png": "tank-teal.png", "/tank-amber.png": "tank-amber.png"}
         name = asset_names.get(path)
         # Explicitly permit bundled naval art (not arbitrary asset paths).

@@ -8,6 +8,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 RUN python3 -m venv /opt/arcade-venv && \
     /opt/arcade-venv/bin/pip install --no-cache-dir "PySide6>=6.6,<7"
+# Place the preview font after the venv layer so changing fonts does not
+# trigger a fresh PySide6 download on every rebuild.
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-color-emoji \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN mkdir -p /home/dev/.local/share/radio-world-demo && chown -R dev:dev /home/dev/.local
 USER dev
 WORKDIR /workspace
