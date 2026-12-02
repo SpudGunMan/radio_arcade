@@ -1873,7 +1873,11 @@ class ArcadeService:
                 row["error"] = packet.payload.decode("utf-8", "replace")
                 self._save(row)
                 self._emit("session_updated", sid, session=self.session(sid))
-            if packet.kind in (Kind.ACCEPT, Kind.START, Kind.ACTION, Kind.COMMIT,
+            # ACTION is completed by a validated COMMIT (or REJECT/SNAPSHOT),
+            # which also clears the sender's reliable ACTION outbox entry.
+            # A separate ACTION ACK would spend a whole RF burst conveying
+            # less information than the COMMIT already on its way.
+            if packet.kind in (Kind.ACCEPT, Kind.START, Kind.COMMIT,
                                Kind.SYNC_REQUEST, Kind.SNAPSHOT, Kind.REJECT, Kind.CHAT,
                                Kind.OPAQUE_STATE, Kind.RESIGN):
                 self._ack(packet)
@@ -2064,12 +2068,34 @@ class ArcadeService:
         return True
 
     def _receive_action(self, row: dict[str, Any], packet: Packet) -> None:
-        if row["coordinator"] != self.callsign or row["status"] != "active":
+        if row["coordinator"] != self.callsign or row["status"] not in ("active", "finished"):
             return
         actor, action = decode_action(packet.payload)
         if actor != packet.source or actor not in row["players"]:
             return
         if packet.sequence <= row["sequence"]:
+            if (packet.sequence == row["sequence"] and
+                    packet.revision == row["revision"] - 1 and
+                    row.get("last_actor") == actor and row.get("last_action") == action):
+                # A COMMIT may have been lost. Re-send just that validated
+                # one-byte action, not a whole 55–77-byte game snapshot.
+                payload = encode_action(actor, action)
+                if row.get("hosted"):
+                    self._transmit(self._make(row, "*", Kind.COMMIT,
+                                              row["sequence"], row["revision"], payload))
+                else:
+                    # A directed COMMIT is already in the reliable outbox
+                    # until the other station ACKs it. Don't pile another
+                    # COMMIT onto a slow Ragtime TX queue for every repeated
+                    # ACTION; the normal retry loop will re-send the delta.
+                    if not self.store.count_outgoing(row["id"], int(Kind.COMMIT),
+                                                     packet.sequence):
+                        self._reliable(row, actor, Kind.COMMIT,
+                                       row["sequence"], row["revision"], payload)
+            else:
+                self._send_snapshot(row, actor)
+            return
+        if row["status"] != "active":
             self._send_snapshot(row, actor)
             return
         if packet.sequence != row["sequence"] + 1 or packet.revision != row["revision"]:
