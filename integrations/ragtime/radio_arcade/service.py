@@ -180,6 +180,167 @@ class ArcadeService:
                 result.append(view)
             return sorted(result, key=lambda item: item.get("updated", 0), reverse=True)
 
+    def preview_wayfarer(self, session_id: str | int, commands: str) -> dict[str, Any]:
+        """Local-only preview and visit journal; never transmits."""
+        from .games.wayfarer import parse_expedition
+        from .games.wayfarer_local import simulate, transmit_intent
+        is_camp = commands.strip().casefold() == "camp"
+        sid = self._sid(session_id)
+        with self._lock:
+            row = self._sessions[sid]
+            if row["game_id"] != 18 or row["state"] is None or row["status"] != "active":
+                raise ValueError("expected an active Wayfarer table")
+            if self.observer_mode or self.callsign not in row["players"]:
+                raise ValueError("only a participating player can write a local journal")
+            game = self.registry.by_id(18)
+            players = tuple(row["players"])
+            state = game.decode_state(row["state"])
+            if state.get("version") == 3:
+                local = self.store.load_wayfarer_local(sid, self.callsign)
+                seat = players.index(self.callsign)
+                result = simulate(state,seat,local["position"],local["events"],
+                                  b"" if is_camp else commands)
+                result["will_transmit"] = transmit_intent(
+                    state, seat, result["pending_events"],
+                    b"" if is_camp else parse_expedition(commands, limit=64),
+                    can_send=self.tx_enabled and row["pending_action"] is None,
+                    camp=is_camp)
+            else:
+                if is_camp:
+                    raise ValueError("camp is available only in local-first Wayfarer")
+                action = parse_expedition(commands)
+                actor = self.callsign
+                if action and game.current_player(state, players) != actor:
+                    raise ValueError("wait for your turn before drafting an expedition")
+                result = game.preview_expedition(state, players, actor, action)
+            self.store.record_wayfarer_visits(sid, self.callsign, result["visited"])
+            result["journal"] = self.store.wayfarer_journal(sid, self.callsign)
+            return result
+
+    def explore_wayfarer(self, session_id: str | int, commands: str) -> dict[str, Any]:
+        """Persist local progress without RF; shared objects remain provisional."""
+        from .games.wayfarer_local import simulate
+        sid = self._sid(session_id)
+        with self._lock:
+            row = self._sessions[sid]
+            if row["game_id"] != 18 or row["state"] is None or row["status"] != "active":
+                raise ValueError("expected active Wayfarer")
+            if self.observer_mode or self.callsign not in row["players"]:
+                raise ValueError("only participating players can explore locally")
+            state = self.registry.by_id(18).decode_state(row["state"])
+            if state.get("version") != 3:
+                raise ValueError("v1/v2 Wayfarer uses synchronized expeditions")
+            local = self.store.load_wayfarer_local(sid,self.callsign)
+            result = simulate(state,row["players"].index(self.callsign),local["position"],local["events"],commands)
+            self.store.save_wayfarer_local(sid,self.callsign,result["location"],result["pending_events"],result["visited"])
+            result["journal"] = self.store.wayfarer_journal(sid,self.callsign)
+            self._emit("session_updated",sid,session=self.session(sid),local_only=True)
+            return result
+
+    def play_wayfarer(self, session_id: str | int, commands: str) -> dict[str, Any]:
+        """Persist a local action, then send only on a marked batch-trigger.
+
+        Small discoveries never transmit immediately. Every third *useful*
+        shared event triggers a single packet, unless TX is off or a previous
+        check-in is pending. 'camp' is an explicit in-world action for flushing
+        a smaller batch. Movement, reading and UI refresh never cause RF.
+        """
+        from .games.wayfarer import parse_expedition
+        from .games.wayfarer_local import transmit_intent
+        camp = commands.strip().casefold() == "camp"
+        action = b"" if camp else parse_expedition(commands, limit=64)
+        with self._lock:
+            sid = self._sid(session_id)
+            if camp:
+                # Validate the same participation/version constraints as a
+                # local move, without changing position or the visit journal.
+                row = self._sessions[sid]
+                if (row["game_id"] != 18 or row["status"] != "active"
+                        or row["state"] is None or self.observer_mode
+                        or self.callsign not in row["players"]):
+                    raise ValueError("expected an active Wayfarer player")
+                state = self.registry.by_id(18).decode_state(row["state"])
+                if state.get("version") != 3:
+                    raise ValueError("camp requires local-first Wayfarer")
+                local = self.store.load_wayfarer_local(sid,self.callsign)
+                result = dict(pending_count=len(local["events"]),new_events=0,
+                              location=local["position"],events=[])
+                pending_events = local["events"]
+            else:
+                result = self.explore_wayfarer(sid, commands)
+                row = self._sessions[sid]
+                state = self.registry.by_id(18).decode_state(row["state"])
+                pending_events = result["pending_events"]
+
+            can_send = self.tx_enabled and row["pending_action"] is None
+            intent = transmit_intent(
+                state, row["players"].index(self.callsign), pending_events,
+                action, can_send=can_send, camp=camp)
+            result["will_transmit"] = intent
+            if not intent:
+                result["radio"] = ("saved_offline" if pending_events and not self.tx_enabled
+                                   else "waiting_for_ack" if pending_events and row["pending_action"]
+                                   else "staged" if pending_events else "local")
+                return result
+
+            # One batch only, through normal coordinator arbitration and
+            # delivery tracking. 'queued' is not on-air confirmation.
+            batch = self.checkin_wayfarer(sid)
+            result["radio"] = "queued" if batch["transmitted"] else "local"
+            result["shared_batch"] = batch
+            return result
+
+    def _rebase_wayfarer_local(self, row: dict[str, Any]) -> None:
+        """Reconcile known conflicts locally after committed shared-world updates."""
+        if row["game_id"] != 18 or self.observer_mode or self.callsign not in row["players"] or row["state"] is None:
+            return
+        from .games.wayfarer_local import compact_events
+        state = self.registry.by_id(18).decode_state(row["state"])
+        if state.get("version") != 3:
+            return
+        local = self.store.load_wayfarer_local(row["id"], self.callsign)
+        if not local["events"]:
+            return
+        usable, skipped = compact_events(state, row["players"].index(self.callsign),local["events"])
+        if skipped:
+            feedback = f"World changed: {len(skipped)} provisional claim(s) reconciled locally"
+            self.store.save_wayfarer_local(row["id"],self.callsign,local["position"],usable,feedback=feedback)
+
+    def checkin_wayfarer(self, session_id: str | int) -> dict[str, Any]:
+        """Transmit only useful shared changes; never transmit an empty visit."""
+        from .games.wayfarer_local import compact_events, pack_checkin
+        sid = self._sid(session_id)
+        with self._lock:
+            row = self._sessions[sid]
+            if row["game_id"] != 18 or row["state"] is None or row["status"] != "active":
+                raise ValueError("expected active Wayfarer")
+            if self.observer_mode or self.callsign not in row["players"]:
+                raise ValueError("only participating players can check in")
+            state = self.registry.by_id(18).decode_state(row["state"])
+            if state.get("version") != 3:
+                raise ValueError("legacy Wayfarer expeditions synchronize normally")
+            if row["pending_action"] is not None:
+                raise ValueError("previous check-in awaiting acknowledgment; retry or request sync")
+            local = self.store.load_wayfarer_local(sid,self.callsign)
+            usable, skipped = compact_events(state,row["players"].index(self.callsign),local["events"])
+            note = f"Skipped {len(skipped)} already-set or contested changes" if skipped else local["feedback"]
+            if skipped:
+                self.store.save_wayfarer_local(sid,self.callsign,local["position"],usable,feedback=note)
+            if not usable:
+                return {"transmitted":False,"events":0,"skipped":skipped,"feedback":note or "Nothing shared needs checking in"}
+            action = pack_checkin(usable[:16])
+            self.legal_action(sid,action)
+            return {"transmitted":True,"events":len(action)//2,"remaining":max(0,len(usable)-16),
+                    "bytes":len(action),"skipped":skipped,"feedback":note}
+
+    def wayfarer_journal(self, session_id: str | int) -> dict[str, Any]:
+        sid = self._sid(session_id)
+        with self._lock:
+            row = self._sessions[sid]
+            if row["game_id"] != 18 or self.callsign not in row["players"]:
+                raise ValueError("no personal Wayfarer journal for this session")
+        return self.store.wayfarer_journal(sid, self.callsign)
+
     def _private_game_view_data(self, sid):
         return self.store.load_private_game_data(sid)
 
@@ -206,7 +367,31 @@ class ArcadeService:
                     if own_word else None)
             state = game.decode_state(row["state"]) if row["state"] is not None else None
             result["view"] = game.view_model(state, tuple(row["players"])) if state is not None else None
-            result["current_player"] = game.current_player(state, tuple(row["players"])) if state is not None else None
+            if (game.key == "wayfarer" and state is not None and state.get("version") == 3
+                    and self.callsign in row["players"] and not self.observer_mode):
+                from .games.wayfarer_local import describe_local
+                local = self.store.load_wayfarer_local(sid,self.callsign)
+                detail = describe_local(state,row["players"].index(self.callsign),local["position"],local["events"])
+                view = result["view"]
+                view.update(detail)
+                view["pending_count"] = len(local["events"])
+                view["checkin_feedback"] = local["feedback"]
+                view["anytime"] = True
+                view["turn"] = self.callsign
+                view["lines"][0] = f"{self.callsign} — {detail['room'].title()} ({local['position']%16+1}, {local['position']//16+1})"
+                view["lines"][1] = detail["description"]
+                view["lines"].append(f"Provisional relics: {detail['provisional_score']} · {len(local['events'])} pending world changes")
+                result["current_player"] = self.callsign
+            if (game.key == "wayfarer" and state is not None and self.callsign in row["players"]
+                    and not self.observer_mode):
+                own_position = (self.store.load_wayfarer_local(sid,self.callsign)["position"]
+                                if state.get("version") == 3 else state["positions"][row["players"].index(self.callsign)])
+                self.store.record_wayfarer_visits(sid, self.callsign,
+                                                  [0 if state.get("version") == 3 else own_position], confirmed=True)
+                result["view"]["journal"] = self.store.wayfarer_journal(sid, self.callsign)
+            if not (game.key == "wayfarer" and state is not None and state.get("version") == 3
+                    and self.callsign in row["players"] and not self.observer_mode):
+                result["current_player"] = game.current_player(state, tuple(row["players"])) if state is not None else None
             if row["game_id"] in (12, 13):
                 private = self._private_game_view_data(sid)
                 if self.callsign in row["players"] and not self.observer_mode:
@@ -433,7 +618,8 @@ class ArcadeService:
                    "players": players, "invited": invited, "status": status,
                    "revision": 0, "sequence": 0, "state": None, "pending_action": None,
                    "chat_sequence": 0, "opaque_sequence": 0, "last_actor": None, "last_action": None,
-                   "sync_at": 0, "sync_requested_at": 0, "updated": time.time(), "error": "", "hosted": hosted}
+                   "sync_at": 0, "sync_requested_at": 0, "updated": time.time(), "error": "", "hosted": hosted,
+                   "game_options": {}}
         self._sessions[session["id"]] = session
         self._save(session)
         return session
@@ -460,6 +646,10 @@ class ArcadeService:
                 or not self._short_session_unique(packet.session)):
             return None
         players = row["players"]
+        # The compact control header contains only two seat bits; games with
+        # five or six stations must use full, attributable v6 frames.
+        if len(players) > 4:
+            return None
         if packet.kind in (Kind.ACTION, Kind.COMMIT):
             actor, action = decode_action(packet.payload)
             if actor not in players:
@@ -594,9 +784,24 @@ class ArcadeService:
                      self.callsign, packet.source, b"")
         self._transmit(encode(ack))
 
-    def create_game(self, game: str | int, peer: str | None = None, *, hosted: bool = False) -> str:
+    @staticmethod
+    def _validate_game_options(game_key: str, options: dict | None) -> dict:
+        if options is None or options == {}:
+            return {}
+        if game_key != "poker" or not isinstance(options, dict) or set(options) != {"variant", "hands"}:
+            raise ValueError("game options are only supported for Poker")
+        variant, hands = options["variant"], options["hands"]
+        if variant not in ("draw", "holdem", "omaha") or type(hands) is not int or hands not in (0, 1, 5, 10):
+            raise ValueError("choose Five-card Draw, Texas Hold'em or Omaha, and a valid match length")
+        if variant in ("holdem", "omaha") and hands == 1:
+            raise ValueError("Hold'em and Omaha require a 5, 10, or unlimited-hand match")
+        return {"variant": variant, "hands": hands}
+
+    def create_game(self, game: str | int, peer: str | None = None, *, hosted: bool = False,
+                    options: dict | None = None) -> str:
         self._require_player()
         definition = self.registry.by_id(game) if isinstance(game, int) else self.registry.by_key(game)
+        options = self._validate_game_options(definition.key, options)
         if hosted and (peer or hasattr(self.transport, "connect_peer")):
             raise ValueError("hosted tables require broadcast mode and no direct invitation")
         if peer:
@@ -606,6 +811,8 @@ class ArcadeService:
         if definition.max_players < 2:
             raise ValueError("radio games need at least two players")
         row = self._new_session(definition.game_id, self.callsign, [self.callsign], [], "lobby", hosted)
+        row["game_options"] = options
+        self._save(row)
         self._emit("session_updated", row["id"], session=self.session(row["id"]))
         if hosted:
             self.announce_game(row["id"])
@@ -918,6 +1125,16 @@ class ArcadeService:
                                       payload=encode_roster(tuple(names))))
             self._emit("session_updated", row["id"], session=self.session(row["id"]))
 
+    def _session_player_cap(self, row: dict[str, Any]) -> int:
+        game = self.registry.by_id(row["game_id"])
+        # The catalog remains 2–4 for legacy quick Draw, UNO and Dots.
+        # Only the host knows lobby options before START; the START snapshot
+        # is authoritative for every peer.
+        options = row.get("game_options") or {}
+        if row["game_id"] == 16 and options.get("hands", 1) != 1:
+            return 2
+        return game.max_players
+
     def join_game(self, session_id: str | int) -> None:
         """Ask to occupy a seat in an advertised public table."""
         self._require_player()
@@ -949,8 +1166,8 @@ class ArcadeService:
                 raise ValueError("this invitation was cancelled; create a new game to invite that station again")
             if peer in row["players"] or peer in row["invited"]:
                 return
-            if len(row["players"]) + len(row["invited"]) >= definition.max_players:
-                raise ValueError("game is full")
+            if len(row["players"]) + len(row["invited"]) >= self._session_player_cap(row):
+                raise ValueError("this table is full")
             if hasattr(self.transport, "connect_peer") and len(row["players"]) + len(row["invited"]) >= 2:
                 raise ValueError("connected mode supports two players until a relay is available")
             if hasattr(self.transport, "connect_peer"):
@@ -984,10 +1201,28 @@ class ArcadeService:
                 raise ValueError("wait for pending invitations or cancel them before starting")
             if len(row["players"]) < game.min_players:
                 raise ValueError(f"need at least {game.min_players} players")
+            if len(row["players"]) > self._session_player_cap(row):
+                raise ValueError("the selected Poker tournament is heads-up only")
             if hasattr(self.transport, "connect_peer") and len(row["players"]) > 2:
                 raise ValueError("connected mode supports two players until a relay is available")
             players = tuple(row["players"])
-            state = game.new_state(players)
+            state = (game.new_seeded_state(players, int(sid, 16))
+                     if callable(getattr(game, "new_seeded_state", None)) else game.new_state(players))
+            # Poker table options are stored in the local lobby, then encoded
+            # into the START snapshot so all peers learn the rules. Never rely
+            # on an untransmitted local preference when applying an action.
+            if game.key == "poker":
+                options = row.get("game_options") or {}
+                variant = options.get("variant", "draw")
+                hands = options.get("hands", 1)
+                if variant in ("holdem", "omaha"):
+                    from .games import poker_holdem
+                    state = poker_holdem.initial(players, int(sid, 16), hands, variant)
+                else:
+                    state = game.new_session_deal(players, int(sid, 16))
+                    if hands != 1:
+                        from .games import poker_tournament
+                        state = poker_tournament.initial(game, state, players, hands)
             encoded_state = game.encode_state(state)
             snapshot = encode_roster_state(players, encoded_state)
             if row.get("hosted"):
@@ -1282,6 +1517,10 @@ class ArcadeService:
         if new_state.get("finished"):
             row["status"] = "finished"
         self._save(row)
+        if row["game_id"] == 18 and new_state.get("version") == 3:
+            if actor == self.callsign:
+                self.store.finish_wayfarer_checkin(row["id"],actor,action,"Check-in confirmed")
+            self._rebase_wayfarer_local(row)
         if row["game_id"] in (9, 10):
             self.store.record_engine_action(row["id"], row["revision"], actor, action)
         if row.get("hosted"):
@@ -1677,7 +1916,7 @@ class ArcadeService:
         players = row["players"]
         if packet.source not in players:
             game = self.registry.by_id(row["game_id"])
-            if len(players) >= game.max_players:
+            if len(players) >= self._session_player_cap(row):
                 return
             players.append(packet.source)
             self._save(row)
@@ -1788,7 +2027,7 @@ class ArcadeService:
         row["players"].append(peer)
         self._save(row)
         game = self.registry.by_id(row["game_id"])
-        if len(row["players"]) >= game.max_players or (
+        if len(row["players"]) >= self._session_player_cap(row) or (
                 len(row["players"]) >= game.min_players == game.max_players):
             self.start_game(row["id"])
         else:
@@ -1806,6 +2045,10 @@ class ArcadeService:
         if hasattr(self.transport, "connect_peer") and len(players) > 2:
             raise ValueError("connected mode cannot join a game with more than two players")
         decoded = game.decode_state(state)
+        # Seeded worlds must agree on the same existing 64-bit session ID;
+        # otherwise peers could silently build incompatible procedural rooms.
+        if callable(getattr(game, "new_seeded_state", None)) and decoded.get("seed") != packet.session:
+            return False
         if hasattr(game, "validate_roster"):
             game.validate_roster(decoded, players)
         if decoded.get("finished") or game.current_player(decoded, players) not in players:
@@ -1893,6 +2136,10 @@ class ArcadeService:
         if new_state.get("finished"):
             row["status"] = "finished"
         self._save(row)
+        if row["game_id"] == 18 and new_state.get("version") == 3:
+            if actor == self.callsign:
+                self.store.finish_wayfarer_checkin(row["id"],actor,action,"Check-in confirmed")
+            self._rebase_wayfarer_local(row)
         if row["game_id"] in (9, 10):
             self.store.record_engine_action(row["id"], row["revision"], actor, action)
         self._emit("session_updated", row["id"], session=self.session(row["id"]),
@@ -1940,6 +2187,10 @@ class ArcadeService:
         if row["status"] not in (("invited", "joining", "observing", "lobby") if row.get("hosted") else ("invited", "joining", "observing")) and tuple(row["players"]) != players:
             return False
         decoded = game.decode_state(state)
+        # Seeded worlds must agree on the same existing 64-bit session ID;
+        # otherwise peers could silently build incompatible procedural rooms.
+        if callable(getattr(game, "new_seeded_state", None)) and decoded.get("seed") != packet.session:
+            return False
         if hasattr(game, "validate_roster"):
             game.validate_roster(decoded, players)
         turn = game.current_player(decoded, players)
@@ -1970,6 +2221,10 @@ class ArcadeService:
         row["sync_at"] = time.time()
         row["sync_requested_at"] = 0
         self._save(row)
+        if row["game_id"] == 18 and decoded.get("version") == 3:
+            if last_move and last_move[0] == self.callsign and last_move[1] != FORFEIT_ACTION:
+                self.store.finish_wayfarer_checkin(row["id"],self.callsign,last_move[1],"Confirmed through snapshot")
+            self._rebase_wayfarer_local(row)
         self._emit("session_updated", row["id"], session=self.session(row["id"]), synchronized=True)
         self._resolve_battleship_pending(row)
         return True

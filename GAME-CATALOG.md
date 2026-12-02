@@ -17,6 +17,18 @@ Game IDs identify rules and payload codecs for stations that want to interoperat
 | 11 | `signal-siege` | Signal Siege | 1–4 | Built in (co-op deck-builder prototype) |
 | 12 | `battleship-classic` | Battleship Classic | 2 | Built in (desktop/web, private fleets) |
 | 13 | `sea-warfare` | Battleship: Sea Warfare | 2 | Built in (desktop/web, compact tactical variant) |
+| 14 | `dots-and-boxes` | Dots and Boxes | 2–4 | Desktop/web/Ragtime |
+| 15 | `uno` | UNO (open hands) | 2–4 | Simplified open-hand edition |
+| 16 | `poker` | Poker (open five-card draw) | 2–4 | No betting |
+| 17 | `world-conquest` | World Conquest | 2–6 | Built-in, 42 schematic geo regions |
+| 18 | `wayfarer` | Wayfarer | 1–4 | Experimental v3 local-first adventure with explicit RF check-ins; desktop/web/TUI/Ragtime |
+
+Wayfarer v3 uses its 64-bit session ID as the shared procedural world seed.
+Movement, puzzles and room exploration are local; **only confirmed shared
+object events** are sent at explicit check-in. Legacy v1/v2 games retain the
+old turn-based action codecs. See [Wayfarer development notes](docs/WAYFARER.md).
+
+World Conquest uses a 53-byte baseline state and 1–5-byte ordinary phase actions. See [rules, geography and state codec](docs/WORLD-CONQUEST.md).
 
 Open Word Tiles is a Scrabble-style, open-rack variant using the bundled ENABLE1 lexicon. ENABLE1 is a public-domain alternative, not a current official tournament lexicon. Its racks and tile distribution are public; it is not the standard hidden-rack game. The tile seed and deterministic draw state travel in the ordinary game snapshot, not the opaque side channel.
 

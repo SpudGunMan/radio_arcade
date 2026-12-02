@@ -5,8 +5,8 @@
 Radio Arcade runs as a **Ragtime plugin** on Ragtime's current `main` branch,
 with a native dashboard, game library, filterable table list, individual game
 tabs, move history, guides, table chat with unread counts, and Ragtime turn
-notifications. Tic-tac-toe, Connect Four, Nim, Hexxagon and Signal Siege have
-playable native Ragtime boards and controls;
+notifications. Tic-tac-toe, Connect Four, Nim, Hexxagon, Signal Siege, UNO, Poker,
+Dots and Boxes, World Conquest and Wayfarer have playable native Ragtime boards and controls;
 games with more specialized interfaces retain the optional Qt/browser UI.
 Ragtime manages the Data2G radio, session lifecycle, airtime and safety;
 Arcade supplies games, turn/commit logic, chat and synchronization. The
@@ -58,6 +58,16 @@ reuse. Some bundled third-party materials have separate terms listed in
 [Third-party notices](THIRD-PARTY-NOTICES.md).
 
 Radio Arcade is a multiplayer game engine with desktop, terminal, and browser clients. Games use Data2G KISS broadcast or its connected endpoint; local practice against a simple computer opponent works without Data2G. Built-in games include tic-tac-toe, Nim, Connect Four, Hexxagon, Open Word Tiles, Scorched Earth, Signal Siege, Battleship Classic, and Battleship: Sea Warfare.
+
+**New games (Beta):** Dots and Boxes, UNO, Poker, World Conquest and Wayfarer
+are playable in desktop, web, terminal and native Ragtime tabs. UNO has a
+bright color-matching table with hidden opponent hands; Poker offers Five-card
+Draw, Texas Hold'em and Omaha, with virtual-chip tournaments configurable
+when a new table is created. Poker tournament variants are currently
+two-player. Card concealment is a UI convention only: underlying RF card
+values remain explicit, readable bytes. See the [beta card-game release
+notes](docs/CARD_GAMES_BETA.md), [UNO rules](docs/UNO.md), and
+[Poker rules](docs/POKER.md).
 
 **Battleship Classic** is available in the desktop and web clients; it keeps private fleets and reports the classic miss, hit,
 and sunk results. **Battleship: Sea Warfare** adds a carrier fighter roll, a

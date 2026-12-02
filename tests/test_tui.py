@@ -51,6 +51,39 @@ class TuiScenarios(unittest.IsolatedAsyncioTestCase):
                 app.query_one(f"#hex-{target}").press(); await pilot.pause(.4)
                 self.assertEqual(app.engine.session(sid)["revision"], 1)
 
+    async def test_wayfarer_text_entry_default_and_collapsed_quick_buttons(self):
+        from textual.widgets import Collapsible, Input
+        from radio_arcade.settings import Settings
+        from radio_arcade.tui import ArcadeTUI
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+                os.environ, {"RADIO_ARCADE_HOME": directory}):
+            app = ArcadeTUI(Settings(callsign="N0CALL", transport="practice"))
+            async with app.run_test(size=(110, 55)) as pilot:
+                await pilot.pause(.25)
+                sid = app.engine.create_game("wayfarer")
+                app.selected_id = sid
+                await app._show_session(sid)
+                shortcuts = app.query_one("#wayfarer-shortcuts", Collapsible)
+                self.assertTrue(shortcuts.collapsed)
+                shortcuts.collapsed = False
+                await pilot.pause(.12)
+                self.assertFalse(shortcuts.collapsed)
+                self.assertGreaterEqual(len(list(app.query(".wayfarer-quick"))), 5)
+                shortcuts.collapsed = True
+                await pilot.pause(.12)
+                self.assertTrue(shortcuts.collapsed)
+                await pilot.pause(.25)  # settle initial session-list redraw
+                prompt = app.query_one("#wayfarer-command", Input)
+                prompt.value = "east 2"
+                prompt.focus()
+                await pilot.pause(.2)
+                self.assertEqual(app.query_one("#wayfarer-command", Input).value, "east 2")
+                self.assertEqual(app.engine.session(sid)["revision"], 0)
+                app.query_one("#wayfarer-command", Input).focus()
+                await pilot.press("enter")
+                await pilot.pause(.4)
+                self.assertEqual(app.engine.session(sid)["view"]["location"], 2)
+                self.assertEqual(app.engine.session(sid)["revision"], 0)
     async def test_chat_display_and_forfeit_confirmation(self):
         from radio_arcade.settings import Settings
         from radio_arcade.tui import ArcadeTUI, ResultScreen

@@ -1,4 +1,5 @@
 include ENGINE-API.md GAME-GOALS.md GAME-IDEAS.md GAME-CATALOG.md PROTOCOL.md
+include docs/WORLD-CONQUEST.md
 include scripts/data2g_smoke.py
 include examples/countdown_game.py
 include examples/__init__.py
@@ -8,5 +9,5 @@ include tests/test_desktop.py
 include tests/test_web.py
 include tests/test_wire.py
 include tests/test_scrabble.py
-recursive-include radio_arcade/games/data *.txt
+recursive-include radio_arcade/games/data *.txt *.geojson
 recursive-include radio_arcade/web_assets *.html *.js *.css

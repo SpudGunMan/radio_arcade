@@ -7,6 +7,10 @@ def scoreboard(session: dict) -> dict:
     winner = view.get("winner")
     winners = view.get("winners") or ([winner] if winner else [])
     scores = view.get("scores") or {}
+    # World Conquest exposes detailed per-seat rows to the map UIs. Reduce
+    # those rows to region totals for the shared score strip.
+    if view.get("kind") == "world-conquest":
+        scores = {entry["name"]: entry["regions"] for entry in scores}
     tanks = {tank["player"]: tank for tank in view.get("tanks", [])}
     if view.get("kind") == "battleship" and not finished:
         shots = view.get("shots_by_player", {})
@@ -14,7 +18,9 @@ def scoreboard(session: dict) -> dict:
                              "unit": "SHIPS SUNK", "active": player == session.get("current_player"), "winner": False}
                             for player in session.get("players", [])],
                 "finished": False, "winner": None, "label": "LIVE"}
-    unit = "HP" if tanks or view.get("kind") == "signal-siege" else "POINTS" if scores else "RESULT"
+    unit = ("REGIONS" if view.get("kind") == "world-conquest" else
+            "HP" if tanks or view.get("kind") == "signal-siege" else
+            "POINTS" if scores else "RESULT")
     entries = []
     for player in session.get("players", []):
         result = "WIN" if player in winners else "LOSS" if winners or (view.get("kind") == "signal-siege" and finished) else "DRAW"

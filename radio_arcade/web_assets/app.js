@@ -1,7 +1,7 @@
 "use strict";
 
 const $ = (selector, root = document) => root.querySelector(selector);
-const state = { snapshot: null, selectedId: null, selectedInitialized: false, session: null, listSignature: "", sessionSignature: "", actionSignature: "", chatSignature: "", busy: false, toastTimer: null, setupShown: false, creating:false, chatVisible:null, focusMode:false, librarySignature:"", submitting:new Set(), islandSelection: null, lastTankAnimation: null, lastTankMotion: null, tankZoom: 1, tankWeapons: new Map(), tankAim: new Map(), tankCameras: new Map(), wordDrafts: new Map(), moveCueSeen:new Map(), moveCueTimer:null, unreadBySession: {} };
+const state = { snapshot: null, selectedId: null, selectedInitialized: false, session: null, listSignature: "", sessionSignature: "", actionSignature: "", chatSignature: "", busy: false, toastTimer: null, setupShown: false, creating:false, chatVisible:null, focusMode:false, librarySignature:"", submitting:new Set(), islandSelection: null, lastTankAnimation: null, lastTankMotion: null, tankZoom: 1, tankWeapons: new Map(), tankAim: new Map(), tankCameras: new Map(), wordDrafts: new Map(), moveCueSeen:new Map(), moveCueTimer:null, unreadBySession: {}, wayfarerControls:new Map(), wayfarerDrafts:new Map(), pokerDiscards:new Map(), unoWildChoice:new Map() };
 const UNREAD_KEY = "radio-arcade-unread-v1";
 try { state.unreadBySession = JSON.parse(localStorage.getItem(UNREAD_KEY) || "{}"); } catch { state.unreadBySession = {}; }
 if (!state.unreadBySession || typeof state.unreadBySession !== "object" || Array.isArray(state.unreadBySession)) state.unreadBySession = {};
@@ -36,6 +36,7 @@ const GAME_PREVIEWS = {
   "connect-four": ["●", "Drop discs, build a line, and outthink your opponent."],
   "tic-tac-toe": ["✕", "A quick classic for a friendly on-air rivalry."],
   nim: ["◇", "Take turns removing pieces. Plan the final move."],
+  poker: ["♠", "Pick Draw, Texas Holdem or Omaha · play-chip betting · opponents face-down."],
 };
 
 function node(tag, className, text) {
@@ -1899,6 +1900,773 @@ function animateTankShot(svg, view, actor, callout, onImpact = () => {}, onPosit
   requestAnimationFrame(fly);
 }
 
+
+// World Conquest uses local GeoJSON polygons in its view model. Map art never
+// travels on radio; only 42 packed territory records and move bytes do.
+function renderWorldConquest(session, view, host) {
+  const key = String(session.id) + ":" + String(session.revision);
+  if (!state.worldPlan || state.worldPlan.key !== key) {
+    state.worldPlan = { key, selected: null, source: null, target: null,
+      allocations: {}, zoom: 1, focusX: 450, focusY: 177.5 };
+  }
+  const plan = state.worldPlan;
+  const colors = ["#118c78", "#e2a449", "#a889f5", "#e46a73", "#56a6db", "#dbb768", "#465569"];
+  const project = ([lon,lat]) => [(lon+180)*2.5, (86-lat)*2.4];
+  const owned = r => r.owner === view.turn_seat;
+  const can = canAct(session) && !view.finished;
+  const wrap = node("div","world-layout");
+  const mapWrap = node("div","world-map-wrap");
+  const tools = node("aside","world-controls");
+  host.append(wrap); wrap.append(mapWrap, tools);
+  function pill(label, action, allowed=true, primary=false) {
+    const b = node("button","button world-command"+(primary?" primary":" secondary"),label);
+    b.type="button";
+    b.disabled = !can || !allowed;
+    b.onclick=action;
+    return b;
+  }
+  function heading(text) { tools.append(node("h3","",text)); }
+  function description(text) { tools.append(node("p","turn-meta",text)); }
+  function addCount(t,n) {
+    const spent = Object.values(plan.allocations).reduce((a,b)=>a+b,0);
+    if (n>0 && spent+n>view.remaining) return;
+    plan.allocations[t] = Math.max(0,(plan.allocations[t]||0)+n);
+    if (!plan.allocations[t]) delete plan.allocations[t];
+    draw();
+  }
+  function chooseRegion(region) {
+    // A second click (or Enter on the selected territory) removes the
+    // highlight without changing staged reinforcements or transmitting RF.
+    if (plan.selected === region.id) {
+      plan.selected = null;
+      if (plan.source === region.id) {
+        plan.source = null;
+        plan.target = null; // A destination needs a source.
+      } else if (plan.target === region.id) {
+        plan.target = null;
+      }
+      draw();
+      return;
+    }
+    plan.selected = region.id;
+    if (can) {
+      if (view.phase === "reinforce" && owned(region)) {
+        if (Object.values(plan.allocations).reduce((a,b)=>a+b,0)<view.remaining) {
+          addCount(region.id, 1);
+          return;
+        }
+      } else if (view.phase === "attack") {
+        if (owned(region) && region.armies>1) {
+          plan.source=region.id;
+          plan.target=null;
+        } else if (plan.source!==null
+                   && view.regions[plan.source].neighbors.includes(region.id)
+                   && !owned(region)) {
+          plan.target=region.id;
+        }
+      } else if (view.phase === "fortify" && owned(region)) {
+        if (plan.source===null || view.regions[plan.source].armies<2) {
+          plan.source=region.id;
+          plan.target=null;
+        } else if (region.id!==plan.source) {
+          plan.target=region.id;
+        }
+      }
+    }
+    draw();
+  }
+  function draw() {
+    mapWrap.replaceChildren(); tools.replaceChildren();
+    const zoom=Math.max(1,Math.min(4,plan.zoom||1));
+    const visibleW=900/zoom,visibleH=355/zoom;
+    plan.focusX=Math.max(visibleW/2,Math.min(900-visibleW/2,plan.focusX??450));
+    plan.focusY=Math.max(visibleH/2,Math.min(355-visibleH/2,plan.focusY??177.5));
+    const left=plan.focusX-visibleW/2,top=plan.focusY-visibleH/2;
+    const svg = svgElement("svg",{viewBox:[left,top,visibleW,visibleH].map(v=>v.toFixed(2)).join(" "),
+      class:"world-map",role:"group","aria-label":"World Conquest region map"});
+    const bg=svgElement("rect",{x:0,y:0,width:900,height:355,fill:"#0d2435"});
+    svg.append(bg);
+    for (const lat of [-30,0,30,60]) {
+      const y=project([0,lat])[1];
+      svg.append(svgElement("line",{x1:0,x2:900,y1:y,y2:y,stroke:"#234258","stroke-dasharray":"3 8"}));
+    }
+    for (const region of view.regions) {
+      const selected=plan.selected===region.id || plan.source===region.id || plan.target===region.id;
+      const adjacent=plan.source!==null&&view.regions[plan.source].neighbors.includes(region.id);
+      const group=svgElement("g", {
+        class:"world-territory"+(selected?" is-selected":"")+(adjacent?" is-adjacent":""),
+        role:"button",tabindex:"0","aria-label":region.name+", "+region.armies+" armies"
+      });
+      for(const ring of (region.polygons||[region.polygon])){
+        group.append(svgElement("polygon",{
+          points:ring.map(point=>project(point).map(v=>v.toFixed(2)).join(",")).join(" "),
+          fill:colors[region.owner],"fill-opacity":selected?".94":".78",
+          stroke:selected?"#fff4cd":"#102c3f",
+          "stroke-width":selected?2.5:1.2
+        }));
+      }
+      const inspect=()=>chooseRegion(region);
+      group.addEventListener("click",inspect);
+      group.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();inspect();}});
+      const title=svgElement("title");title.textContent=region.name+" · "+region.armies+" armies";group.append(title);
+      svg.append(group);
+    }
+    for (const region of view.regions) {
+      const [x,y]=project([region.lon,region.lat]);
+      const highlight=region.id===plan.source||region.id===plan.target||region.id===plan.selected;
+      const group=svgElement("g",{class:"world-army-badge",role:"button",tabindex:"0"});
+      const select=()=>chooseRegion(region);
+      group.addEventListener("click",select);
+      group.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();select();}});
+      group.setAttribute("aria-label",region.name+", "+region.armies+" armies");
+      group.append(svgElement("circle",{cx:x,cy:y,r:highlight?13:10,fill:"#101b29",stroke:highlight?"#fff":colors[region.owner],"stroke-width":highlight?2.3:1.3}));
+      const badge=svgElement("text",{x:x,y:y+3,"text-anchor":"middle",fill:"#f5f8fc","font-size":region.armies>99?8:10,"font-weight":"700"});
+      badge.textContent=String(region.armies);group.append(badge);
+      svg.append(group);
+    }
+    mapWrap.append(svg);
+    const toolsRow=node("div","world-map-tools");
+    const controls=[
+      ["＋ Zoom in","＋",zoom<4,()=>{plan.zoom=Math.min(4,zoom*1.5);draw();}],
+      ["− Zoom out","−",zoom>1,()=>{plan.zoom=Math.max(1,zoom/1.5);draw();}],
+      ["Fit whole map","FIT",zoom>1,()=>{plan.zoom=1;plan.focusX=450;plan.focusY=177.5;draw();}],
+      ["Pan west","←",zoom>1,()=>{plan.focusX-=170/zoom;draw();}],
+      ["Pan east","→",zoom>1,()=>{plan.focusX+=170/zoom;draw();}],
+      ["Pan north","↑",zoom>1,()=>{plan.focusY-=95/zoom;draw();}],
+      ["Pan south","↓",zoom>1,()=>{plan.focusY+=95/zoom;draw();}]
+    ];
+    for(const [label,caption,enabled,action] of controls){
+      const b=node("button","world-map-tool",caption);b.type="button";
+      b.disabled=!enabled;b.setAttribute("aria-label",label);b.title=label;b.onclick=action;
+      toolsRow.append(b);
+    }
+    toolsRow.append(node("span","world-map-scale",zoom.toFixed(1)+"×  ·  LOCAL MAP VIEW"));
+    mapWrap.append(toolsRow);
+    const legend=node("div","world-legend");
+    view.scores.forEach((score,i)=>{
+      const line=node("div","world-score");
+      const swatch=node("span","world-swatch");swatch.style.background=colors[i];
+      line.append(swatch,node("span","",score.name+" · "+score.regions+" regions · "+score.armies+" armies"));legend.append(line);
+    });mapWrap.append(legend);
+    const phaseLabels={reinforce:"MUSTER ARMIES",attack:"ROLL INTO BATTLE",fortify:"REDEPLOY & REST"};
+    const phaseIcon={reinforce:"✦",attack:"⚔",fortify:"♟"};
+    const head=node("div","world-control-head");
+    head.append(node("div","world-control-eyebrow","COMMAND DESK  ·  ROUND "+view.round),
+      node("h3","world-phase-heading",(phaseIcon[view.phase]||"★")+"  "+(phaseLabels[view.phase]||"VICTORY")),
+      node("p","world-turn-meta",view.finished?"🏆 "+view.winner+" WINS THE WORLD":view.turn+" has the turn"));
+    tools.append(head);
+    const actions=node("div","world-actions-grid");tools.append(actions);
+    const help=node("p","world-action-help");
+    let phaseHint="";
+    if(view.phase==="reinforce") {
+      const spent=Object.values(plan.allocations).reduce((a,b)=>a+b,0);
+      const tally=node("div","world-allocation-meter");
+      tally.append(node("strong","",spent+" / "+view.remaining+" ARMIES PLACED"));
+      const track=node("div","world-meter-track");
+      const fill=node("span","world-meter-fill");fill.style.width=(100*spent/Math.max(1,view.remaining))+"%";
+      track.append(fill);tally.append(track);tools.append(tally);
+      const selected=view.regions[plan.selected]||null;
+      if(selected&&owned(selected)) {
+        actions.append(pill("＋  Add 1",()=>addCount(selected.id,1),spent<view.remaining));
+        actions.append(pill("＋  Add the rest",()=>addCount(selected.id,view.remaining-spent),spent<view.remaining));
+        actions.append(pill("−  Remove 1",()=>addCount(selected.id,-1),(plan.allocations[selected.id]||0)>0));
+      }
+      actions.append(pill("↗  Commit reinforcements",()=>{
+        const entries=Object.entries(plan.allocations).map(([t,count])=>[Number(t),count]).sort((a,b)=>a[0]-b[0]);
+        submitAction(entries.length===1?[0x10,entries[0][0]]:
+          [0x11,...entries.flatMap(([t,count])=>[t,count])]);
+      },spent===view.remaining,true));
+      if(spent)actions.append(pill("Clear draft",()=>{plan.allocations={};draw();},true));
+      phaseHint="Choose your territories to stage armies. All assignments send together as one radio move.";
+    } else if(view.phase==="attack") {
+      const diceLabel=node("label","world-dice-label","⚄  ATTACK DICE");
+      const dice=node("select","world-select");
+      for(let i=1;i<=3;i++){const o=node("option","",i+" dice");o.value=String(i);dice.append(o);}
+      dice.value="3";dice.disabled=!can;diceLabel.append(dice);
+      actions.append(diceLabel);
+      const valid=plan.source!==null&&plan.target!==null&&view.regions[plan.source].neighbors.includes(plan.target)
+        &&owned(view.regions[plan.source])&&!owned(view.regions[plan.target])&&view.regions[plan.source].armies>1;
+      actions.append(pill("⚔  Attack this border ↗",()=>{
+        submitAction([0x20,plan.source,plan.target,Number(dice.value),0]);
+      },valid,true));
+      actions.append(pill("End attacks ↗",()=>submitAction([0x30])));
+      phaseHint=plan.source!==null&&plan.target!==null
+        ?view.regions[plan.source].name+"  →  "+view.regions[plan.target].name
+        :"Choose a friendly army (2+) and then an adjacent opponent.";
+    } else if(view.phase==="fortify") {
+      const amountLabel=node("label","world-dice-label","♟  ARMIES TO MOVE");
+      const amount=node("input","world-count");amount.type="number";amount.min="1";
+      amount.max=plan.source!==null?String(Math.min(255,view.regions[plan.source].armies-1)):"1";
+      amount.value="1";amountLabel.append(amount);actions.append(amountLabel);
+      const valid=plan.source!==null&&plan.target!==null&&plan.source!==plan.target&&
+        owned(view.regions[plan.source])&&owned(view.regions[plan.target])&&
+        view.regions[plan.source].armies>1;
+      actions.append(pill("♟  Fortify ↗",()=>{
+        const count=Number(amount.value);
+        if(!Number.isInteger(count)||count<1||count>Number(amount.max)){notify("Choose a valid army count.");return;}
+        submitAction([0x40,plan.source,plan.target,count]);
+      },valid,true));
+      actions.append(pill("End turn ↗",()=>submitAction([0x41])));
+      phaseHint=plan.source!==null&&plan.target!==null
+        ?view.regions[plan.source].name+"  →  "+view.regions[plan.target].name
+        :"Choose a friendly source and a connected friendly destination.";
+    }
+    help.textContent=phaseHint;
+    tools.append(help);
+    const selected=view.regions[plan.selected]||null;
+    if(selected) {
+      const details=node("details","world-details");
+      const summary=node("summary","","◎  "+selected.name+"  ·  "+selected.armies+" armies");details.append(summary);
+      const owner=selected.owner===6?"Neutral":view.scores[selected.owner].name;
+      details.append(node("p","","Held by "+owner));
+      details.append(node("p","","Borders: "+selected.neighbors.map(i=>view.regions[i].name).join(", ")));
+      tools.append(details);
+    }else {
+      tools.append(node("p","world-hint","Tap a territory or its army marker to inspect it."));
+    }
+    const legendTitle=node("div","world-legend-title","THE FIELD  ·  TERRITORIES / ARMIES");
+    mapWrap.insertBefore(legendTitle,legend);
+
+  }
+  draw();
+}
+
+function compileWayfarer(text,limit=8) {
+  const dirs={n:0,north:0,e:1,east:1,s:2,south:2,w:3,west:3};
+  const local=["look","l","inventory","i","inspect","examine","journal","map","read"];
+  const tokens=text.trim().toLowerCase().split(/[\s,;]+/).filter(Boolean);
+  if(tokens.length===1&&local.includes(tokens[0]))return [];
+  const aliases={...dirs,search:4,take:5,get:5,collect:5};
+  const data=[]; let previousWasDirection=false;
+  for(let i=0;i<tokens.length;i++){
+    const token=tokens[i];
+    if(/^\d+$/.test(token)){
+      const count=Number(token);
+      if(!previousWasDirection||count<1||count>limit)throw Error("Repeat count must follow a direction (1–"+limit+")");
+      for(let n=1;n<count;n++)data.push(data[data.length-1]);
+      previousWasDirection=false;
+    }else if(token==="answer"){
+      const direction=dirs[tokens[++i]];
+      if(direction===undefined)throw Error("Answer requires north, east, south or west");
+      data.push(6+direction);previousWasDirection=false;
+    }else if((token==="key"||token==="sigil")&&data.length&&data[data.length-1]===5){
+      continue;
+    }else{
+      if(!(token in aliases))throw Error("Unknown command: "+token);
+      data.push(aliases[token]);previousWasDirection=aliases[token]<4;
+    }
+    if(data.length>limit)throw Error("Maximum "+limit+" steps per expedition");
+  }
+  if(!data.length)throw Error("Enter a direction, search, take, or answer");
+  return data;
+}
+
+function previewWayfarerDraft(view, action){
+  const places=["echoing cavern","forgotten library","mossy shrine","ruined hall",
+                "crystal grotto","abandoned guardroom","sunken vault","stone gallery"];
+  let x=view.location%16, y=Math.floor(view.location/16);
+  let inventory=view.inventory_mask||0, claimedKeys=view.keys_claimed||0, gates=view.gates||0;
+  let newEvents=0;
+  const claimed=new Set([...(view.claimed_rooms||[]),
+    ...(view.pending_events||[]).filter(item=>item[0]===0).map(item=>item[1])]);let collected=0;
+  const world=view.world_objects||{keys:[],vaults:[],answers:[]};
+  for(const code of action){
+    if(code===0)y--;if(code===1)x++;if(code===2)y++;if(code===3)x--;
+    if(x<0||y<0||x>=16||y>=16)throw Error("The passage ends: route leaves the map");
+    const pos=y*16+x, vault=world.vaults.indexOf(pos), key=world.keys.indexOf(pos);
+    if(code===4 && (view.tile_codes[pos]&8) && !claimed.has(pos) && (vault<0 || (gates&(1<<vault)))){
+      claimed.add(pos);collected++;newEvents++;
+    }else if(code===5 && key>=0 && !(claimedKeys&(1<<key))){
+      inventory|=1<<key;claimedKeys|=1<<key;newEvents++;
+    }else if(code>=6){
+      if(vault<0)throw Error("There is no inscribed vault here");
+      if(!(inventory&(1<<vault)))throw Error("You need the matching sigil");
+      if(code-6!==world.answers[vault])throw Error("The inscription calls for another direction");
+      if(!(gates&(1<<vault)))newEvents++;
+      gates|=1<<vault;
+    }
+  }
+  const title=places[view.tile_codes[y*16+x]&7];
+  return {position:y*16+x, title, collected, newEvents, inventory, gates,
+          summary:title+" · "+(x+1)+", "+(y+1)+(newEvents?" · ✧ "+newEvents+" discovery":"")};
+}
+
+function renderWayfarer(session, view, block) {
+  if(view.version===3){
+    const editable=!isObserver()&&session.status==="active"&&
+      session.current_player===state.snapshot?.callsign;
+    const canRadio=editable&&(isPractice()||!!state.snapshot?.tx_enabled)&&!session.pending_action;
+    const scene=node("section","wf-adventure");
+    const upper=node("div","wf-overline","✦  THE WAYFARER'S JOURNAL  /  LOST ROAD");
+    const header=node("div","wf-hero");
+    const glyph=node("div","wf-sigil","✧");
+    const heading=node("div","wf-heading");
+    heading.append(node("p","wf-coordinate","🧭 "+(view.location%16+1)+", "+(Math.floor(view.location/16)+1)
+      +"   ·   "+(view.journal?.explored||0)+" rooms explored"));
+    heading.append(node("h2","wf-room",view.room||"The unknown"));
+    heading.append(node("p","wf-prose",view.description||"A quiet passage lies ahead."));
+    header.append(glyph,heading);
+    scene.append(upper,header);
+    const score=node("div","wf-score");
+    score.append(node("span","", "✧  "+(view.provisional_score||0)+" relics"));
+    score.append(node("span","", "🗝  "+(view.inventory?.length||0)+" sigils"));
+    if(view.pending_count)score.append(node("span","wf-pending",
+      "◈  "+view.pending_count+" shared discover"+(view.pending_count===1?"y":"ies")+" in satchel"));
+    if(session.pending_action)score.append(node("span","wf-pending","⏳ Awaiting radio confirmation"));
+    scene.append(score);
+    const compile=(value)=>{
+      // Camp is a v3-only local command handled by the shared Python
+      // engine, not a movement byte. 10 is a UI-only sentinel.
+      if((value||"").trim().toLowerCase()==="camp")return [10];
+      return compileWayfarer(value||"look",64);
+    };
+    const preview=(value)=>{
+      const steps=compile(value);
+      const result=steps.length===1&&steps[0]===10?
+        {summary:"Make camp · share discoveries in your satchel",newEvents:0}:
+        previewWayfarerDraft(view,steps);
+      return {steps,result};
+    };
+    // The server owns the actual batching threshold, coordinator state,
+    // and duplicate-event filtering. Never infer an RF icon from a merely
+    // queued local discovery in the browser's decorative route simulation.
+    const rfPreview=(text)=>request("/api/command",{method:"POST",body:JSON.stringify({
+      command:"preview_wayfarer",session_id:session.id,text
+    })}).then(reply=>Boolean(reply.preview?.will_transmit));
+    const radioBadge=(button, text)=>{
+      if(!canRadio)return;
+      // An actionable verb cannot fire before its RF badge prediction
+      // arrives. That ensures the icon is visible *before* any TX.
+      const serial=(button._rfPreviewSerial||0)+1;
+      button._rfPreviewSerial=serial;
+      const wasEnabled=!button.disabled;
+      button.disabled=true;
+      rfPreview(text).then(willSend=>{
+        if(button.isConnected===false||button._rfPreviewSerial!==serial)return;
+        button.querySelector(".wf-rf")?.remove();
+        if(willSend){
+          button.append(node("span","wf-rf","📡"));
+          button.title=(button.title||"")+" · Will send accumulated discoveries";
+        }
+        button.disabled=!wasEnabled;
+      }).catch(()=>{
+        if(button._rfPreviewSerial!==serial)return;
+        // Do not permit an unmarked transmission when preview is unavailable.
+        button.title="Cannot verify radio cost; retry after a refresh";
+      });
+    };
+    const play=async(command,fromText=false)=>{
+      if(!editable)return;
+      // Preserve drafts through polling/re-render. A submitted command is
+      // cleared before the server refresh, but failed sends are restored.
+      if(fromText)state.wayfarerDrafts.delete(session.id);
+      const result=await sendCommand("play_wayfarer",{session_id:session.id,text:command});
+      if(!result&&fromText)state.wayfarerDrafts.set(session.id,command);
+      return result;
+    };
+    const main=node("div","wf-main");
+    const compass=node("div","wf-compass");
+    compass.append(node("div","wf-compass-label","THE PATH"));
+    const pad=node("div","wf-pad");
+    for(const [direction,glyph,index] of [
+      ["north","↑",1],["west","←",3],["east","→",5],["south","↓",7]]){
+      const button=node("button","wf-direction",glyph);
+      button.type="button";
+      const col=view.location%16,row=Math.floor(view.location/16);
+      const blocked=(direction==="north"&&row===0)||(direction==="south"&&row===15)||
+        (direction==="west"&&col===0)||(direction==="east"&&col===15);
+      button.disabled=!editable||blocked;
+      button.title=blocked?"The passage ends here":"Go "+direction+" · local, no RF";
+      button.style.gridArea=["","1 / 2","","2 / 1","","2 / 3","","3 / 2"][index];
+      button.onclick=()=>play(direction);
+      pad.append(button);
+    }
+    pad.append(node("div","wf-compass-center","✦"));
+    compass.append(pad,node("p","wf-note","Steps are yours alone · no airtime"));
+    const encounters=node("div","wf-encounters");
+    encounters.append(node("div","wf-compass-label","WHAT WILL YOU DO?"));
+    const addAct=(command,label)=>{
+      const b=node("button","wf-action",label);
+      b.type="button";b.disabled=!editable;
+      b.title="Interact · discoveries are saved locally until the batch is ready";
+      radioBadge(b,command);
+      b.onclick=()=>play(command);
+      encounters.append(b);
+    };
+    addAct("search","🔎  Search here");
+    if(view.object==="sigil")addAct("take sigil","✧  Take the sigil");
+    if(view.object==="vault"){
+      const answers=node("select","wf-answer");
+      for(const option of ["north","east","south","west"]){
+        const o=node("option","",option[0].toUpperCase()+option.slice(1));o.value=option;answers.append(o);
+      }
+      answers.disabled=!editable;
+      const answerButton=node("button","wf-action","🗝  Answer the inscription");
+      answerButton.disabled=!editable||!view.inventory?.length;
+      const markAnswer=()=>{
+        answerButton.querySelector(".wf-rf")?.remove();
+        answerButton.disabled=!editable||!view.inventory?.length;
+        radioBadge(answerButton,"answer "+answers.value);
+      };
+      answers.addEventListener("change",markAnswer);
+      markAnswer();
+      answerButton.onclick=()=>play("answer "+answers.value);
+      encounters.append(answers,answerButton);
+    }
+    if(view.pending_count && canRadio){
+      rfPreview("camp").then(willSend=>{
+        if(encounters.isConnected===false||!willSend)return;
+        const camp=node("button","wf-action wf-camp","⛺  Make camp");
+        camp.type="button";camp.disabled=!editable;
+        camp.append(node("span","wf-rf","📡"));
+        camp.title="Share the discoveries in your satchel as one compact radio batch";
+        camp.onclick=()=>play("camp");
+        encounters.append(camp);
+      }).catch(()=>{});
+    }
+    const notes=node("details","wf-notes");
+    notes.append(node("summary","","📜  Inventory & journal"));
+    notes.append(node("p","",view.inventory?.join(", ")||"Your pack is empty."));
+    notes.append(node("p","","Rooms in journal: "+(view.journal?.explored||0)+
+      " · Confirmed: "+(view.journal?.confirmed||0)));
+    encounters.append(notes);
+    main.append(compass,encounters);
+    // Text entry is the primary flow. Standard <details> gives keyboard
+    // accessible, closed-by-default quick controls without another toggle API.
+    const shortcuts=node("details","wf-optional-controls");
+    shortcuts.open=state.wayfarerControls.get(session.id)===true;
+    shortcuts.addEventListener("toggle",()=>{
+      state.wayfarerControls.set(session.id,shortcuts.open);
+    });
+    shortcuts.append(node("summary","","🧭 Show compass & actions (optional)"),main);
+
+    const route=node("div","wf-route");
+    const routeHead=node("div","wf-route-heading","✦  PLAN AN EXPEDITION");
+    const routeRow=node("div","wf-route-row");
+    const input=node("input","wf-command");
+    input.type="text";input.placeholder="east 3, search, south 2, take sigil, camp …";
+    input.value=state.wayfarerDrafts.get(session.id)||"";
+    input.setAttribute("aria-label","Plan a Wayfarer expedition");
+    input.disabled=!editable;
+    const go=node("button","button primary wf-go","▶  Set out");
+    go.disabled=true;
+    const hint=node("p","wf-route-hint","Discoveries queue quietly; the third or a camp can share them.");
+    let previewEpoch=0;
+    const update=()=>{
+      const epoch=++previewEpoch;
+      try{
+        const {steps,result}=preview(input.value);
+        go.textContent="▶  Set out";
+        hint.textContent=(steps.length?result.summary:"Travel or search to begin")+
+          " · Discoveries accumulate locally until the batch is ready";
+        const localWord=["look","l","inventory","i","inspect","examine","journal","map","read"]
+          .includes(input.value.trim().toLowerCase());
+        if(!steps.length&&!localWord){go.disabled=true;return;}
+        if(!canRadio||!steps.some(code=>code>=4)){
+          go.disabled=!editable;
+          return;
+        }
+        // A potential transmit action stays disabled until the server
+        // confirms the badge (or confirms it will only queue locally).
+        go.disabled=true;
+        setTimeout(()=>{
+          if(epoch!==previewEpoch)return;
+          rfPreview(input.value).then(willSend=>{
+            if(epoch!==previewEpoch||go.isConnected===false)return;
+            go.textContent=willSend?"▶  Set out  📡":"▶  Set out";
+            go.disabled=!editable;
+            hint.textContent=(steps.length?result.summary:"Travel or search to begin")+
+              (willSend?" · 📡 This action sends the batch":" · Discoveries queue locally");
+          }).catch(()=>{
+            if(epoch===previewEpoch)hint.textContent="Cannot verify radio cost; try this route again";
+          });
+        },140);
+      }catch(err){go.disabled=true;hint.textContent=err.message;}
+    };
+    input.addEventListener("input",()=>{
+      state.wayfarerDrafts.set(session.id,input.value);
+      update();
+    });
+    input.addEventListener("keydown",(ev)=>{
+      if(ev.key==="Enter"&&!go.disabled){ev.preventDefault();go.click();}
+    });
+    go.onclick=()=>play(input.value,true);
+    routeRow.append(input,go);
+    route.append(routeHead,routeRow,hint);
+    scene.append(route,shortcuts);
+    const footer=node("p","wf-rf-legend",
+      "📡 Only the action that sends the batch carries this icon. Other discoveries queue locally.");
+    scene.append(footer);
+    if(view.checkin_feedback)scene.append(node("p","wf-feedback",view.checkin_feedback));
+    block.append(scene);
+    update();
+    return;
+  }
+  for(const line of view.lines)block.append(node("p","turn-meta",line));
+  const journal=view.journal;
+  if(journal)block.append(node("p","turn-meta",
+    "LOCAL JOURNAL · "+journal.explored+" rooms inspected, "+journal.confirmed+" confirmed"));
+  const panel=node("div","table-game-choices");
+  const input=node("input","wayfarer-command");input.type="text";
+  input.placeholder="east 2, search, take sigil, answer west (64 local steps)";
+  input.setAttribute("aria-label","Draft a Wayfarer expedition locally");
+  input.disabled=!(localAllowed||canAct(session));
+  const hint=node("p","turn-meta","Your draft stays local until you send it.");
+  const asyncWorld=view.version===3;
+  const localAllowed=asyncWorld && !isObserver() && session.status==="active" &&
+    session.current_player===state.snapshot?.callsign;
+  const send=node("button","button primary",asyncWorld?"Explore locally (no RF)":"Transmit expedition");send.disabled=true;
+  const inspect=node("button","button secondary","Inspect & save in journal (no RF)");
+  inspect.disabled=!journal;
+  const preview=()=>{
+    try {
+      const action=compileWayfarer(input.value||"look",asyncWorld?64:8);
+      const result=previewWayfarerDraft(view,action);
+      hint.textContent=(action.length?result.summary:"Look, inventory and reading stay local.")+
+                       (asyncWorld?" · Local-only; check in shared changes later.":" · One expedition submission.");
+      send.disabled=!(localAllowed||canAct(session))||!action.length;
+    }catch(err){hint.textContent=err.message;send.disabled=true;}
+  };
+  input.addEventListener("input",preview);
+  input.addEventListener("keydown",event=>{if(event.key==="Enter"&&!send.disabled){event.preventDefault();send.click();}});
+  send.onclick=()=>{try{
+    const action=compileWayfarer(input.value,asyncWorld?64:8);
+    if(action.length){
+      if(asyncWorld)sendCommand("explore_wayfarer",{session_id:session.id,text:input.value});
+      else submitAction(action);
+    }
+  }catch(err){hint.textContent=err.message;}};
+  inspect.onclick=async()=>{
+    try {
+      const result=await request("/api/command",{method:"POST",body:JSON.stringify({
+        command:"preview_wayfarer",session_id:session.id,text:input.value||"look"})});
+      hint.textContent=result.preview.description+" · Saved "+result.preview.journal.explored+
+                       " rooms in local journal; 0 RF bytes.";
+    }catch(err){hint.textContent=err.message;}
+  };
+  panel.append(input,send,inspect,hint);
+  if(asyncWorld){
+    const status=node("p","turn-meta",(view.pending_count||0)+
+      " provisional shared changes waiting for check-in. Local movement is never transmitted.");
+    const checkin=node("button","button primary","Check in shared changes (RF)");
+    checkin.disabled=!canAct(session)||!(view.pending_count>0);
+    checkin.onclick=()=>sendCommand("checkin_wayfarer",{session_id:session.id});
+    panel.append(status,checkin);
+    if(view.checkin_feedback)panel.append(node("p","turn-meta",view.checkin_feedback));
+  }
+  for(const choice of view.choices){
+    const b=node("button","button secondary",choice.label);
+    b.disabled=!canAct(session);b.onclick=()=>submitAction(choice.action);panel.append(b);
+  }
+  block.append(panel);preview();
+}
+
+function renderUno(session,view,block){
+  const data=view.uno,me=state.snapshot?.callsign;
+  const mine=data.hands.find(hand=>hand.player===me);
+  const enabled=Boolean(mine&&canAct(session)&&data.phase==="play");
+  const table=node("section","uno-table");
+  table.append(node("h2","uno-heading","UNO!  ·  COLOR CLASH"),
+    node("p","uno-rule","Match a color or face · wilds choose a new color · first empty hand wins"));
+  const top=node("div","uno-top");
+  top.append(node("div","uno-deck","◆  DECK  ·  "+data.deck_count),
+    node("div","uno-upcard uno-color-"+data.top.color,data.top.face),
+    node("div","uno-active-color uno-color-"+data.color,"ACTIVE COLOR\n"+data.color.toUpperCase()));
+  table.append(top);
+  const status=node("div","uno-status");
+  status.append(node("span","",data.phase==="winner"?"GAME OVER":session.current_player===me?"YOUR TURN":"WAITING FOR "+session.current_player),
+    node("span","",data.direction===1?"↻ CLOCKWISE":"↺ REVERSED"));
+  table.append(status);
+  const opponents=node("div","uno-opponents");
+  for(const hand of data.hands){
+    if(hand.player===me)continue;
+    const seat=node("article","uno-seat");
+    seat.append(node("strong","",hand.player+(hand.uno?" · UNO!":"")),
+      node("span","uno-seat-count",hand.count+" cards"));
+    const backs=node("div","uno-backs");
+    for(let i=0;i<Math.min(hand.count,12);i++)
+      backs.append(node("span","uno-card-back","✦"));
+    if(hand.count>12)backs.append(node("span","uno-more","+"+(hand.count-12)));
+    seat.append(backs);opponents.append(seat);
+  }
+  table.append(opponents);
+  if(mine){
+    const hand=node("div","uno-my-hand");
+    hand.append(node("h3","",mine.uno?"YOUR HAND  ·  UNO!":"YOUR HAND  ·  "+mine.count+" CARDS"));
+    const cards=node("div","uno-cards");
+    const wild=state.unoWildChoice.get(session.id);
+    for(const card of mine.cards){
+      const playable=enabled&&card.playable;
+      const button=node("button","uno-card uno-color-"+card.color+(!card.playable?" is-unplayable":"")+
+                        (wild===card.card_id?" is-picked":""));
+      button.type="button";button.disabled=!playable;
+      button.setAttribute("aria-label",card.label);
+      button.append(node("span","uno-corner",card.color==="wild"?"★":card.color[0].toUpperCase()),
+                    node("span","uno-face",card.face),node("span","uno-corner bottom",card.color==="wild"?"★":card.color[0].toUpperCase()));
+      button.addEventListener("click",async()=>{
+        if(!playable)return;
+        if(card.color==="wild"){
+          state.unoWildChoice.set(session.id,card.card_id);
+          renderGame(session);
+        }else{
+          state.unoWildChoice.delete(session.id);
+          await submitAction([card.card_id]);
+        }
+      });
+      cards.append(button);
+    }
+    hand.append(cards);
+    if(wild!==undefined&&mine.cards.some(c=>c.card_id===wild)){
+      const colors=node("div","uno-color-picker");
+      colors.append(node("strong","","WILD · CHOOSE A COLOR"));
+      for(const [index,color] of data.colors.entries()){
+        const choice=node("button","uno-pick uno-color-"+color,color.toUpperCase());
+        choice.type="button";choice.disabled=!enabled;
+        choice.addEventListener("click",async()=>{
+          if(!enabled)return;
+          state.unoWildChoice.delete(session.id);
+          await submitAction([wild,index]);
+        });
+        colors.append(choice);
+      }
+      const cancel=node("button","button secondary","Cancel");cancel.type="button";
+      cancel.addEventListener("click",()=>{state.unoWildChoice.delete(session.id);renderGame(session)});
+      colors.append(cancel);hand.append(colors);
+    }
+    const actions=node("div","uno-actions");
+    const draw=node("button","button uno-draw","⬇  Draw a card & pass  📡");
+    draw.type="button";draw.disabled=!enabled;
+    draw.addEventListener("click",()=>{state.unoWildChoice.delete(session.id);return submitAction([255])});
+    actions.append(draw);
+    hand.append(actions);
+    table.append(hand);
+  }else{
+    table.append(node("p","uno-observer","Observing · every station's hand is face-down."));
+  }
+  if(data.phase==="winner")
+    table.append(node("div","uno-winner",view.winner?"🏆 "+view.winner+" WINS UNO!":"UNO! GAME OVER"));
+  block.append(table);
+}
+
+function renderPoker(session,view,block){
+  const data=view.poker,me=state.snapshot?.callsign;
+  const own=data.hands.find(hand=>hand.player===me);
+  const allowed=Boolean(own&&canAct(session)&&data.phase==="draw");
+  const selected=state.pokerDiscards.get(session.id)||new Set();
+  for(const index of [...selected])if(index<0||index>=5)selected.delete(index);
+  if(selected.size>3)selected.clear();
+  state.pokerDiscards.set(session.id,selected);
+  const table=node("section","poker-table");
+  table.setAttribute("aria-label","Poker card table");
+  const header=node("header","poker-table-header");
+  header.append(node("div","poker-suits","♠  ♥  THE CARD ROOM  ♦  ♣"),
+    node("h2","",data.variant==="omaha"?"OMAHA":data.variant==="holdem"?"TEXAS HOLD'EM":"FIVE-CARD DRAW"),
+    node("p","","One draw. Five cards. All to play for."));
+  table.append(header);
+  const status=node("div","poker-status");
+  status.append(node("span","",data.phase==="showdown"?"SHOWDOWN":session.current_player===me?"YOUR DRAW":"DRAWING ROUND"),
+    node("span","","♧ "+data.deck_count+" in the deck"));
+  table.append(status);
+  if(data.hand!==undefined){
+    status.children[0].textContent=data.phase.toUpperCase()+" · "+data.match_status;
+    table.append(node("p","poker-hand-heading",data.stack_status));
+    if(data.hand_result)table.append(node("p","poker-result",data.hand_result));
+  }
+  if(data.controls?.length){
+    if(data.hand===undefined)table.append(node("p","poker-hand-hint","Tournament · 100 play chips each · choose a match length, or play a quick hand"));
+    const controlBar=node("div","poker-actions");
+    for(const choice of data.controls){
+      const button=node("button","button poker-draw",choice.label);
+      button.disabled=!(own&&canAct(session));
+      button.addEventListener("click",()=>submitAction(choice.action));
+      controlBar.append(button);
+    }
+    table.append(controlBar);
+  }
+  const opponents=node("div","poker-opponents");
+  for(const [i,hand] of data.hands.entries()){
+    if(hand.player===me)continue;
+    const seat=node("article","poker-seat");
+    const phase=data.phase==="showdown"||i<data.turn_index?"Draw complete":i===data.turn_index?"At the table":"On deck";
+    seat.append(node("strong","",hand.player),node("span","poker-seat-state",phase));
+    const backs=node("div","poker-card-backs");
+    for(let j=0;j<hand.count;j++)backs.append(node("span","poker-card-back","✦"));
+    seat.append(backs,node("small","","Hand hidden"));
+    opponents.append(seat);
+  }
+  if(opponents.children.length)table.append(opponents);
+  if(data.variant){
+    const board=node("div","poker-community");
+    board.append(node("strong","",data.variant==="omaha"?"OMAHA · USE EXACTLY TWO HOLE CARDS":"TEXAS HOLD'EM · BEST FIVE CARDS"),
+                 node("span","",data.street+" · "+data.board_count+"/5 community cards"));
+    const cards=node("div","poker-cards poker-community-cards");
+    for(let i=0;i<5;i++){
+      const card=data.board?.[i];
+      cards.append(node("span","poker-card "+(card?"is-board "+(card.color==="red"?"is-red":""):"is-unknown"),
+                        card?card.value+card.suit:"◆"));
+    }
+    board.append(cards);table.append(board);
+  }
+  if(own){
+    const ownPanel=node("section","poker-own-hand");
+    ownPanel.append(node("div","poker-hand-heading","YOUR HAND  ·  "+own.hand_name.toUpperCase()),
+      node("p","poker-hand-hint",data.phase==="draw"?"Tap up to three cards to mark them for the discard.":"Your cards are face-up only on this screen."));
+    const cards=node("div","poker-cards");
+    own.cards.forEach((card,index)=>{
+      const button=node("button","poker-card"+(card.color==="red"?" is-red":"")+(selected.has(index)?" is-discard":""));
+      button.type="button";
+      button.setAttribute("aria-pressed",String(selected.has(index)));
+      button.setAttribute("aria-label",card.value+" of "+card.suit+", "+(selected.has(index)?"marked to discard":"keep")+"; activate to toggle");
+      button.append(node("span","poker-card-corner",card.value),
+        node("span","poker-card-suit",card.suit),
+        node("span","poker-card-corner bottom",card.value));
+      button.addEventListener("click",()=>{
+        if(!allowed)return;
+        if(selected.has(index))selected.delete(index);
+        else if(selected.size<3)selected.add(index);
+        else {notify("Three discards maximum.");return;}
+        state.pokerDiscards.set(session.id,selected);
+        renderGame(session);
+      });
+      cards.append(button);
+    });
+    ownPanel.append(cards);
+    const count=selected.size;
+    if(data.phase==="draw")ownPanel.append(node("p","poker-selection",count+" selected · "+(5-count)+" staying in your hand"));
+    const actions=node("div","poker-actions");
+    const draw=node("button","button poker-draw",count?"Draw "+count+" card"+(count===1?"":"s")+" ↗":"Choose cards to draw");
+    draw.type="button";draw.disabled=!allowed||count===0;
+    draw.addEventListener("click",async()=>{
+      if(!allowed||!selected.size)return;
+      const mask=[...selected].reduce((value,index)=>value|(1<<index),0);
+      state.pokerDiscards.delete(session.id);
+      const result=await submitAction([mask]);
+      if(!result){state.pokerDiscards.set(session.id,selected);renderGame(session);}
+    });
+    const stand=node("button","button secondary poker-stand","Stand pat ✓");
+    stand.type="button";stand.disabled=!allowed;
+    stand.addEventListener("click",async()=>{
+      if(!allowed)return;
+      state.pokerDiscards.delete(session.id);
+      const result=await submitAction([0]);
+      if(!result){state.pokerDiscards.set(session.id,new Set());renderGame(session);}
+    });
+    actions.append(draw,stand);if(data.phase==="draw")ownPanel.append(actions);
+    table.append(ownPanel);
+  }else{
+    table.append(node("p","poker-observer-note","You're watching this hand. All player cards remain face-down on this screen."));
+  }
+  if(data.phase==="showdown"){
+    const result=node("div","poker-result"+(view.winner?" is-winner":""));
+    result.append(node("strong","",view.winner?"🏆 "+view.winner+(data.hand!==undefined?" wins the match!":" takes the hand!"):"🤝 It's a tie."));
+    if(own)result.append(node("span","","Your cards stay visible; opponents stay face-down."));
+    table.append(result);
+  }else{
+    table.append(node("p","poker-footnote",data.hand!==undefined?"Play chips only · no cash or prizes":"Quick hand · or choose a tournament above"));
+  }
+  block.append(table);
+}
+
 function renderGame(session) {
   const view = session.view;
   const host = $("#arena-body"); document.querySelectorAll(".word-drag-ghost").forEach(g=>g.remove()); host.replaceChildren();
@@ -1921,6 +2689,32 @@ function renderGame(session) {
   switch (view.kind) {
     case "signal-siege": renderSignalSiege(session, view, block); break;
     case "hexxagon": renderHexxagon(session, view, block); break;
+    case "world-conquest": renderWorldConquest(session, view, block); break;
+    case "table-game": {
+      if(session.game_id===18){renderWayfarer(session,view,block);break;}
+      if(session.game_id===15){renderUno(session,view,block);break;}
+      if(session.game_id===16){renderPoker(session,view,block);break;}
+      for (const line of view.lines) block.append(node("p", "turn-meta", line));
+      const board = node("div", "table-game-board");
+      const cells = view.cells || [];
+      if(cells.length) {
+        board.style.gridTemplateColumns = "repeat(" + (1+Math.max(...cells.map(c=>c.col))) + ", minmax(22px, 42px))";
+        for(const c of cells){
+          const b=node("button", "table-cell owner-"+(c.owner||0), c.label);
+          b.style.gridColumn=c.col+1; b.style.gridRow=c.row+1;
+          b.disabled=!canAct(session)||!c.action;
+          b.setAttribute("aria-label", "Row "+(c.row+1)+", column "+(c.col+1)+": "+c.label);
+          if(c.action)b.onclick=()=>submitAction(c.action); board.append(b);
+        }
+      }
+      block.append(board);
+      const actions=node("div","table-game-choices");
+      for(const c of view.choices){
+        const b=node("button","button secondary",c.label); b.disabled=!canAct(session);
+        b.onclick=()=>submitAction(c.action); actions.append(b);
+      }
+      block.append(actions); break;
+    }
     case "grid": renderGrid(session, view, block); break;
     case "connect-four": renderConnectFour(session, view, block); break;
     case "battleship": case "sea-warfare": renderBattleship(session, view, block); break;
@@ -2285,9 +3079,10 @@ function closeDialog(id){const dialog=$("#"+id);if(dialog.open)dialog.close();}
 async function chooseGame(game){
   if(!canTransmit()||state.creating)return;
   closeDialog("library-dialog");$("#game-select").value=game.key;updateGamePreview();
-  if(isPractice()){await createTable(game.key,"",false);return;}
+  if(isPractice()&&game.key!=="poker"){await createTable(game.key,"",false);return;}
   const form=$("#create-form");form.dataset.game=game.key;form.elements.mode.value="direct";
   form.elements.mode.querySelector('[value="hosted"]').disabled=state.snapshot.transport!=="broadcast";
+  form.elements.poker_variant.value="draw";form.elements.poker_hands.value="5";
   form.elements.peer.value="";
   $("#create-heading").textContent="New "+game.name+" table";
   $("#create-description").textContent=(GAME_PREVIEWS[game.key]||["",""])[1];
@@ -2295,24 +3090,35 @@ async function chooseGame(game){
 }
 function updateCreateDialog(){
   const form=$("#create-form"),hosted=form.elements.mode.value==="hosted",peer=form.elements.peer.value.trim();
-  $("#create-peer-label").hidden=hosted;form.elements.peer.disabled=hosted;
-  $("#create-submit").textContent=hosted?"Announce open table":peer?"Create & invite":"Create lobby";
+  const poker=form.dataset.game==="poker",practice=isPractice();
+  $("#create-peer-label").hidden=hosted||practice;
+  form.elements.peer.disabled=hosted||practice;
+  form.elements.mode.parentElement.hidden=practice;
+  $("#create-poker-variant-label").hidden=!poker;
+  $("#create-poker-hands-label").hidden=!poker;
+  form.elements.poker_hands.querySelector('[value="1"]').disabled=form.elements.poker_variant.value!=="draw";
+  if(form.elements.poker_hands.value==="1"&&form.elements.poker_variant.value!=="draw")
+    form.elements.poker_hands.value="5";
+  $("#create-submit").textContent=practice?"Start match":hosted?"Announce open table":peer?"Create & invite":"Create lobby";
   $("#create-hint").textContent=hosted?"Announce to listening stations. You choose when to start.":peer?"Send an invitation now. The match starts when the roster is full.":"Create a saved lobby and invite stations when ready.";
   $("#create-error").hidden=true;
 }
-async function createTable(game,peer,hosted){
+async function createTable(game,peer,hosted,options=null){
   if(state.creating||!canTransmit())return;
   state.creating=true;
-  try{const result=await sendCommand("create_game",{game,peer,hosted});if(result){closeDialog("create-dialog");state.focusMode=false;applyWorkspace();}}
+  try{const result=await sendCommand("create_game",{game,peer,hosted,options});if(result){closeDialog("create-dialog");state.focusMode=false;applyWorkspace();}}
   finally{state.creating=false;}
 }
 $("#create-form").addEventListener("submit",async event=>{
   event.preventDefault();const f=event.currentTarget,hosted=f.elements.mode.value==="hosted",peer=hosted?"":f.elements.peer.value.trim().toUpperCase();
   if(peer&&(peer===state.snapshot.callsign||! /^[A-Z0-9/-]{1,15}$/.test(peer))){$("#create-error").textContent="Enter a different, valid station callsign.";$("#create-error").hidden=false;return;}
-  $("#create-submit").disabled=true;try{await createTable(f.dataset.game,peer,hosted);}finally{$("#create-submit").disabled=false;}
+  const options=f.dataset.game==="poker"?{variant:f.elements.poker_variant.value,hands:Number(f.elements.poker_hands.value)}:null;
+  $("#create-submit").disabled=true;try{await createTable(f.dataset.game,peer,hosted,options);}finally{$("#create-submit").disabled=false;}
 });
 $("#create-form").elements.mode.addEventListener("change",updateCreateDialog);
 $("#create-form").elements.peer.addEventListener("input",updateCreateDialog);
+$("#create-form").elements.poker_variant.addEventListener("change",updateCreateDialog);
+$("#create-form").elements.poker_hands.addEventListener("change",updateCreateDialog);
 $("#new-game").addEventListener("click",browseGames);
 document.querySelectorAll("[data-close-dialog]").forEach(b=>b.addEventListener("click",()=>closeDialog(b.dataset.closeDialog)));
 async function startPractice(){
@@ -2328,7 +3134,7 @@ document.querySelectorAll("[data-onboard]").forEach(b=>b.addEventListener("click
 }));
 
 async function sendCommand(command, extra = {}) {
-  const move=["legal_action","place_word","exchange_word","place_battleship_fleet"].includes(command)&&extra.session_id;
+  const move=["legal_action","place_word","exchange_word","place_battleship_fleet","checkin_wayfarer","play_wayfarer"].includes(command)&&extra.session_id;
   if(move&&state.submitting.has(extra.session_id))return null;
   if(move){state.submitting.add(extra.session_id);if(state.session?.id===extra.session_id)setTurnBanner(state.session);}
   try {
@@ -2348,7 +3154,7 @@ async function sendCommand(command, extra = {}) {
 function submitAction(bytes) {
   if (!state.session) return;
   const action = bytes.map(value => Number(value).toString(16).padStart(2, "0")).join("");
-  sendCommand("legal_action", { session_id: state.session.id, action });
+  return sendCommand("legal_action", { session_id: state.session.id, action });
 }
 
 function openSettings(mode) {

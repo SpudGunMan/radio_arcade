@@ -94,6 +94,14 @@ class NativeTabTests(unittest.TestCase):
         fake.pointer(tab, "up", x + w / 2, y + h / 2)
         pump(self.a, self.b)
 
+    def _wayfarer_click(self, tab, action):
+        self.a.paint(tab, width=700, height=560)
+        rect=next(r for r in self.aa.tabs.hitboxes[tab]["rects"] if r[4]==action)
+        x,y,w,h,_=rect
+        self.a.pointer(tab,"down",x+w/2,y+h/2)
+        self.a.pointer(tab,"up",x+w/2,y+h/2)
+        pump(self.a,self.b)
+
     def _accept(self, sid):
         self.b.control("arcade", "sessions", sid, "open")
         pump(self.a, self.b)
@@ -103,6 +111,374 @@ class NativeTabTests(unittest.TestCase):
             self._canvas_click(self.a, self.aa.tabs, "game:" + sid, "start")
         self.assertEqual(self.aa.engine.session(sid)["status"], "active")
         self.assertEqual(self.ab.engine.session(sid)["status"], "active")
+
+    def test_world_conquest_commands_stay_onscreen_at_small_sizes(self):
+        sid=self._invite("world-conquest")
+        self._accept(sid)
+        tab="game:"+sid
+        for width,height in ((320,295),(360,360),(460,440),(760,600)):
+            with self.subTest(width=width,height=height):
+                ops=self.a.paint(tab,width=width,height=height)
+                texts=[op[3] for op in ops if op[0]=="text"]
+                self.assertTrue(any("COMMIT" in text for text in texts))
+                self.assertTrue(any("ALL LEFT" in text for text in texts))
+                self.assertTrue(any(("NEXT OWNED" if height<425 or width<420 else "CLEAR")
+                                    in text for text in texts))
+                self.assertEqual(self.aa.tabs.hitboxes[tab]["kind"],"world-conquest")
+                self.assertFalse(self.a.errors)
+                # All command rectangles, including the ones requiring a
+                # selection, are placed inside the viewport by the layout.
+                command_rects=[
+                    op for op in ops if op[0]=="rect" and
+                    145<=op[2]<=235 and op[1]>=15
+                ]
+                self.assertTrue(command_rects)
+                for op in command_rects:
+                    self.assertLessEqual(op[2]+op[4],height+1)
+                if width>=460 and height>=440:
+                    self.assertGreater(len(self.aa.tabs.hitboxes[tab]["polygons"]),42)
+                    self.assertTrue(any(op[0]=="polygon" for op in ops))
+        # Phase transitions cannot push critical controls below the map.
+        fresh=self.aa.engine.session(sid)
+        territory=next(r for r in fresh["view"]["regions"]
+                       if r["owner"]==fresh["view"]["turn_seat"])
+        self.aa.engine.legal_action(sid,bytes((0x10,territory["id"])))
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.engine.session(sid)["view"]["phase"],"attack")
+        for phase,marker in (("attack","END ATTACKS"),("fortify","END TURN")):
+            self.assertEqual(self.aa.engine.session(sid)["view"]["phase"],phase)
+            for width,height in ((320,295),(430,380),(760,600)):
+                ops=self.a.paint(tab,width=width,height=height)
+                self.assertTrue(any(marker in op[3] for op in ops if op[0]=="text"))
+                self.assertTrue(all(0<=y and y+h<=height for x,y,w,h,_ in
+                                    self.aa.tabs.hitboxes[tab]["controls"]))
+                self.assertFalse(self.a.errors)
+            if phase=="attack":
+                self.aa.engine.legal_action(sid,bytes((0x30,)))
+                pump(self.a,self.b)
+
+    def test_world_conquest_clicking_selected_polygon_unselects(self):
+        sid=self._invite("world-conquest")
+        self._accept(sid)
+        tab="game:"+sid
+        width,height=760,640
+        self.a.paint(tab,width=width,height=height)
+        view=self.aa.engine.session(sid)["view"]
+        region=view["regions"][11]  # Brazil is a large, clickable land polygon.
+        controls=5
+        rows=(controls+2)//3
+        map_top=131+max(48,rows*39+34)+25
+        scale=min((width-28)/900,(height-map_top-43)/355)
+        x0=(width-900*scale)/2
+        x=x0+(region["lon"]+180)*2.5*scale
+        y=map_top+(86-region["lat"])*2.4*scale
+        self.a.pointer(tab,"down",x,y)
+        self.a.pointer(tab,"up",x,y)
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.tabs.world_plan[tab]["selected"],11)
+        self.a.paint(tab,width=width,height=height)
+        self.a.pointer(tab,"down",x,y)
+        self.a.pointer(tab,"up",x,y)
+        pump(self.a,self.b)
+        self.assertIsNone(self.aa.tabs.world_plan[tab]["selected"])
+        self.assertEqual(self.aa.engine.session(sid)["revision"],0)
+        self.assertEqual(self.ab.engine.session(sid)["revision"],0)
+        self.assertEqual(self.a.errors,[])
+
+    def test_world_conquest_tiny_tab_can_play_without_visible_map(self):
+        sid=self._invite("world-conquest")
+        self._accept(sid)
+        tab="game:"+sid
+        def click(command):
+            self.a.paint(tab,width=320,height=295)
+            hit=self.aa.tabs.hitboxes[tab]
+            rect=next((entry for entry in hit["controls"] if entry[4]==command),None)
+            self.assertIsNotNone(rect,(command,hit["controls"]))
+            x,y,w,h,_=rect
+            self.assertLess(y+h,295)
+            self.a.pointer(tab,"down",x+w/2,y+h/2)
+            self.a.pointer(tab,"up",x+w/2,y+h/2)
+            pump(self.a,self.b)
+
+        self.a.paint(tab,width=320,height=295)
+        self.assertFalse(self.aa.tabs.hitboxes[tab]["polygons"])
+        click("next-owned")
+        selected=self.aa.tabs.world_plan[tab]["selected"]
+        self.assertIsNotNone(selected)
+        self.assertEqual(self.aa.engine.session(sid)["revision"],0)
+        click("add-rest")
+        click("commit")
+        self.assertEqual(self.aa.engine.session(sid)["view"]["phase"],"attack")
+        self.assertEqual(self.ab.engine.session(sid)["revision"],1)
+
+        # Cycling selects a valid attacker/adjacent enemy even if the
+        # mini-map is too small to click.
+        click("next-source")
+        row=self.aa.engine.session(sid)
+        view=row["view"]
+        for _ in range(42):
+            source=self.aa.tabs.world_plan[tab]["source"]
+            if source is not None and any(
+                view["regions"][i]["owner"]!=view["turn_seat"]
+                for i in view["regions"][source]["neighbors"]):
+                break
+            click("next-source")
+        self.assertIsNotNone(source)
+        click("next-target")
+        target=self.aa.tabs.world_plan[tab]["target"]
+        self.assertIn(target,view["regions"][source]["neighbors"])
+        self.assertNotEqual(view["regions"][source]["owner"],view["regions"][target]["owner"])
+        self.assertEqual(self.aa.engine.session(sid)["revision"],1)
+        # Advance rather than resolve a possibly long attack in this test.
+        click("attack-end")
+        self.assertEqual(self.aa.engine.session(sid)["view"]["phase"],"fortify")
+        self.assertEqual(self.ab.engine.session(sid)["revision"],2)
+        click("next-source")
+        self.assertIsNotNone(self.aa.tabs.world_plan[tab]["source"])
+        click("turn-end")
+        self.assertEqual(self.aa.engine.session(sid)["revision"],3)
+        self.assertEqual(self.ab.engine.session(sid)["revision"],3)
+        self.assertFalse(self.a.errors)
+
+    def test_uno_native_hidden_hand_page_draw_and_two_station_sync(self):
+        sid=self._invite("uno");self._accept(sid)
+        tab="game:"+sid
+        row=self.aa.engine.session(sid)
+        self.assertEqual(row["game_id"],15)
+        self.assertEqual(row["view"]["uno"]["hands"][0]["count"],7)
+        self.assertEqual(row["view"]["uno"]["hands"][1]["count"],7)
+        def click(fake, arcade, action, *, width=360,height=360):
+            fake.paint(tab,width=width,height=height)
+            rect=next(r for r in arcade.tabs.hitboxes[tab]["rects"] if r[4]==action)
+            x,y,w,h,_=rect
+            self.assertTrue(0<=x<x+w<=width and 0<=y<y+h<=height)
+            fake.pointer(tab,"down",x+w/2,y+h/2)
+            fake.pointer(tab,"up",x+w/2,y+h/2)
+            pump(self.a,self.b)
+            self.assertEqual(self.aa.engine.session(sid)["state"],
+                             self.ab.engine.session(sid)["state"])
+        ops=self.a.paint(tab,width=360,height=360)
+        self.assertEqual(self.aa.tabs.hitboxes[tab]["kind"],"uno")
+        text=[op[3] for op in ops if op[0]=="text"]
+        self.assertTrue(any("YOUR HAND" in entry for entry in text))
+        self.assertTrue(any("▧" in entry for entry in text))
+        self.assertEqual(len(row["state"]),64)
+        # Seven local cards are paged on the small canvas, without TX.
+        self.assertIn(("next",0),[r[4] for r in self.aa.tabs.hitboxes[tab]["rects"]])
+        before=self.aa.engine.session(sid)["revision"]
+        click(self.a,self.aa,("next",0))
+        self.assertEqual(self.aa.engine.session(sid)["revision"],before)
+        self.assertEqual(self.aa.tabs.uno_pages[tab],1)
+        click(self.a,self.aa,("draw",255))
+        self.assertEqual(self.aa.engine.session(sid)["revision"],before+1)
+        self.assertEqual(self.ab.engine.session(sid)["current_player"],"K7ABC")
+        guest_ops=self.b.paint(tab,width=360,height=360)
+        self.assertTrue(any("YOUR HAND" in op[3] for op in guest_ops if op[0]=="text"))
+
+    def test_holdem_omaha_native_public_board_and_private_hole_cards(self):
+        for variant, count in (("holdem",2),("omaha",4)):
+            with self.subTest(variant=variant):
+                self.aa.tabs._created({"game":"poker","peer":"K7ABC",
+                                      "poker_variant":variant,"poker_hands":"5"})
+                pump(self.a,self.b)
+                sid=self.ab.engine.sessions()[0]["id"]
+                self._accept(sid)
+                tab="game:"+sid
+                row=self.aa.engine.session(sid)
+                self.assertEqual(row["view"]["poker"]["variant"],variant)
+                self.assertEqual(len(row["state"]),77)
+                self.assertEqual(row["view"]["poker"]["board_count"],0)
+                def click(fake,arcade,action):
+                    fake.paint(tab,width=360,height=360)
+                    r=next(rect for rect in arcade.tabs.hitboxes[tab]["rects"] if rect[4]==action)
+                    x,y,w,h,_=r
+                    self.assertTrue(0<=x<x+w<=360 and 0<=y<y+h<=360)
+                    fake.pointer(tab,"down",x+w/2,y+h/2)
+                    fake.pointer(tab,"up",x+w/2,y+h/2)
+                    pump(self.a,self.b)
+                ops=self.a.paint(tab,width=360,height=360)
+                texts=[op[3] for op in ops if op[0]=="text"]
+                self.assertEqual(self.aa.tabs.hitboxes[tab]["kind"],"poker")
+                self.assertEqual(texts.count("✦"),count)
+                self.assertTrue(any("◆" in entry for entry in texts))
+                click(self.a,self.aa,("option",48))
+                click(self.b,self.ab,("option",48))
+                row=self.aa.engine.session(sid)
+                self.assertEqual(row["view"]["poker"]["board_count"],3)
+                self.assertEqual(row["state"],self.ab.engine.session(sid)["state"])
+
+    def test_poker_tournament_native_bets_and_two_station_convergence(self):
+        sid=self._invite("poker");self._accept(sid);tab="game:"+sid
+        def click(fake,arcade,action,width=700,height=560):
+            fake.paint(tab,width=width,height=height)
+            rect=next(r for r in arcade.tabs.hitboxes[tab]["rects"] if r[4]==action)
+            x,y,w,h,_=rect
+            self.assertTrue(0<=x<x+w<=width and 0<=y<y+h<=height)
+            fake.pointer(tab,"down",x+w/2,y+h/2)
+            fake.pointer(tab,"up",x+w/2,y+h/2)
+            pump(self.a,self.b)
+            self.assertEqual(self.aa.engine.session(sid)["state"],self.ab.engine.session(sid)["state"])
+        click(self.a,self.aa,("option",32),width=360,height=360)
+        self.assertEqual(len(self.aa.engine.session(sid)["state"]),77)
+        click(self.a,self.aa,("option",51),width=360,height=360)
+        click(self.b,self.ab,("option",48),width=360,height=360)
+        click(self.a,self.aa,("stand",0))
+        click(self.b,self.ab,("stand",0))
+        click(self.a,self.aa,("option",48))
+        click(self.b,self.ab,("option",48))
+        poker=self.aa.engine.session(sid)["view"]["poker"]
+        self.assertEqual(poker["phase"],"between")
+        self.assertEqual(sum(poker["stacks"]),200)
+        click(self.a,self.aa,("option",54))
+        self.assertEqual(self.aa.engine.session(sid)["view"]["poker"]["hand"],2)
+
+    def test_poker_native_table_hides_opponents_but_keeps_plain_protocol_cards(self):
+        sid=self._invite("poker")
+        self._accept(sid)
+        tab="game:"+sid
+        row=self.aa.engine.session(sid)
+        self.assertEqual(row["game_id"],16)
+        self.assertEqual(len(row["state"]),55)
+        # The on-wire snapshot remains the established clear 55-byte state.
+        self.assertEqual(row["state"][3:13],bytes(c for hand in self.aa.engine.registry.by_id(16).decode_state(row["state"])["hands"] for c in hand))
+        ops=self.a.paint(tab,width=700,height=560)
+        labels=[op[3] for op in ops if op[0]=="text"]
+        self.assertEqual(self.aa.tabs.hitboxes[tab]["kind"],"poker")
+        self.assertTrue(any(label.startswith("YOUR HAND  ·  ") and "TAP UP TO THREE TO DISCARD" in label for label in labels))
+        self.assertEqual(labels.count("✦"),5)
+        view=row["view"]
+        own=view["poker"]["hands"][0]
+        opponent=view["poker"]["hands"][1]
+        for card in own["cards"]:
+            self.assertIn(card["value"],labels)
+            self.assertIn(card["suit"],labels)
+        for card in opponent["cards"]:
+            self.assertNotIn(card["value"]+card["suit"],labels)
+        def click(action):
+            self.a.paint(tab,width=700,height=560)
+            rect=next(r for r in self.aa.tabs.hitboxes[tab]["rects"] if r[4]==action)
+            x,y,w,h,_=rect
+            self.a.pointer(tab,"down",x+w/2,y+h/2)
+            self.a.pointer(tab,"up",x+w/2,y+h/2)
+            pump(self.a,self.b)
+        click(("toggle",0));click(("toggle",2))
+        self.a.paint(tab,width=700,height=560)
+        self.assertIn(("draw",5),[r[4] for r in self.aa.tabs.hitboxes[tab]["rects"]])
+        click(("draw",5))
+        self.assertEqual(self.aa.engine.session(sid)["revision"],1)
+        self.assertEqual(self.ab.engine.session(sid)["revision"],1)
+        self.assertEqual(self.ab.engine.session(sid)["current_player"],"K7ABC")
+        guest_ops=self.b.paint(tab,width=700,height=560)
+        guest_labels=[op[3] for op in guest_ops if op[0]=="text"]
+        self.assertTrue(any(label.startswith("YOUR HAND  ·  ") and "TAP UP TO THREE TO DISCARD" in label for label in guest_labels))
+        self.assertEqual(guest_labels.count("✦"),5)
+
+    def test_wayfarer_defaults_to_native_text_entry_with_optional_buttons(self):
+        sid = self._invite("wayfarer")
+        self._accept(sid)
+        tab = "game:" + sid
+        self.a.paint(tab, width=700, height=560)
+        buttons = self.aa.tabs.hitboxes[tab]["rects"]
+        self.assertTrue(any(rect[4] == "toggle-controls" for rect in buttons))
+        self.assertFalse(any(rect[4] == "east" for rect in buttons))
+        initial = self.aa.engine.session(sid)["state"]
+        for char in "east 3":
+            self.a.key(tab, char, text=char)
+        pump(self.a, self.b)
+        self.assertEqual(self.aa.tabs.wayfarer_drafts[tab]["text"], "east 3")
+        self.assertEqual(self.aa.engine.session(sid)["state"], initial)
+        self.a.key(tab, "Backspace")
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.tabs.wayfarer_drafts[tab]["text"], "east ")
+        self.a.key(tab, "2", text="2")
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.tabs.wayfarer_drafts[tab]["text"], "east 2")
+        self.a.paint(tab, width=700, height=560)
+        self.assertTrue(any(rect[4] == "text-send" for rect in self.aa.tabs.hitboxes[tab]["rects"]))
+        self.a.key(tab, "Enter")
+        pump(self.a, self.b)
+        self.assertEqual(self.aa.tabs.wayfarer_drafts[tab]["text"], "")
+        self.assertEqual(self.aa.engine.session(sid)["view"]["location"], 2)
+        self.assertEqual(self.aa.engine.session(sid)["revision"], 0)
+        self.assertEqual(self.aa.engine.session(sid)["state"], self.ab.engine.session(sid)["state"])
+        # Reopening or hiding the optional controls should not require RF.
+        self._wayfarer_click(tab, "toggle-controls")
+        self.a.paint(tab, width=700, height=560)
+        self.assertTrue(any(rect[4] == "east" for rect in self.aa.tabs.hitboxes[tab]["rects"]))
+        self._wayfarer_click(tab, "toggle-controls")
+        self.a.paint(tab, width=700, height=560)
+        self.assertFalse(any(rect[4] == "east" for rect in self.aa.tabs.hitboxes[tab]["rects"]))
+        self.assertEqual(self.aa.engine.session(sid)["revision"], 0)
+
+    def test_wayfarer_native_draft_does_not_transmit_until_commit(self):
+        sid = self._invite("wayfarer")
+        self._accept(sid)
+        tab = "game:" + sid
+        self.a.paint(tab, width=700, height=560)
+        self.assertEqual(self.aa.tabs.hitboxes[tab]["kind"], "wayfarer")
+        self.assertFalse(any(rect[4] == "east" for rect in self.aa.tabs.hitboxes[tab]["rects"]))
+        # The button route is intentionally optional; old gesture tests opt in.
+        self._wayfarer_click(tab, "toggle-controls")
+        original = self.aa.engine.session(sid)["state"]
+        for command in ("east", "east"):
+            self.a.paint(tab, width=700, height=560)
+            rect = next(rect for rect in self.aa.tabs.hitboxes[tab]["rects"] if rect[4] == command)
+            x, y, w, h, _ = rect
+            self.a.pointer(tab, "down", x+w/2, y+h/2)
+            self.a.pointer(tab, "up", x+w/2, y+h/2)
+            pump(self.a, self.b)
+        self.assertEqual(self.aa.engine.session(sid)["state"], original)
+        self.assertEqual(self.ab.engine.session(sid)["state"], original)
+        self.assertEqual(self.aa.tabs.wayfarer_drafts[tab]["actions"], [1,1])
+        self.a.paint(tab, width=700, height=560)
+        rect = next(rect for rect in self.aa.tabs.hitboxes[tab]["rects"] if rect[4] == "send")
+        x, y, w, h, _ = rect
+        self.a.pointer(tab, "down", x+w/2, y+h/2)
+        self.a.pointer(tab, "up", x+w/2, y+h/2)
+        pump(self.a, self.b)
+        self.assertEqual(self.aa.engine.session(sid)["revision"], 0)
+        self.assertEqual(self.aa.engine.session(sid)["state"], self.ab.engine.session(sid)["state"])
+        self.assertEqual(self.aa.engine.session(sid)["view"]["location"], 2)
+        # Walking remains local. The next *played* Search marks a radio
+        # action and bundles the shared discovery without a Check in button.
+        from radio_arcade.games.wayfarer import world_relic_slots, story_positions
+        seed=int(sid,16)
+        target=next(i for i in world_relic_slots(seed) if i not in story_positions(seed)[1])
+        x,y=target%16,target//16
+        route=(["east"]*(x-2) if x>=2 else ["west"]*(2-x)) + ["south"]*y
+        for i in range(0,len(route),8):
+            self.aa.engine.play_wayfarer(sid,", ".join(route[i:i+8]))
+        self.assertEqual(self.aa.engine.session(sid)["revision"],0)
+        self.assertEqual(self.aa.engine.session(sid)["view"]["pending_count"],0)
+        self.a.paint(tab,width=700,height=560)
+        actions=self.aa.tabs.hitboxes[tab]["rects"]
+        self.assertFalse(any(rect[4]=="checkin" for rect in actions))
+        self.assertTrue(any(rect[4]=="search" for rect in actions))
+        rect=next(rect for rect in actions if rect[4]=="search")
+        x,y,w,h,_=rect
+        self.a.pointer(tab,"down",x+w/2,y+h/2)
+        self.a.pointer(tab,"up",x+w/2,y+h/2)
+        self.a.paint(tab,width=700,height=560)
+        self.assertGreater(self.aa.engine.preview_wayfarer(sid,"search")["new_events"],0)
+        rect=next(rect for rect in self.aa.tabs.hitboxes[tab]["rects"] if rect[4]=="send")
+        x,y,w,h,_=rect
+        self.a.pointer(tab,"down",x+w/2,y+h/2)
+        self.a.pointer(tab,"up",x+w/2,y+h/2)
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.engine.session(sid)["revision"],0)
+        self.assertEqual(self.aa.engine.session(sid)["view"]["pending_count"],1)
+        self.a.paint(tab,width=700,height=560)
+        choices=self.aa.tabs.hitboxes[tab]["rects"]
+        self.assertFalse(any(rect[4]=="checkin" for rect in choices))
+        camp=next(rect for rect in choices if rect[4]=="camp")
+        x,y,w,h,_=camp
+        self.a.pointer(tab,"down",x+w/2,y+h/2)
+        self.a.pointer(tab,"up",x+w/2,y+h/2)
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.engine.session(sid)["revision"],1)
+        self.assertEqual(self.aa.engine.session(sid)["state"],self.ab.engine.session(sid)["state"])
+        self.assertEqual(self.aa.engine.registry.by_key("wayfarer").decode_state(
+            self.aa.engine.session(sid)["state"])["scores"],[1,0])
 
     def test_hide_active_table_is_local_reversible_and_persists(self):
         from radio_arcade.store import SessionStore

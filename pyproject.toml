@@ -24,5 +24,5 @@ radio-arcade-web = "radio_arcade.web:main"
 include = ["radio_arcade*"]
 
 [tool.setuptools.package-data]
-"radio_arcade.games" = ["data/*.txt"]
+"radio_arcade.games" = ["data/*.txt", "data/*.geojson"]
 radio_arcade = ["web_assets/*.html", "web_assets/*.js", "web_assets/*.css", "web_assets/*.png"]

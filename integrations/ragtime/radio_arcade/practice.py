@@ -23,10 +23,11 @@ class PracticeService(ArcadeService):
         super().__init__(callsign, _LocalTransport(),
                          SessionStore(default_data_dir() / "practice.sqlite3"))
 
-    def create_game(self, game, peer=None, *, hosted=False):
+    def create_game(self, game, peer=None, *, hosted=False, options=None):
         if hosted:
             raise ValueError("hosted tables require broadcast radio mode")
         definition = self.registry.by_id(game) if isinstance(game, int) else self.registry.by_key(game)
+        options = self._validate_game_options(definition.key, options)
         players = [self.callsign]
         for i in range(1, definition.min_players):
             name = "ARCADE-AI" if i == 1 else f"ARCADE-AI{i}"
@@ -35,6 +36,8 @@ class PracticeService(ArcadeService):
             players.append(name)
         with self._lock:
             row = self._new_session(definition.game_id, self.callsign, players, [], "lobby")
+            row["game_options"] = options
+            self._save(row)
             self.start_game(row["id"])
             if definition.game_id in (12, 13):
                 from .games.battleship import FLEET as classic_fleet
@@ -45,7 +48,7 @@ class PracticeService(ArcadeService):
                     "mines": [], "decoys": [], "fighter_used": False,
                     "destroyer_sweep_used": False}}
                 self.store.save_private_game_data(row["id"], private)
-            elif definition.key == "open-word-tiles":
+            elif definition.key in ("open-word-tiles", "world-conquest"):
                 # A random starting seat may be the computer. Complete its
                 # opening turn rather than leaving the local player blocked.
                 self._run_ai_turns(row)

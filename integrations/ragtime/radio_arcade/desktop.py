@@ -14,7 +14,7 @@ from typing import Callable
 from PySide6.QtCore import QObject, QPoint, QPointF, QEasingCurve, QMimeData, QRectF, QRunnable, QSettings, QSize, Qt, QThread, QThreadPool, QTimer, QVariantAnimation, Signal, Slot
 from PySide6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QRadialGradient, QPen, QPixmap, QPolygonF, QKeySequence, QShortcut, QDrag
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFormLayout, QFrame,
-    QGridLayout, QBoxLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QGridLayout, QGraphicsScene, QGraphicsView, QBoxLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
     QSlider, QSplitter, QStackedWidget, QStyle, QSystemTrayIcon, QTabWidget, QVBoxLayout, QWidget)
 
@@ -60,6 +60,8 @@ GAME_GLYPHS = {
     "nim": "◆",
     "pico8-cartridge": "👾",
     "external-game": "🕹",
+    "wayfarer": "⌁",
+    "poker": "♠",
 }
 
 
@@ -363,6 +365,8 @@ GAME_DESCRIPTIONS = {
     "battleship-classic": ("Naval strategy", "Place your fleet and hunt enemy ships."),
     "sea-warfare": ("Tactical strategy", "Command a fleet with sonar, salvos and mines."),
     "signal-siege": ("Experimental co-op", "Build a deck and survive interference waves."),
+    "uno": ("Card game", "Bright color-matching cards. Choose Wild colors, draw or play; opponents stay face-down."),
+    "poker": ("Card game", "Pick Draw, Texas Holdem or Omaha. Only your cards appear face-up."),
 }
 
 
@@ -478,6 +482,22 @@ class CreateTableDialog(QDialog):
         category, description = GAME_DESCRIPTIONS.get(game.key, ("Game", "Start a shared game."))
         intro = QLabel(f"{category} · {player_count_label(game)}\n{description}")
         intro.setWordWrap(True); intro.setObjectName("muted"); box.addWidget(intro)
+        self.poker_variant = None
+        self.poker_hands = None
+        if game.key == "poker":
+            box.addWidget(QLabel("Poker variant"))
+            self.poker_variant = QComboBox()
+            for label, variant in (("Five-card Draw", "draw"), ("Texas Hold'em", "holdem"), ("Omaha", "omaha")):
+                self.poker_variant.addItem(label, variant)
+            box.addWidget(self.poker_variant)
+            box.addWidget(QLabel("Match length"))
+            self.poker_hands = QComboBox()
+            for label, count in (("5 hands",5),("10 hands",10),
+                                 ("Unlimited · until a player is out of chips",0),
+                                 ("Quick hand · Draw only",1)):
+                self.poker_hands.addItem(label, count)
+            box.addWidget(self.poker_hands)
+            self.poker_variant.currentIndexChanged.connect(self._poker_variant_changed)
         box.addWidget(QLabel("How do you want others to join?"))
         self.mode = QComboBox()
         self.mode.addItem("Invite a station directly", "direct")
@@ -499,6 +519,18 @@ class CreateTableDialog(QDialog):
         self.peer_input.textChanged.connect(self._update)
         self.peer_input.returnPressed.connect(self._accept)
         self._update()
+
+    def _poker_variant_changed(self):
+        if not self.poker_variant or not self.poker_hands:return
+        quick=self.poker_hands.findData(1)
+        self.poker_hands.model().item(quick).setEnabled(self.poker_variant.currentData()=="draw")
+        if self.poker_hands.currentData()==1 and self.poker_variant.currentData()!="draw":
+            self.poker_hands.setCurrentIndex(0)
+
+    @property
+    def options(self):
+        if self.poker_variant is None:return None
+        return {"variant":self.poker_variant.currentData(),"hands":self.poker_hands.currentData()}
 
     def _update(self):
         hosted = self.mode.currentData() == "hosted"
@@ -992,6 +1024,7 @@ class ArcadeWindow(QMainWindow):
         self._move_cue_seen = {}
         self._last_move_ripple = None
         self._word_drafts = {}
+        self._poker_discards = {}
         self._battleship_drafts = {}
         self._fleet_deployments = set()
         self._event_bridge = EventBridge(self)
@@ -1502,7 +1535,7 @@ class ArcadeWindow(QMainWindow):
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.hosted_checkbox.setChecked(dialog.hosted)
             self.peer_input.setText(dialog.peer or "")
-            self._create_table(key, dialog.peer, dialog.hosted)
+            self._create_table(key, dialog.peer, dialog.hosted, options=dialog.options)
 
     def _browse_games(self):
         dialog,scroll,_=themed_scroll_dialog(self,"Choose a game",760,680)
@@ -2940,11 +2973,614 @@ class ArcadeWindow(QMainWindow):
                 widget.setParent(None)
                 widget.deleteLater()
 
+    def _render_wayfarer_adventure(self, session: dict, view: dict):
+        """Compact local-first adventure UI; RF happens only on marked acts."""
+        from .games.wayfarer import parse_expedition
+
+        sid = session["id"]
+        local_ok = (not self.settings.observer_mode and session["status"] == "active"
+                    and session["current_player"] == self.settings.callsign)
+        tx_ok = self.engine.tx_enabled and session.get("pending_action") is None
+        widget = QFrame()
+        widget.setObjectName("wayfarerAdventure")
+        widget.setStyleSheet("""
+            QFrame#wayfarerAdventure {
+                background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
+                    stop:0 #142a30,stop:0.55 #182c37,stop:1 #262637);
+                border: 1px solid #5d695f; border-radius: 18px;
+            }
+            QFrame#wayfarerAdventure QLabel { background: transparent; border: none; }
+            QFrame#wayfarerAdventure QPushButton {
+                background: #263b42; border: 1px solid #577778; border-radius: 9px;
+                padding: 9px 14px; color: #e8eee4; font-weight: 700;
+            }
+            QFrame#wayfarerAdventure QPushButton:hover { background: #355760; border-color: #9cd6ad; }
+            QFrame#wayfarerAdventure QPushButton:disabled { color: #778889; background: #1a292e; }
+            QFrame#wayfarerAdventure QLineEdit {
+                color: #ecf3e6; background: #101f28; border: 1px solid #59716a;
+                border-radius: 9px; padding: 11px;
+            }
+            QFrame#wayfarerAdventure QPushButton#wayfarerHero {
+                background: #b17f41; color: #161d21; border: 1px solid #eecb86;
+            }
+        """)
+        widget.setMaximumWidth(820)
+        widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        column = QVBoxLayout(widget)
+        column.setContentsMargins(22, 17, 22, 18)
+        column.setSpacing(10)
+
+        eyebrow = QLabel("✦  W A Y F A R E R    /    T H E   L O S T   R O A D")
+        eyebrow.setStyleSheet("color:#e8c58d; font-size:11px; font-weight:800;")
+        column.addWidget(eyebrow)
+
+        title = QLabel("⌁  " + view.get("room", "Unknown passage").title())
+        title.setStyleSheet("font-size:28px; font-weight:800; color:#fff0cc;")
+        column.addWidget(title)
+
+        description = QLabel(view.get("description", "A quiet path winds ahead."))
+        description.setWordWrap(True)
+        description.setStyleSheet("font-size:15px; color:#d2dfd7; line-height:1.5;")
+        column.addWidget(description)
+
+        journal = view.get("journal") or {}
+        pending = view.get("pending_count", 0)
+        pos = view.get("location", 0)
+        badges = QLabel(
+            f"🧭  {pos%16+1}, {pos//16+1}     ✧  {view.get('provisional_score',0)} relics"
+            f"     📖  {journal.get('explored',0)} rooms explored"
+            f"     ✦  {len(view.get('inventory',[]))} sigils")
+        badges.setStyleSheet("color:#c3dbc7; font-size:12px;")
+        column.addWidget(badges)
+
+        if pending or session.get("pending_action") or view.get("checkin_feedback"):
+            state = (f"✧  {pending} discoveries in your satchel · "
+                     + ("⏳ Sharing is in progress" if session.get("pending_action")
+                        else "Saved locally · three discoveries share automatically, or make camp"
+                        if pending else str(view.get("checkin_feedback") or "Shared progress confirmed")))
+            badge = QLabel(state)
+            badge.setWordWrap(True)
+            badge.setStyleSheet("font-size:12px; color:#f8d796;")
+            column.addWidget(badge)
+
+        row = QHBoxLayout()
+        row.setSpacing(14)
+        # The small compass and contextual verbs are the entire primary
+        # control surface, rather than 15 competing command buttons.
+        compass = QGridLayout()
+        compass.setSpacing(6)
+        for label, direction, r, c in (
+            ("↑", "north", 0, 1), ("←", "west", 1, 0),
+            ("↓", "south", 2, 1), ("→", "east", 1, 2)
+        ):
+            button = QPushButton(label)
+            button.setFixedSize(58, 47)
+            button.setToolTip(f"Travel {direction} · local, no RF")
+            px, py = pos % 16, pos // 16
+            blocked = ((direction == "north" and py == 0)
+                       or (direction == "south" and py == 15)
+                       or (direction == "west" and px == 0)
+                       or (direction == "east" and px == 15))
+            button.setEnabled(local_ok and not blocked)
+            button.clicked.connect(lambda checked=False, cmd=direction:
+                                   self._run(partial(self.engine.play_wayfarer, sid, cmd)))
+            compass.addWidget(button, r, c)
+        row.addLayout(compass)
+        verbs = QVBoxLayout()
+        verbs.setSpacing(6)
+        def add_verb(command, label):
+            try:
+                preview = self.engine.preview_wayfarer(sid, command)
+                name = label + ("  📡" if preview.get("will_transmit") else "")
+            except ValueError:
+                name = label
+            button = QPushButton(name)
+            button.setEnabled(local_ok)
+            button.clicked.connect(lambda checked=False, cmd=command:
+                                   self._run(partial(self.engine.play_wayfarer, sid, cmd)))
+            verbs.addWidget(button)
+        add_verb("search", "🔎  Search this room")
+        if view.get("object") == "sigil":
+            add_verb("take sigil", "✦  Claim the sigil")
+        if view.get("object") == "vault":
+            pick = QComboBox()
+            for name in ("north", "east", "south", "west"):
+                pick.addItem("↗  " + name.title(), name)
+            pick.setToolTip("Choose your answer to the vault inscription")
+            pick.setEnabled(local_ok)
+            verbs.addWidget(pick)
+            solve = QPushButton("🗝  Solve the vault")
+            solve.setEnabled(local_ok and bool(view.get("inventory")))
+            def label_solve():
+                try:
+                    on_air = self.engine.preview_wayfarer(
+                        sid, "answer " + pick.currentData()).get("will_transmit")
+                except ValueError:
+                    on_air = False
+                solve.setText("🗝  Solve the vault" + ("  📡" if on_air else ""))
+            pick.currentIndexChanged.connect(lambda _: label_solve())
+            label_solve()
+            solve.clicked.connect(lambda: self._run(partial(
+                self.engine.play_wayfarer, sid, "answer " + pick.currentData())))
+            verbs.addWidget(solve)
+        if pending and tx_ok:
+            camp_preview = self.engine.preview_wayfarer(sid, "camp")
+            if camp_preview.get("will_transmit"):
+                camp = QPushButton("⛺  Make camp  📡")
+                camp.setToolTip("Share the discoveries in your satchel as one RF batch")
+                camp.setEnabled(local_ok)
+                camp.clicked.connect(lambda: self._run(
+                    partial(self.engine.play_wayfarer, sid, "camp")))
+                verbs.addWidget(camp)
+        row.addLayout(verbs, 1)
+
+        command_drafts = getattr(self, "_wayfarer_command_drafts", None)
+        if command_drafts is None:
+            command_drafts = {}
+            self._wayfarer_command_drafts = command_drafts
+        command = QLineEdit()
+        command.setPlaceholderText("Type an expedition: east 3, search, south 2, take sigil, camp …")
+        command.setText(command_drafts.get(sid, ""))
+        command.setEnabled(local_ok)
+        run = QPushButton("▶  Set out")
+        run.setObjectName("wayfarerHero")
+        run.setEnabled(False)
+        result = QLabel("Plan several steps. Discoveries queue silently until the third one or camp.")
+        result.setWordWrap(True)
+        result.setStyleSheet("color:#bccfbd; font-size:12px;")
+        def preview_route(text):
+            try:
+                command_text = (text or "").strip()
+                is_camp = command_text.casefold() == "camp"
+                is_reading = command_text.casefold() in (
+                    "look","l","read","journal","map","inventory","i","inspect","examine")
+                actions = b"" if is_camp else parse_expedition(command_text or "look",limit=64)
+                preview = self.engine.preview_wayfarer(sid, command_text or "look")
+                rf = bool(preview.get("will_transmit"))
+                run.setText("▶  Set out  📡" if rf else "▶  Set out")
+                run.setEnabled(local_ok and bool(command_text) and
+                               (is_camp or is_reading or bool(actions)))
+                summary = preview["description"]
+                if preview.get("new_events"):
+                    summary += f"  · ✧ {preview['new_events']} new discovery(s)"
+                result.setText(summary + (" · 📡 Shared changes will be bundled"
+                                         if rf else " · Local exploration"))
+            except (ValueError, KeyError) as exc:
+                run.setEnabled(False)
+                result.setText(str(exc))
+        command.textChanged.connect(preview_route)
+        command.textChanged.connect(lambda text: command_drafts.__setitem__(sid, text))
+        def travel():
+            if run.isEnabled() and command.text().strip():
+                text = command.text()
+                command_drafts.pop(sid, None)
+                self._run(partial(self.engine.play_wayfarer, sid, text))
+        run.clicked.connect(travel)
+        command.returnPressed.connect(travel)
+        controls = QHBoxLayout()
+        controls.addWidget(command, 4)
+        controls.addWidget(run, 1)
+        column.addLayout(controls)
+        column.addWidget(result)
+
+        # Typing is the default. Keep the optional quick controls collapsed
+        # while retaining the operator's choice across game refreshes.
+        expanded_by_session = getattr(self, "_wayfarer_controls_open", None)
+        if expanded_by_session is None:
+            expanded_by_session = {}
+            self._wayfarer_controls_open = expanded_by_session
+        quick_panel = QWidget()
+        quick_panel.setLayout(row)
+        expanded = bool(expanded_by_session.get(sid, False))
+        quick_panel.setVisible(expanded)
+        toggle = QPushButton("▾ Hide compass & actions" if expanded
+                             else "▸ Show compass & actions (optional)")
+        toggle.setObjectName("wayfarerToggleControls")
+        toggle.setCheckable(True)
+        toggle.setChecked(expanded)
+        def toggle_controls(opened):
+            expanded_by_session[sid] = opened
+            quick_panel.setVisible(opened)
+            toggle.setText("▾ Hide compass & actions" if opened
+                           else "▸ Show compass & actions (optional)")
+        toggle.toggled.connect(toggle_controls)
+        column.addWidget(toggle)
+        column.addWidget(quick_panel)
+
+        footer = QLabel("📡  Only the action that sends the batch gets this icon. "
+                        "Searching and collecting can quietly queue discoveries; travel never transmits.")
+        footer.setWordWrap(True)
+        footer.setStyleSheet("color:#a7beae; font-size:11px;")
+        column.addWidget(footer)
+        preview_route(command.text())
+        # Let the adventure fill the available game area instead of
+        # collapsing into a narrow, awkward column around its buttons.
+        self.board_layout.setAlignment(Qt.AlignmentFlag(0))
+        self.board_layout.addWidget(widget)
+
+    def _render_uno(self, session: dict, view: dict):
+        """UNO card-table UX; only the local seat is rendered face-up."""
+        from PySide6.QtWidgets import QFrame
+        data=view["uno"]
+        mine=self.settings.callsign
+        own=next((h for h in data["hands"] if h["player"]==mine),None)
+        enabled=(own is not None and not self.settings.observer_mode
+                 and session["status"]=="active" and not session["pending_action"]
+                 and not session.get("resync_pending") and
+                 session["current_player"]==mine and
+                 (self.settings.transport=="practice" or self.settings.tx_enabled))
+        colors={"red":("#d83f51","#fff9ee"),"yellow":("#f0cc45","#1b3041"),
+                "green":("#23906c","#fff9ee"),"blue":("#2b6ecc","#fff9ee"),
+                "wild":("#393c78","#fff9ee")}
+        root=QFrame()
+        root.setObjectName("unoTable")
+        root.setStyleSheet("""
+            QFrame#unoTable {background:qradialgradient(cx:.5,cy:.3,radius:.8,
+                stop:0 #1d4e6c,stop:1 #10233d);border:2px solid #4b77ab;border-radius:22px;}
+            QLabel {color:#e8f4ff;background:transparent;}
+            QLabel#unoTitle {font-size:24px;font-weight:900;color:#ffe182;}
+            QLabel#unoInfo {color:#ccdaed;font-size:12px;}
+            QPushButton#unoCard {border:3px solid #fff9e6;border-radius:12px;
+                min-width:58px;min-height:82px;font-size:20px;font-weight:900;}
+            QPushButton#unoCard:disabled {border-color:#527191;}
+            QLabel#unoBack {background:#233a83;border:1px solid #c9ba75;border-radius:5px;
+                color:#ffe2a4;font-size:15px;min-width:22px;min-height:29px;}
+            QPushButton#unoPick {border:2px solid #fff5d2;border-radius:8px;padding:10px;font-weight:900;}
+            QPushButton#unoDraw {background:#e9bd5d;color:#253244;
+                padding:12px;border:1px solid #ffe59d;border-radius:9px;font-weight:900;}
+        """)
+        layout=QVBoxLayout(root);layout.setContentsMargins(16,16,16,16);layout.setSpacing(10)
+        title=QLabel("UNO!  ·  COLOR CLASH");title.setObjectName("unoTitle")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter);layout.addWidget(title)
+        subtitle=QLabel("MATCH THE COLOR OR FACE  ·  WILDS PICK A NEW COLOR")
+        subtitle.setObjectName("unoInfo");subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter);layout.addWidget(subtitle)
+        header=QHBoxLayout();header.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        deck=QLabel(f"◆  DECK\n{data['deck_count']} cards")
+        deck.setAlignment(Qt.AlignmentFlag.AlignCenter);header.addWidget(deck)
+        top=data["top"]
+        discard=QLabel(top["face"])
+        discard.setObjectName("unoUpcard")
+        discard.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        bg,fg=colors[top["color"]]
+        discard.setStyleSheet(f"background:{bg};color:{fg};border:5px solid #fff9e3;"
+                              "border-radius:14px;font-size:28px;font-weight:900;"
+                              "min-width:78px;min-height:112px;")
+        header.addWidget(discard)
+        color_label=QLabel("ACTIVE COLOR\n"+data["color"].upper())
+        color_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        active_bg,active_fg=colors[data["color"]]
+        color_label.setStyleSheet(f"background:{active_bg};color:{active_fg};border-radius:9px;"
+                                  "padding:12px;font-weight:800;")
+        header.addWidget(color_label);layout.addLayout(header)
+        status=QLabel(("GAME OVER" if data["phase"]=="winner" else
+                       "YOUR TURN" if session["current_player"]==mine else
+                       f"WAITING FOR {session['current_player']}")
+                      +("  ·  ↻ CLOCKWISE" if data["direction"]==1 else "  ·  ↺ REVERSED"))
+        status.setStyleSheet("color:#ffe182;font-weight:800;");status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(status)
+        for seat in data["hands"]:
+            if seat["player"]==mine:continue
+            opponent=QFrame();opponent.setStyleSheet(
+                "background:#112b44;border:1px solid #406994;border-radius:10px;")
+            row=QVBoxLayout(opponent);row.setContentsMargins(8,6,8,6);row.setSpacing(4)
+            name=QLabel(f"{seat['player']}  ·  {seat['count']} cards"
+                        +("  ·  UNO!" if seat["uno"] else ""))
+            name.setAlignment(Qt.AlignmentFlag.AlignCenter);row.addWidget(name)
+            backs=QHBoxLayout();backs.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            for _ in range(min(seat["count"],12)):
+                back=QLabel("✦");back.setObjectName("unoBack")
+                back.setAlignment(Qt.AlignmentFlag.AlignCenter);backs.addWidget(back)
+            if seat["count"]>12:
+                backs.addWidget(QLabel(f"+{seat['count']-12}"))
+            row.addLayout(backs);layout.addWidget(opponent)
+        if own:
+            own_title=QLabel("YOUR HAND"+("  ·  UNO!" if own["uno"] else
+                                           f"  ·  {own['count']} CARDS"))
+            own_title.setStyleSheet("color:#ffe182;font-size:15px;font-weight:900;")
+            own_title.setAlignment(Qt.AlignmentFlag.AlignCenter);layout.addWidget(own_title)
+            grid=QGridLayout();grid.setSpacing(7)
+            for index,card in enumerate(own["cards"]):
+                button=QPushButton(card["face"]);button.setObjectName("unoCard")
+                bg,fg=colors[card["color"]]
+                button.setStyleSheet(f"background:{bg};color:{fg};"
+                                     "border:3px solid #fff9e3;border-radius:11px;"
+                                     "min-height:78px;min-width:57px;font-size:19px;font-weight:900;"
+                                     +("opacity:.5;" if not card["playable"] else ""))
+                button.setToolTip(card["label"]+
+                                  (" · playable" if card["playable"] else " · not playable"))
+                button.setEnabled(enabled and card["playable"])
+                if card["color"]=="wild":
+                    def pick_wild(checked=False,card_id=card["card_id"]):
+                        dialog=QDialog(self);dialog.setWindowTitle("Wild card · choose a color")
+                        box=QVBoxLayout(dialog);box.addWidget(QLabel("Choose your next color"))
+                        picks=QGridLayout()
+                        for i,color in enumerate(data["colors"]):
+                            choose=QPushButton(color.title());choose.setObjectName("unoPick")
+                            bg,fg=colors[color]
+                            choose.setStyleSheet(f"background:{bg};color:{fg};border-radius:8px;padding:12px;")
+                            choose.clicked.connect(lambda checked=False,c=card_id,j=i:
+                                                   (dialog.accept(),self._submit_action(bytes([c,j]))))
+                            picks.addWidget(choose,i//2,i%2)
+                        box.addLayout(picks);dialog.exec()
+                    button.clicked.connect(pick_wild)
+                else:
+                    button.clicked.connect(lambda checked=False,c=card["card_id"]:
+                                           self._submit_action(bytes([c])))
+                grid.addWidget(button,index//7,index%7)
+            layout.addLayout(grid)
+            draw=QPushButton("⬇  DRAW & PASS  📡");draw.setObjectName("unoDraw")
+            draw.setEnabled(enabled)
+            draw.clicked.connect(lambda:self._submit_action(bytes([255])))
+            layout.addWidget(draw)
+        else:
+            watch=QLabel("WATCHING · ALL HANDS FACE-DOWN")
+            watch.setAlignment(Qt.AlignmentFlag.AlignCenter);layout.addWidget(watch)
+        if data["phase"]=="winner":
+            champion=QLabel("🏆  "+str(view.get("winner"))+" WINS UNO!")
+            champion.setStyleSheet("color:#ffe182;font-size:22px;font-weight:900;")
+            champion.setAlignment(Qt.AlignmentFlag.AlignCenter);layout.addWidget(champion)
+        self.board_layout.addWidget(root)
+
+    def _render_poker(self, session: dict, view: dict):
+        """Playful five-card-draw table; only this station's hand is face-up."""
+        from PySide6.QtWidgets import QFrame
+        sid=session["id"]
+        poker=view["poker"]
+        mine=self.settings.callsign
+        own=next((hand for hand in poker["hands"] if hand["player"]==mine),None)
+        enabled=(own is not None and not self.settings.observer_mode
+                 and session["status"]=="active" and not session["pending_action"]
+                 and not session.get("resync_pending")
+                 and session["current_player"]==mine
+                 and (self.settings.transport=="practice" or self.settings.tx_enabled))
+        selected=self._poker_discards.setdefault(sid,set())
+        selected.intersection_update(range(5))
+        if len(selected)>3:
+            selected.clear()
+
+        table=QFrame()
+        table.setObjectName("pokerTable")
+        table.setStyleSheet("""
+            QFrame#pokerTable { background:qradialgradient(cx:.5,cy:.45,radius:.8,
+              stop:0 #17664d,stop:1 #073b32); border:2px solid #c79a50;
+              border-radius:28px; }
+            QLabel { color:#f8f2df; background:transparent; }
+            QLabel#pokerEyebrow { color:#f7d58a; font-size:11px; font-weight:800;
+              letter-spacing:2px; }
+            QLabel#pokerMuted { color:#c6ddce; font-size:11px; }
+            QPushButton#pokerCard { background:#fffaf0; color:#18212b;
+              border:2px solid #d8cdb6; border-radius:9px;
+              font-size:23px; font-weight:900; min-width:58px; max-width:58px;
+              min-height:82px; max-height:82px; }
+            QPushButton#pokerCard[red="true"] { color:#c73548; }
+            QPushButton#pokerCard:checked { border:3px solid #ffcf64;
+              background:#fff0c8; margin-top:-5px; }
+            QPushButton#pokerCard:disabled { opacity:.9; }
+            QLabel#pokerBack { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,
+              stop:0 #253d70,stop:1 #101b39); color:#f2d18b;
+              border:2px solid #e3c27e; border-radius:8px;
+              min-width:36px; max-width:36px; min-height:54px; max-height:54px;
+              font-size:24px; font-weight:900; }
+            QPushButton#pokerPrimary { background:#f5ca68; color:#1d342b;
+              border:1px solid #ffe3a1; border-radius:9px; padding:9px 18px;
+              font-weight:900; }
+            QPushButton#pokerSecondary { background:#133f36; color:#f4ead0;
+              border:1px solid #82ad92; border-radius:9px; padding:9px 18px;
+              font-weight:800; }
+        """)
+        box=QVBoxLayout(table);box.setContentsMargins(20,18,20,18);box.setSpacing(12)
+        eyebrow=QLabel("♠  THE CARD ROOM  ♥");eyebrow.setObjectName("pokerEyebrow")
+        eyebrow.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(eyebrow)
+        title=QLabel({"holdem":"TEXAS HOLD'EM","omaha":"OMAHA","draw":"FIVE-CARD DRAW"}.get(
+            poker.get("variant","draw")))
+        title.setStyleSheet("font-size:23px;font-weight:900;color:#fff7e5;")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(title)
+        status=("SHOWDOWN" if poker["phase"]=="showdown" else
+                f"{session['current_player']} IS DRAWING" if session["current_player"] else "ROUND COMPLETE")
+        meta=QLabel(f"{status}     ·     {poker['deck_count']} IN THE DECK")
+        meta.setObjectName("pokerMuted");meta.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(meta)
+
+        if "hand" in poker:
+            meta.setText(poker["phase"].upper()+" · "+poker["match_status"])
+            chips=QLabel(poker["stack_status"]);chips.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            chips.setStyleSheet("color:#ffe08a;font-weight:800;");box.addWidget(chips)
+            if poker["hand_result"]:
+                result=QLabel(poker["hand_result"]);result.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(result)
+        if poker.get("controls"):
+            bar=QGridLayout()
+            if "hand" not in poker:
+                box.addWidget(QLabel("Tournament · 100 play chips each · choose a match length, or play a quick hand"))
+            for index,choice in enumerate(poker["controls"]):
+                button=QPushButton(choice["label"]);button.setObjectName("pokerSecondary")
+                button.setEnabled(enabled)
+                button.clicked.connect(lambda checked=False, action=bytes(choice["action"]):self._submit_action(action))
+                bar.addWidget(button,index//3,index%3)
+            box.addLayout(bar)
+        seats=QHBoxLayout();seats.setSpacing(14)
+        for i,hand in enumerate(poker["hands"]):
+            if hand["player"]==mine:
+                continue
+            seat=QFrame();seat.setStyleSheet("background:rgba(2,28,24,.38);border:1px solid rgba(244,224,178,.3);border-radius:12px;")
+            seat_box=QVBoxLayout(seat);seat_box.setContentsMargins(10,8,10,8);seat_box.setSpacing(5)
+            name=QLabel("♟  "+hand["player"]);name.setStyleSheet("font-weight:800;color:#fff3d4;")
+            seat_box.addWidget(name)
+            backs=QHBoxLayout();backs.setSpacing(3)
+            for _ in range(hand["count"]):
+                back=QLabel("✦");back.setObjectName("pokerBack");back.setAlignment(Qt.AlignmentFlag.AlignCenter);backs.addWidget(back)
+            seat_box.addLayout(backs)
+            seat_box.addWidget(QLabel("Cards hidden · "+("Done" if i<poker["turn_index"] or poker["phase"]=="showdown" else "Waiting")))
+            seats.addWidget(seat)
+        if seats.count():
+            box.addLayout(seats)
+        if poker.get("variant"):
+            board_title=QLabel(("OMAHA · USE TWO HOLE CARDS" if poker["variant"]=="omaha" else "TEXAS HOLD'EM · BEST FIVE")
+                               +"  ·  "+poker["street"].upper())
+            board_title.setStyleSheet("color:#ffe4a5;font-size:12px;font-weight:800;")
+            board_title.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(board_title)
+            cards_row=QHBoxLayout();cards_row.setAlignment(Qt.AlignmentFlag.AlignCenter);cards_row.setSpacing(7)
+            for position in range(5):
+                card=poker["board"][position] if position<len(poker["board"]) else None
+                label=QLabel(card["value"]+card["suit"] if card else "◆")
+                label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                label.setStyleSheet("background:#fffaf0;color:"+
+                    ("#c73548" if card and card["color"]=="red" else "#172e32" if card else "#344f71")+
+                    ";border:2px solid #d8cdb6;border-radius:7px;"
+                    "font-size:20px;font-weight:900;min-width:46px;min-height:65px;")
+                cards_row.addWidget(label)
+            box.addLayout(cards_row)
+        if own:
+            own_label=QLabel("YOUR HAND  ·  "+own["hand_name"].upper()+"  ·  TAP UP TO THREE TO DISCARD")
+            own_label.setStyleSheet("color:#ffe3a1;font-size:12px;font-weight:900;letter-spacing:1px;")
+            own_label.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(own_label)
+            cards=QHBoxLayout();cards.setSpacing(8);cards.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            card_buttons=[]
+            for i,card in enumerate(own["cards"]):
+                button=QPushButton(f"{card['value']}\n{card['suit']}")
+                button.setObjectName("pokerCard");button.setProperty("red",card["color"]=="red")
+                button.setCheckable(True);button.setChecked(i in selected)
+                button.setEnabled(enabled and poker["phase"]=="draw")
+                button.setToolTip(f"{card['value']}{card['suit']} · "+("Discard" if i in selected else "Keep"))
+                cards.addWidget(button);card_buttons.append(button)
+            def update_selection(index,checked):
+                if checked and len(selected)>=3:
+                    card_buttons[index].blockSignals(True);card_buttons[index].setChecked(False);card_buttons[index].blockSignals(False)
+                    return
+                if checked:selected.add(index)
+                else:selected.discard(index)
+                count=len(selected)
+                draw_button.setText(f"Draw {count} card"+("s" if count!=1 else "")+"  ↗")
+                draw_button.setEnabled(enabled and count>0 and poker["phase"]=="draw")
+                instruction.setText(f"{count} selected · Keep the cards you like. Three discards maximum.")
+                for j,card_button in enumerate(card_buttons):
+                    card_button.setToolTip(f"{own['cards'][j]['value']}{own['cards'][j]['suit']} · "+("Discard" if j in selected else "Keep"))
+            for i,button in enumerate(card_buttons):
+                button.toggled.connect(partial(update_selection,i))
+            box.addLayout(cards)
+            instruction=QLabel(f"{len(selected)} selected · Keep the cards you like. Three discards maximum.")
+            instruction.setObjectName("pokerMuted");instruction.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(instruction)
+            actions=QHBoxLayout();actions.setAlignment(Qt.AlignmentFlag.AlignCenter);actions.setSpacing(10)
+            draw_button=QPushButton(f"Draw {len(selected)} card"+("s" if len(selected)!=1 else "")+"  ↗")
+            draw_button.setObjectName("pokerPrimary")
+            draw_button.setEnabled(enabled and bool(selected) and poker["phase"]=="draw")
+            def submit_draw():
+                mask=sum(1<<i for i in selected)
+                self._poker_discards.pop(sid,None)
+                self._submit_action(bytes([mask]))
+            draw_button.clicked.connect(submit_draw)
+            stand=QPushButton("Stand pat  ✓");stand.setObjectName("pokerSecondary")
+            stand.setEnabled(enabled and poker["phase"]=="draw")
+            def stand_pat():
+                self._poker_discards.pop(sid,None)
+                self._submit_action(bytes([0]))
+            stand.clicked.connect(stand_pat)
+            actions.addWidget(draw_button);actions.addWidget(stand)
+            if poker["phase"]=="draw":box.addLayout(actions)
+            else:
+                draw_button.hide();stand.hide();instruction.hide()
+                own_label.setText("YOUR HAND · "+own["hand_name"].upper())
+        else:
+            note=QLabel("Your seat is not in this hand. All cards remain face-down.")
+            note.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(note)
+        if poker["phase"]=="showdown":
+            result=QLabel(("🏆  "+str(view.get("winner"))+(" WINS THE MATCH!" if "hand" in poker else " WINS!") if view.get("winner") else "🤝  IT'S A TIE"))
+            result.setStyleSheet("font-size:20px;font-weight:900;color:#ffe08a;")
+            result.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(result)
+            if own:
+                box.addWidget(QLabel("Your hand: "+self.engine.registry.by_id(16).hand_name(
+                    [card["card_id"] for card in own["cards"]])))
+        else:
+            footer=QLabel("Play chips only · no cash or prizes" if "hand" in poker else "Quick hand · or choose a tournament above")
+            footer.setObjectName("pokerMuted");footer.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(footer)
+        self.board_layout.addWidget(table)
+
     def _render_state(self, session: dict):
         view = session["view"]
-        self.board_layout.setAlignment(Qt.AlignmentFlag(0) if view["kind"] == "scorched-earth" else Qt.AlignmentFlag.AlignCenter)
+        self.board_layout.setAlignment(Qt.AlignmentFlag(0) if view["kind"] in ("scorched-earth", "world-conquest") else Qt.AlignmentFlag.AlignCenter)
         if view["kind"] == "scorched-earth":
             self._render_scorched(session, view)
+        elif view["kind"] == "world-conquest":
+            self._render_world_conquest(session, view)
+        elif view["kind"] == "table-game" and session["game_id"] == 18 and view.get("version") == 3:
+            self._render_wayfarer_adventure(session, view)
+        elif view["kind"] == "table-game" and session["game_id"] == 15:
+            self._render_uno(session, view)
+        elif view["kind"] == "table-game" and session["game_id"] == 16:
+            self._render_poker(session, view)
+        elif view["kind"] == "table-game":
+            host = QWidget(); box = QVBoxLayout(host)
+            enabled = (not self.settings.observer_mode and session["status"] == "active"
+                       and not session["pending_action"] and not session.get("resync_pending")
+                       and (self.settings.transport == "practice" or
+                            (self.settings.tx_enabled and session["current_player"] == self.settings.callsign)))
+            for line in view["lines"]:
+                label = QLabel(line); label.setTextFormat(Qt.TextFormat.PlainText)
+                label.setWordWrap(True); box.addWidget(label)
+            panel = QWidget(); grid = QGridLayout(panel); grid.setSpacing(3)
+            palette = ("#73869c", "#00cfa4", "#ffad56", "#a891ff", "#55adff")
+            for cell in view.get("cells", []):
+                action = cell.get("action")
+                button = QPushButton(cell["label"]); button.setFixedSize(42, 42)
+                button.setEnabled(enabled and action is not None)
+                button.setStyleSheet("font-size:20px;color:%s;" % palette[cell.get("owner", 0)])
+                if action is not None:
+                    button.clicked.connect(lambda checked=False, a=bytes(action): self._submit_action(a))
+                grid.addWidget(button, cell["row"], cell["col"])
+            for i, choice in enumerate(view["choices"]):
+                button = QPushButton(choice["label"]); button.setEnabled(enabled)
+                button.clicked.connect(lambda checked=False, a=bytes(choice["action"]): self._submit_action(a))
+                grid.addWidget(button, i // 3, i % 3)
+            if session["game_id"] == 18:
+                from .games.wayfarer import parse_expedition
+                command = QLineEdit()
+                command.setPlaceholderText("east 2, search, take sigil, answer west — local v3 up to 64")
+                hint = QLabel("Compose an expedition locally; only Send transmits it.")
+                hint.setWordWrap(True)
+                is_local = view.get("version") == 3
+                local_ok = (not self.settings.observer_mode and session["status"] == "active"
+                            and session["current_player"] == self.settings.callsign)
+                send = QPushButton("Explore locally · no RF" if is_local else "Transmit expedition")
+                send.setEnabled(local_ok if is_local else enabled)
+                command.setEnabled(local_ok if is_local else enabled)
+                def preview_wayfarer(text):
+                    try:
+                        action = parse_expedition(text or "look",limit=64 if is_local else 8)
+                        result = self.engine.preview_wayfarer(session["id"], text or "look")
+                        details = result["description"]
+                        if result["events"]: details += " " + " ".join(result["events"])
+                        journal = result["journal"]
+                        hint.setText(details + f"  · {journal['explored']} rooms in local journal"
+                                     + (" · no RF until Check in" if is_local else f" · {len(action)} RF action bytes on Send"))
+                        send.setEnabled((local_ok if is_local else enabled) and bool(action))
+                    except (ValueError, KeyError) as exc:
+                        hint.setText(str(exc))
+                        send.setEnabled(False)
+                def send_wayfarer():
+                    try:
+                        action = parse_expedition(command.text(),limit=64 if is_local else 8)
+                        if action and is_local and local_ok:
+                            self._run(partial(self.engine.explore_wayfarer, session["id"], command.text()))
+                        elif action and enabled:
+                            self._submit_action(action)
+                    except ValueError as exc:
+                        hint.setText(str(exc))
+                command.textChanged.connect(preview_wayfarer)
+                command.returnPressed.connect(send_wayfarer)
+                send.clicked.connect(send_wayfarer)
+                box.addWidget(command)
+                box.addWidget(hint)
+                box.addWidget(send)
+                if is_local:
+                    pending = view.get("pending_count", 0)
+                    status_text = QLabel(f"{pending} provisional shared changes · {view.get('checkin_feedback', '')}")
+                    status_text.setWordWrap(True)
+                    checkin = QPushButton("Check in shared changes · RF")
+                    checkin.setEnabled(local_ok and pending > 0 and not session.get("pending_action")
+                                      and (self.settings.transport == "practice" or self.settings.tx_enabled))
+                    checkin.clicked.connect(lambda: self._run(partial(self.engine.checkin_wayfarer, session["id"])))
+                    box.addWidget(status_text)
+                    box.addWidget(checkin)
+                preview_wayfarer("")
+            box.addWidget(panel); self.board_layout.addWidget(host)
         elif view["kind"] == "grid":
             board = QWidget(); grid = QGridLayout(board); grid.setSpacing(12)
             grid.setContentsMargins(18, 18, 18, 18)
@@ -4219,11 +4855,40 @@ class ArcadeWindow(QMainWindow):
         hosted = self.hosted_checkbox.isChecked() and self.settings.transport == "broadcast"
         self._create_table(game, None if hosted else peer, hosted)
 
-    def _create_table(self, game, peer, hosted):
+    def _create_table(self, game, peer, hosted, options=None):
         if not self.engine or game is None or self.settings.observer_mode or self._creating_table:
             return
         if self.settings.transport != "practice" and not self.settings.tx_enabled:
             return
+        if game == "poker" and options is None:
+            # The compact create button and practice library share the same
+            # table-creation choices as the full radio invitation dialog.
+            variant_dialog=QDialog(self)
+            variant_dialog.setWindowTitle("New Poker table · variant and match length")
+            controls=QVBoxLayout(variant_dialog)
+            controls.addWidget(QLabel("Variant"))
+            variant=QComboBox()
+            for label,key in (("Five-card Draw","draw"),("Texas Hold'em","holdem"),("Omaha","omaha")):
+                variant.addItem(label,key)
+            controls.addWidget(variant)
+            controls.addWidget(QLabel("Match length"))
+            length=QComboBox()
+            for label,count in (("5 hands",5),("10 hands",10),
+                                ("Unlimited",0),("Quick single hand · Draw only",1)):
+                length.addItem(label,count)
+            controls.addWidget(length)
+            def update():
+                quick=length.findData(1)
+                length.model().item(quick).setEnabled(variant.currentData()=="draw")
+                if length.currentData()==1 and variant.currentData()!="draw":
+                    length.setCurrentIndex(0)
+            variant.currentIndexChanged.connect(update)
+            buttons=QHBoxLayout()
+            ok=QPushButton("Create table");ok.clicked.connect(variant_dialog.accept)
+            cancel=QPushButton("Cancel");cancel.clicked.connect(variant_dialog.reject)
+            buttons.addWidget(cancel);buttons.addWidget(ok);controls.addLayout(buttons)
+            if variant_dialog.exec()!=QDialog.DialogCode.Accepted:return
+            options={"variant":variant.currentData(),"hands":length.currentData()}
         self._creating_table = True
         self.library_button.setEnabled(False)
         def created(sid):
@@ -4234,7 +4899,7 @@ class ArcadeWindow(QMainWindow):
             self._creating_table = False
             self.library_button.setEnabled(True)
             QMessageBox.warning(self, "Couldn't create table", error)
-        self._run(partial(self.engine.create_game, game, peer, hosted=hosted), created, failed)
+        self._run(partial(self.engine.create_game, game, peer, hosted=hosted, options=options), created, failed)
 
     def _join_game(self):
         if self.engine and self.selected_id: self._run(partial(self.engine.join_game, self.selected_id))
@@ -4314,6 +4979,263 @@ class ArcadeWindow(QMainWindow):
     def _accept_invite(self):
         if self.engine and self.selected_id:
             sid = self.selected_id; self._run(partial(self.engine.accept_invite, sid))
+
+    def _render_world_conquest(self, session, view):
+        """Native Qt strategy map with exact synchronized rules and local drafts."""
+        sid = session["id"]
+        revision = session["revision"]
+        previous = getattr(self, "_world_plan", None)
+        if previous is None or previous["key"] != (sid, revision):
+            self._world_plan = {"key": (sid, revision), "selected": None, "source": None,
+                                "target": None, "alloc": {}}
+        plan = self._world_plan
+        palette = ("#138d79", "#e4a347", "#a58af5", "#e06a72", "#55a8e1", "#d5bd70", "#526478")
+        permitted = (session["status"] == "active" and
+                     not self.settings.observer_mode and not session.get("pending_action")
+                     and not session.get("resync_pending") and
+                     session["current_player"] == self.settings.callsign and
+                     (self.settings.transport == "practice" or self.settings.tx_enabled))
+        regions = view["regions"]
+        host=QFrame();host.setObjectName("worldPanel")
+        host.setStyleSheet("""
+            QFrame#worldPanel{background:#101f2e;border:2px solid #957242;border-radius:14px}
+            QLabel#worldTitle{color:#ffe2a1;font-size:18px;font-weight:900}
+            QLabel#worldSubtitle{color:#b5dacd;font-size:12px}
+            QLabel#worldLegend{color:#bed2d5;font-size:11px}
+            QLabel#worldInfo{color:#f0e8cf;font-size:11px}
+            QFrame#worldCommandDesk{background:#182f3e;border:1px solid #567574;border-radius:9px}
+            QPushButton#worldCommand{background:#274658;color:#f7f0dc;border:1px solid #537a88;
+                border-radius:7px;padding:7px;font-weight:800}
+            QPushButton#worldPrimary{background:#f1cc79;color:#19362f;border:1px solid #ffedb8;
+                border-radius:7px;padding:7px;font-weight:900}
+            QPushButton:disabled{background:#26323b;color:#72838d;border-color:#465462}
+        """)
+        vertical=QVBoxLayout(host);vertical.setContentsMargins(12,10,12,10);vertical.setSpacing(8)
+        title=QLabel("♟  WORLD CONQUEST    •    ROUND %d" % view["round"])
+        title.setObjectName("worldTitle");title.setWordWrap(True);vertical.addWidget(title)
+        subtitle=QLabel("✦  %s   ·   %s" % (view["phase"].upper(),view["turn"]))
+        subtitle.setObjectName("worldSubtitle");vertical.addWidget(subtitle)
+        # Keep the command desk *before* the map so narrow screens still show
+        # all actions without needing to scroll beyond a large strategy map.
+        actions=QFrame();actions.setObjectName("worldCommandDesk")
+        action_box=QGridLayout(actions)
+        action_box.setContentsMargins(8,8,8,8);action_box.setSpacing(6)
+        vertical.addWidget(actions)
+        legend=QLabel("   •   ".join("%s: %d regions · %d armies" %
+                       (score["name"],score["regions"],score["armies"])
+                       for score in view["scores"]))
+        legend.setObjectName("worldLegend");legend.setWordWrap(True)
+        scene=QGraphicsScene(host)
+        scene.setSceneRect(0,0,900,355)
+        def project(point):
+            lon,lat=point
+            return QPointF((lon+180)*2.5,(86-lat)*2.4)
+
+        def choose(region_id):
+            if plan["selected"] == region_id:
+                plan["selected"] = None
+                if plan["source"] == region_id:
+                    plan["source"] = None
+                    plan["target"] = None
+                elif plan["target"] == region_id:
+                    plan["target"] = None
+                redraw()
+                return
+            plan["selected"] = region_id
+            r = regions[region_id]; seat = view["turn_seat"]
+            if permitted:
+                if view["phase"]=="attack":
+                    if r["owner"] == seat and r["armies"]>1:
+                        plan["source"]=region_id; plan["target"]=None
+                    elif (plan["source"] is not None and
+                          region_id in regions[plan["source"]]["neighbors"] and r["owner"]!=seat):
+                        plan["target"]=region_id
+                elif view["phase"]=="fortify" and r["owner"]==seat:
+                    if plan["source"] is None or regions[plan["source"]]["armies"]<2:
+                        plan["source"]=region_id;plan["target"]=None
+                    elif plan["source"] != region_id:
+                        plan["target"]=region_id
+            redraw()
+
+        class WorldMapView(QGraphicsView):
+            def resizeEvent(self,event):
+                super().resizeEvent(event)
+                self.fitInView(self.scene().sceneRect(),Qt.AspectRatioMode.KeepAspectRatio)
+                self.scale(getattr(self,"_world_zoom",1),getattr(self,"_world_zoom",1))
+
+            def zoom_map(self,factor):
+                previous=getattr(self,"_world_zoom",1)
+                current=max(1,min(5,previous*factor))
+                if abs(current-previous)<.01:
+                    return
+                self._world_zoom=current
+                self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+                self.scale(current/previous,current/previous)
+
+            def wheelEvent(self,event):
+                if event.angleDelta().y():
+                    self.zoom_map(1.25 if event.angleDelta().y()>0 else .8)
+                    event.accept()
+                else:
+                    super().wheelEvent(event)
+
+            def mousePressEvent(self,event):
+                if event.button()==Qt.MouseButton.MiddleButton:
+                    self._world_pan=event.position().toPoint()
+                    event.accept()
+                    return
+                item=self.itemAt(event.pos())
+                if item is not None and item.data(0) is not None:
+                    choose(int(item.data(0)))
+                    return
+                super().mousePressEvent(event)
+
+            def mouseMoveEvent(self,event):
+                origin=getattr(self,"_world_pan",None)
+                if origin is not None:
+                    current=event.position().toPoint()
+                    dx=current.x()-origin.x();dy=current.y()-origin.y()
+                    self.horizontalScrollBar().setValue(self.horizontalScrollBar().value()-dx)
+                    self.verticalScrollBar().setValue(self.verticalScrollBar().value()-dy)
+                    self._world_pan=current
+                    event.accept()
+                else:
+                    super().mouseMoveEvent(event)
+
+            def mouseReleaseEvent(self,event):
+                if event.button()==Qt.MouseButton.MiddleButton:
+                    self._world_pan=None
+                    event.accept()
+                else:
+                    super().mouseReleaseEvent(event)
+
+        map_view=WorldMapView(scene);map_view.setObjectName("worldMapView")
+        map_view.setToolTip("Scroll to zoom  ·  middle-drag to pan  ·  click to select")
+        map_view.setRenderHint(QPainter.RenderHint.Antialiasing)
+        map_view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        map_view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        viewport_width=max(300,self.board_scroll.viewport().width()-40)
+        map_view.setFixedHeight(max(165,min(345,int(viewport_width*355/900)+22)))
+        map_view.setStyleSheet("background:#0c293e;border:1px solid #42677b;border-radius:9px")
+        vertical.addWidget(map_view);vertical.addWidget(legend)
+        info=QLabel();info.setObjectName("worldInfo");info.setWordWrap(True);vertical.addWidget(info)
+        action_columns=2 if viewport_width<620 else 3
+
+        def place(widget):
+            index=action_box.count()
+            action_box.addWidget(widget,index//action_columns,index%action_columns)
+            return widget
+
+        def make_button(text,callback,allowed=True,primary=False):
+            b=QPushButton(text)
+            b.setObjectName("worldPrimary" if primary else "worldCommand")
+            b.setEnabled(permitted and allowed);b.setMinimumHeight(35)
+            b.clicked.connect(lambda checked=False:callback())
+            return place(b)
+
+        def spend():
+            return sum(plan["alloc"].values())
+
+        def add_reinforcement(index,amount):
+            if index is None or not 0<=index<42 or regions[index]["owner"]!=view["turn_seat"]:
+                return
+            if amount>0 and spend()+amount>view["remaining"]:
+                return
+            plan["alloc"][index]=max(0,plan["alloc"].get(index,0)+amount)
+            if not plan["alloc"][index]: del plan["alloc"][index]
+            redraw()
+
+        def valid_border():
+            a,b=plan["source"],plan["target"]
+            return (a is not None and b is not None and b in regions[a]["neighbors"]
+                    and regions[a]["owner"]==view["turn_seat"]
+                    and regions[b]["owner"]!=view["turn_seat"] and regions[a]["armies"]>1)
+
+        def redraw():
+            scene.clear()
+            for lat in (-30,0,30,60):
+                yy=project((0,lat)).y()
+                scene.addLine(0,yy,900,yy,QPen(QColor("#254658"),1,Qt.PenStyle.DotLine))
+            for r in regions:
+                selected=r["id"] in (plan["selected"],plan["source"],plan["target"])
+                adjacent=(plan["source"] is not None and
+                          r["id"] in regions[plan["source"]]["neighbors"])
+                stroke=QPen(QColor("#fbe9bd" if selected else
+                                   "#8ce0e5" if adjacent else "#102b40"),
+                            2.3 if selected else 1.65 if adjacent else 1.2)
+                for ring in r.get("polygons",[r["polygon"]]):
+                    points=QPolygonF([project(point) for point in ring])
+                    item=scene.addPolygon(points,stroke,QBrush(QColor(palette[r["owner"]])))
+                    item.setData(0,r["id"])
+                    item.setToolTip("%s · %d armies" %(r["name"],r["armies"]))
+            for r in regions:
+                pt=project((r["lon"],r["lat"]))
+                selected=r["id"] in (plan["selected"],plan["source"],plan["target"])
+                dot=scene.addEllipse(pt.x()-11,pt.y()-11,22,22,
+                                     QPen(QColor("#fff" if selected else palette[r["owner"]]),2),
+                                     QBrush(QColor("#121d2b")))
+                dot.setData(0,r["id"]);dot.setToolTip("%s · %d armies"%(r["name"],r["armies"]))
+                label=scene.addText(str(r["armies"]))
+                label.setDefaultTextColor(QColor("#f4f6fa"))
+                label.setPos(pt.x()-label.boundingRect().width()/2,pt.y()-label.boundingRect().height()/2)
+                label.setData(0,r["id"])
+            region = regions[plan["selected"]] if plan["selected"] is not None else None
+            if region:
+                who="Neutral" if region["owner"]==6 else view["scores"][region["owner"]]["name"]
+                info.setText("%s  •  %s  •  %d armies  •  Neighbors: %s" %
+                             (region["name"],who,region["armies"],
+                              ", ".join(regions[i]["name"] for i in region["neighbors"])))
+            else:
+                info.setText("Select a territory · scroll to zoom · middle-drag to pan. %s is playing."%view["turn"])
+            while action_box.count():
+                child=action_box.takeAt(0)
+                if child.widget(): child.widget().deleteLater()
+            phase=view["phase"]
+            if phase=="reinforce":
+                rid=plan["selected"]
+                friendly=rid is not None and regions[rid]["owner"]==view["turn_seat"]
+                def commit():
+                    pairs=sorted(plan["alloc"].items())
+                    data=bytes((0x10,pairs[0][0])) if len(pairs)==1 else bytes(
+                        (0x11,)+tuple(v for pair in pairs for v in pair))
+                    self._submit_action(data)
+                make_button("↗ COMMIT ARMIES",commit,spend()==view["remaining"],primary=True)
+                make_button("＋ ALL REMAINING",lambda:add_reinforcement(rid,view["remaining"]-spend()),
+                            friendly and spend()<view["remaining"])
+                make_button("＋ 1 ARMY",lambda:add_reinforcement(rid,1),friendly and spend()<view["remaining"])
+                make_button("− 1 ARMY",lambda:add_reinforcement(rid,-1),friendly and plan["alloc"].get(rid,0)>0)
+                make_button("CLEAR DRAFT",lambda:(plan["alloc"].clear(),redraw()),spend()>0)
+                label=QLabel("Placed %d / %d" %(spend(),view["remaining"]))
+                label.setObjectName("worldSubtitle");place(label)
+            elif phase=="attack":
+                src,dst=plan["source"],plan["target"]
+                status=("%s → %s" %(regions[src]["name"],regions[dst]["name"])
+                        if src is not None and dst is not None
+                        else "Pick a friendly source, then enemy neighbor")
+                dice=QSpinBox();dice.setRange(1,3);dice.setValue(3)
+                make_button("⚔ ATTACK ↗",lambda:self._submit_action(
+                    bytes((0x20,src,dst,dice.value(),0))),valid_border(),primary=True)
+                make_button("END ATTACKS ↗",lambda:self._submit_action(bytes((0x30,))))
+                place(dice)
+                status_label=QLabel(status);status_label.setWordWrap(True)
+                status_label.setObjectName("worldSubtitle");place(status_label)
+            elif phase=="fortify":
+                src,dst=plan["source"],plan["target"]
+                qty=QSpinBox()
+                qty.setRange(1,min(255,regions[src]["armies"]-1)
+                             if src is not None and regions[src]["armies"]>1 else 1)
+                valid=src is not None and dst is not None and src!=dst and (
+                    regions[src]["owner"]==view["turn_seat"]==regions[dst]["owner"])
+                make_button("♟ FORTIFY ↗",lambda:self._submit_action(
+                    bytes((0x40,src,dst,qty.value()))),valid,primary=True)
+                make_button("END TURN ↗",lambda:self._submit_action(bytes((0x41,))))
+                place(qty)
+                label=QLabel("Pick friendly source → destination")
+                label.setObjectName("worldSubtitle");label.setWordWrap(True);place(label)
+            else:
+                place(QLabel("Winner: "+str(view["winner"])))
+        redraw()
+        self.board_layout.addWidget(host)
 
     def _submit_action(self, action: bytes):
         if self.engine and self.selected_id:

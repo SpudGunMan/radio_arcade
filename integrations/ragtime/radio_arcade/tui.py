@@ -13,7 +13,7 @@ from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
 from textual.screen import ModalScreen
-from textual.widgets import Button, Footer, Header, Input, Label, ListItem, ListView, RichLog, Select, Static, Switch
+from textual.widgets import Button, Collapsible, Footer, Header, Input, Label, ListItem, ListView, RichLog, Select, Static, Switch
 from rich.text import Text
 
 from .presentation import scoreboard, result_title, CompletionTracker
@@ -309,6 +309,42 @@ class ArcadeTUI(App):
     .word-board { color:#e4edf5; text-style:bold; width:64; height:16; margin:0 0 1 0; }
     .word-board:hover { background:#182b39; }
     .word-meta { color:#7ce0c9; height:auto; margin:0 0 1 0; }
+    .world-tui-title { color:#ffe3a1; text-style:bold; text-align:center; height:2; }
+    .world-tui-phase { color:#a7ddcd; text-style:bold; text-align:center; height:2; }
+    .world-tui-summary { color:#f3de9d; text-style:bold; margin:1 0; height:auto; }
+    .world-tui-muted { color:#b3c9cf; height:auto; margin:0 0 1 0; }
+    .world-tui-footer { color:#86dfbb; text-style:bold; margin:1 0; height:auto; }
+    .world-selector { min-height:3; margin:0 1 1 1; }
+    .world-tui-actions { align:center middle; height:4; }
+    .world-tui-actions Button { width:1fr; min-width:10; height:3; margin:0 1; text-style:bold; }
+    .world-tui-actions Select,.world-tui-actions Input { width:1fr; min-width:10; margin:0 1; }
+    .uno-title { color:#ffdb75; text-style:bold; text-align:center; height:2; }
+    .uno-meta { color:#c1e5ff; text-align:center; height:auto; }
+    .uno-top { height:3; content-align:center middle; text-style:bold; border:round #527fb5; }
+    .uno-seat { color:#ffeaba; text-align:center; text-style:bold; height:1; }
+    .uno-backs { color:#bbadf8; text-align:center; height:2; }
+    .uno-cards { height:6; align:center middle; }
+    .uno-card { width:10; min-width:10; height:5; margin:0 1; text-style:bold; border:round #fff4d1; }
+    .uno-red { background:#b6273a; color:white; }
+    .uno-yellow { background:#f0cd44; color:#192436; }
+    .uno-green { background:#23754e; color:white; }
+    .uno-blue { background:#2862b5; color:white; }
+    .uno-wild { background:#493b7d; color:#ffe28b; }
+    .uno-unplayable { text-opacity:45%; }
+    .uno-draw { width:100%; background:#e8b954; color:#162d41; text-style:bold; }
+    .poker-board-card { width:10; min-width:10; height:4; border:round #d8cdb6;
+                        background:#fffaf0; color:#293945; text-style:bold;
+                        content-align:center middle; margin:0 1; }
+    .poker-eyebrow { color:#f4d38e; text-style:bold; text-align:center; height:1; }
+    .poker-title { color:#ffe7b0; text-style:bold; text-align:center; height:2; }
+    .poker-seat { color:#fff0d0; text-style:bold; text-align:center; margin-top:1; }
+    .poker-backs { color:#f5d58f; text-align:center; height:2; }
+    .poker-hand-label { color:#ffe2a1; text-style:bold; text-align:center; margin-top:1; }
+    .poker-cards { height:7; align:center middle; }
+    .poker-card { width:11; min-width:11; height:5; margin:0 1; border:round #d8cdb6; background:#fffaf0; color:#18212b; text-style:bold; }
+    .poker-discard { background:#f4d78c; color:#714a13; border:heavy #ffce65; }
+    .poker-actions { height:3; align:center middle; }
+    .poker-result { color:#ffe7aa; text-style:bold; text-align:center; margin-top:1; }
     #word-start { width:10; }
     .word-direction-button { width:15; min-width:15; }
     .word-direction-button.-selected { background:#347969; color:#ffffff; text-style:bold; }
@@ -426,6 +462,8 @@ class ArcadeTUI(App):
         self._word_score_hint = ""
         self._forfeit_confirm_id = None
         self._battleship_drafts = {}
+        self._poker_discards = {}
+        self._world_tui_plan = {}
         self._battleship_vertical = False
         self._delete_confirm_id: str | None = None
         self._action_lock = threading.Lock()
@@ -452,6 +490,10 @@ class ArcadeTUI(App):
                     yield Label("NEW MATCH", classes="eyebrow")
                     yield Select((("Tic-tac-toe", "tic-tac-toe"), ("Nim · 2–4 players", "nim")),
                                  value="tic-tac-toe", allow_blank=False, id="game-select")
+                    yield Select((("Five-card Draw","draw"),("Texas Hold'em","holdem"),("Omaha","omaha")),
+                                 value="draw",allow_blank=False,id="poker-variant")
+                    yield Select((("5 hands",5),("10 hands",10),("Unlimited",0),("Quick Draw hand",1)),
+                                 value=5,allow_blank=False,id="poker-hands")
                     yield Select((("Direct invitation", "direct"), ("Hosted broadcast table", "hosted")),
                                  value="direct", allow_blank=False, id="table-mode")
                     yield Input(placeholder="Opponent callsign", id="peer-input")
@@ -573,6 +615,7 @@ class ArcadeTUI(App):
         self.query_one("#tx-toggle", Button).disabled = self.settings.transport == "practice"
         self.query_one("#tx-toggle", Button).label = "TX ENABLED" if self.settings.tx_enabled else "TX DISABLED"
         game_select = self.query_one("#game-select", Select)
+        self._update_poker_options()
         game_select.set_options((f"{game.name} · {game.min_players}–{game.max_players}", game.key)
                                 for game in self.engine.catalog() if "tui" in game.clients and self.settings.can_offer_game(game.key))
         cq_select = self.query_one("#cq-game", Select)
@@ -753,11 +796,142 @@ class ArcadeTUI(App):
         self.query_one("#retry-move", Button).display = not self.settings.observer_mode and session.get("hosted", False) and session["pending_action"] is not None
         board = self.query_one("#board", VerticalScroll)
         controls = self.query_one("#game-controls", Vertical)
+        refocus_wayfarer = False
+        if state and state.get("kind")=="table-game" and session.get("game_id")==18:
+            previous = self.query("#wayfarer-command")
+            if previous:
+                old_entry = previous.first()
+                refocus_wayfarer = self.focused is old_entry
+                if old_entry.value:
+                    if not hasattr(self,"_wayfarer_command_drafts"):
+                        self._wayfarer_command_drafts = {}
+                    self._wayfarer_command_drafts[sid] = old_entry.value
         await controls.remove_children()
         controls.display = bool(state and state.get("kind") == "word-tiles")
         await board.remove_children()
         if state:
-            if state["kind"] == "grid":
+            if state["kind"] == "table-game" and session.get("game_id") == 15:
+                uno=state["uno"]
+                me=self.settings.callsign
+                own=next((hand for hand in uno["hands"] if hand["player"]==me),None)
+                enabled=(own is not None and not self.settings.observer_mode
+                         and session["status"]=="active" and not session["pending_action"]
+                         and not session.get("resync_pending") and turn==me
+                         and (self.settings.transport=="practice" or self.settings.tx_enabled))
+                await board.mount(Static("UNO! · COLOR CLASH",classes="uno-title"))
+                await board.mount(Static("MATCH COLOR OR FACE · FIRST EMPTY HAND WINS",classes="uno-meta"))
+                await board.mount(Static(
+                    f"DISCARD: {uno['top']['label'].upper()}  ·  ACTIVE COLOR: {uno['color'].upper()}  "
+                    f"·  DECK: {uno['deck_count']}",classes="uno-top uno-"+uno["color"]))
+                await board.mount(Static(
+                    ("↻ CLOCKWISE" if uno["direction"]==1 else "↺ REVERSED")
+                    +("  ·  YOUR TURN" if turn==me else "  ·  WAITING FOR "+str(turn)),
+                    classes="uno-meta"))
+                for seat in uno["hands"]:
+                    if seat["player"]==me:continue
+                    await board.mount(Static(f"{seat['player']}  ·  {seat['count']} cards"
+                        +("  ·  UNO!" if seat["uno"] else ""),classes="uno-seat"))
+                    await board.mount(Static("▧ "*min(12,seat["count"]) +
+                        (f" +{seat['count']-12}" if seat["count"]>12 else ""),
+                        classes="uno-backs"))
+                if own:
+                    await board.mount(Static("YOUR HAND"+("  ·  UNO!" if own["uno"] else
+                        f"  ·  {own['count']} CARDS"),classes="uno-meta"))
+                    buttons=[
+                        Button(card["face"],id=f"uno-card-{card['card_id']}",
+                               classes="uno-card uno-"+card["color"]+(" uno-unplayable" if not card["playable"] else ""),
+                               disabled=not enabled or not card["playable"])
+                        for card in own["cards"]]
+                    for index in range(0,len(buttons),6):
+                        await board.mount(Horizontal(*buttons[index:index+6],classes="uno-cards"))
+                    if any(card["color"]=="wild" for card in own["cards"]):
+                        await board.mount(Static("WILD CARD COLOR",classes="uno-meta"))
+                        await board.mount(Select((
+                            ("Red","red"),("Yellow","yellow"),("Green","green"),("Blue","blue")),
+                            value="red",allow_blank=False,id="uno-wild-color",disabled=not enabled))
+                    await board.mount(Button("⬇ DRAW & PASS · RF",id="uno-draw",
+                                             classes="uno-draw",disabled=not enabled))
+                else:
+                    await board.mount(Static("WATCHING · ALL HANDS FACE-DOWN",classes="uno-meta"))
+                if uno["phase"]=="winner":
+                    await board.mount(Static("🏆 "+str(state.get("winner"))+" WINS UNO!",classes="uno-title"))
+            elif state["kind"] == "table-game" and session.get("game_id") == 16:
+                poker=state["poker"]
+                mine=self.settings.callsign
+                own=next((hand for hand in poker["hands"] if hand["player"]==mine),None)
+                selected=self._poker_discards.setdefault(sid,set())
+                selected.intersection_update(range(5))
+                if len(selected)>3:selected.clear()
+                enabled=(own is not None and not self.settings.observer_mode
+                         and session["status"]=="active" and not session["pending_action"]
+                         and not session.get("resync_pending")
+                         and turn==mine
+                         and (self.settings.transport=="practice" or self.settings.tx_enabled))
+                can_draw=enabled and poker["phase"]=="draw"
+                await board.mount(Static("♠  ♥  THE CARD ROOM  ♦  ♣",classes="poker-eyebrow"))
+                await board.mount(Static(
+                    {"holdem":"TEXAS HOLD'EM","omaha":"OMAHA","draw":"FIVE-CARD DRAW"}.get(
+                        poker.get("variant","draw")),classes="poker-title"))
+                await board.mount(Static(
+                    ("SHOWDOWN" if poker["phase"]=="showdown" else
+                     "YOUR DRAW" if turn==mine else f"{turn} IS DRAWING")
+                    +f"  ·  {poker['deck_count']} cards in the deck",classes="poker-meta"))
+                if "hand" in poker:
+                    await board.mount(Static(poker["phase"].upper()+" · "+poker["match_status"],classes="poker-meta"))
+                    await board.mount(Static(poker["stack_status"],classes="poker-meta"))
+                    if poker["hand_result"]:await board.mount(Static(poker["hand_result"],classes="poker-result"))
+                if poker.get("variant"):
+                    await board.mount(Static(poker["street"].upper()+"  ·  COMMUNITY CARDS",classes="poker-meta"))
+                    await board.mount(Horizontal(*(
+                        Static(card["value"]+card["suit"] if card else "◆",
+                               classes="poker-board-card")
+                        for card in [*poker.get("board",[]),*[None]*(5-len(poker.get("board",[])))]),
+                        classes="poker-cards"))
+                    if poker["variant"]=="omaha":
+                        await board.mount(Static("USE EXACTLY TWO OF YOUR FOUR CARDS",classes="poker-meta"))
+                if poker.get("controls"):
+                    if "hand" not in poker:await board.mount(Static("Tournament · 100 play chips each",classes="poker-meta"))
+                    await board.mount(Vertical(*(Button(c["label"],id=f"poker-option-{c['action'][0]}",classes="poker-option",disabled=not enabled) for c in poker["controls"])))
+                for i,hand in enumerate(poker["hands"]):
+                    if hand["player"]==mine:continue
+                    progress=("Draw complete" if poker["phase"]=="showdown" or i<poker["turn_index"]
+                              else "At the table" if i==poker["turn_index"] else "On deck")
+                    await board.mount(Static(f"{hand['player']}  ·  {progress}",classes="poker-seat"))
+                    await board.mount(Static("▧  "*hand["count"]+"  ·  HAND HIDDEN",classes="poker-backs"))
+                if own:
+                    await board.mount(Static("YOUR HAND  ·  "+own["hand_name"].upper()+
+                        ("  ·  SELECT UP TO THREE TO DISCARD" if poker["phase"]=="draw" else ""),
+                        classes="poker-hand-label"))
+                    await board.mount(Horizontal(*(
+                        Button(card["value"]+card["suit"]+("  ↘" if i in selected else ""),
+                               id=f"poker-card-{i}",classes="poker-card"+(" poker-discard" if i in selected else ""),
+                               variant="warning" if card["color"]=="red" else "default",
+                               disabled=not can_draw)
+                        for i,card in enumerate(own["cards"])),classes="poker-cards"))
+                    if poker["phase"]=="draw":
+                        await board.mount(Static(
+                            f"{len(selected)} selected · {5-len(selected)} staying in your hand",
+                            id="poker-selection",classes="poker-meta"))
+                        await board.mount(Horizontal(
+                            Button(f"Draw {len(selected)} card"+("s" if len(selected)!=1 else ""),
+                                   id="poker-draw",variant="success",
+                                   disabled=not can_draw or not selected),
+                            Button("Stand pat ✓",id="poker-stand",
+                                   disabled=not can_draw),
+                            classes="poker-actions"))
+                else:
+                    await board.mount(Static("You're watching this hand. Every player's cards stay face-down.",classes="poker-meta"))
+                if poker["phase"]=="showdown":
+                    await board.mount(Static(
+                        f"🏆 {state['winner']} takes the hand!" if state.get("winner") else "🤝 A split hand — it's a tie.",
+                        classes="poker-result"))
+                    if own:
+                        await board.mount(Static("Your hand: "+own["hand_name"],classes="poker-meta"))
+                else:
+                    await board.mount(Static("Play chips only · no cash or prizes" if "hand" in poker else "Quick hand · or choose a tournament above",classes="poker-meta"))
+            elif state["kind"] == "world-conquest":
+                await self._show_world_conquest_board(board,session,state,sid)
+            elif state["kind"] == "grid":
                 for y in range(state["height"]):
                     cells = []
                     for x in range(state["width"]):
@@ -853,6 +1027,77 @@ class ArcadeTUI(App):
                         await board.mount(Static("Waiting for the other station. Their hand remains facedown.", classes="muted"))
                 else:
                     await board.mount(Static(f"MISSION {state['result'].upper()}", classes="word-meta"))
+            elif state["kind"] == "table-game" and session.get("game_id") == 18:
+                is_local = state.get("version") == 3
+                enabled = (not self.settings.observer_mode and session["status"] == "active"
+                           and (is_local or (not session["pending_action"] and not session.get("resync_pending")
+                                            and (self.settings.transport == "practice" or
+                                                 (self.settings.tx_enabled and turn == self.settings.callsign)))))
+                if is_local:
+                    await board.mount(Static("✦  THE WAYFARER'S JOURNAL",classes="word-meta"))
+                    await board.mount(Static("⌁  " + state.get("room","Unknown room").title(),classes="word-meta"))
+                    await board.mount(Static(state.get("description","A winding path awaits."),markup=False))
+                    await board.mount(Static(f"✧ {state.get('provisional_score',0)} relics  ·  "
+                        f"🧭 {state.get('location',0)%16+1},{state.get('location',0)//16+1}  ·  "
+                        f"📖 {state.get('journal',{}).get('explored',0)} rooms",classes="muted"))
+                else:
+                    for line in state["lines"]:
+                        await board.mount(Static(line, markup=False))
+                await board.mount(Static("Type an expedition and press Enter. 📡 marks actions that send a shared batch.",classes="muted"))
+                command_drafts = getattr(self, "_wayfarer_command_drafts", {})
+                await board.mount(Input(value=command_drafts.get(self.selected_id, ""),
+                                        placeholder="east 2, search, take sigil, camp …",
+                                        id="wayfarer-command", disabled=not enabled))
+                await board.mount(Static("Enter commands for a local preview; nothing has transmitted.", id="wayfarer-preview", classes="muted"))
+                await board.mount(Button("▶ Set out" if is_local else "Transmit expedition",
+                                         id="wayfarer-send", disabled=not enabled, variant="primary"))
+                if is_local and (state.get("pending_count") or state.get("checkin_feedback")):
+                    await board.mount(Static(f"✧ {state.get('pending_count',0)} discoveries queued in your satchel · "
+                                             f"{state.get('checkin_feedback','')}",classes="muted"))
+                if is_local:
+                    # One optional drawer replaces the permanently exposed
+                    # action list; keyboard entry stays available above.
+                    quick = []
+                    for cmd, label in (("north","↑ North"),("west","← West"),
+                                       ("south","↓ South"),("east","East →"),
+                                       ("search","🔎 Search")):
+                        try:
+                            will_rf = self.engine.preview_wayfarer(self.selected_id,cmd).get("will_transmit")
+                            possible = True
+                        except ValueError:
+                            will_rf = False
+                            possible = False  # The edge of the map is not a path.
+                        quick.append(Button(label+(" 📡" if will_rf else ""),
+                                            id="wayfarer-quick-"+cmd,
+                                            classes="wayfarer-quick",disabled=not enabled or not possible))
+                    if state.get("object") == "sigil":
+                        will_rf=self.engine.preview_wayfarer(self.selected_id,"take sigil").get("will_transmit")
+                        quick.append(Button("✧ Take sigil"+(" 📡" if will_rf else ""),
+                                            id="wayfarer-quick-take_sigil",
+                                            classes="wayfarer-quick",disabled=not enabled))
+                    if state.get("object") == "vault" and state.get("inventory"):
+                        for direction in ("north","east","south","west"):
+                            name="answer "+direction
+                            try:
+                                will_rf=self.engine.preview_wayfarer(self.selected_id,name).get("will_transmit")
+                            except ValueError:
+                                will_rf=False
+                            quick.append(Button("🗝 Answer "+direction+(" 📡" if will_rf else ""),
+                                                id="wayfarer-quick-answer_"+direction,
+                                                classes="wayfarer-quick",disabled=not enabled))
+                    if state.get("pending_count") and self.engine.preview_wayfarer(
+                            self.selected_id,"camp").get("will_transmit"):
+                        quick.append(Button("⛺ Make camp 📡",id="wayfarer-quick-camp",
+                                            classes="wayfarer-quick",disabled=not enabled))
+                    await board.mount(Collapsible(
+                        Vertical(*([Horizontal(*quick[:5])] if len(quick)<=5 else
+                                   [Horizontal(*quick[:5]),Vertical(*quick[5:])])),
+                        title="🧭 Compass & actions (optional)",
+                        collapsed=True,id="wayfarer-shortcuts"))
+                else:
+                    for i, choice in enumerate(state["choices"]):
+                        await board.mount(Button(choice["label"], id=f"wayfarer-choice-{i}",
+                                                 classes="wayfarer-choice", disabled=not enabled))
             elif state["kind"] == "piles":
                 for i, count in enumerate(state["piles"]):
                     await board.mount(Static(f"PILE {i+1}   {'◆ ' * count} ({count})", classes="nim-pile"))
@@ -892,6 +1137,8 @@ class ArcadeTUI(App):
         else:
             await board.mount(Static("Waiting for the host to start this lobby.", id="empty-state"))
         self._refresh_chat(sid)
+        if state and state.get("kind")=="table-game" and session.get("game_id")==18:
+            self.call_later(self._restore_wayfarer_entry, sid, refocus_wayfarer)
         if self._completion_tracker.observe(session):
             self.action_view_result()
 
@@ -1035,13 +1282,29 @@ class ArcadeTUI(App):
             self._list_signature = None
         self.call_later(self._refresh_sessions)
 
+    def _update_poker_options(self):
+        game = self.query_one("#game-select",Select).value
+        visible=game=="poker"
+        self.query_one("#poker-variant",Select).display=visible
+        self.query_one("#poker-hands",Select).display=visible
+
+    @on(Select.Changed, "#game-select")
+    def _poker_game_selected(self, event):
+        self._update_poker_options()
+
     @on(Button.Pressed, "#new-game")
     def _new_game(self):
         if not self.engine: return
         peer = self.query_one("#peer-input", Input).value.strip().upper() or None
         game = self.query_one("#game-select", Select).value
         hosted = self.query_one("#table-mode", Select).value == "hosted"
-        self._run_action(partial(self.engine.create_game, str(game), None if hosted else peer, hosted=hosted), select_session=True)
+        options=({"variant":self.query_one("#poker-variant",Select).value,
+                  "hands":self.query_one("#poker-hands",Select).value}
+                 if game=="poker" else None)
+        if options and options["variant"]!="draw" and options["hands"]==1:
+            self.notify("Quick hands are only available for Draw",severity="warning");return
+        self._run_action(partial(self.engine.create_game, str(game), None if hosted else peer,
+                                 hosted=hosted,options=options), select_session=True)
 
     @on(Button.Pressed, "#join-game")
     def _join_game(self):
@@ -1374,6 +1637,345 @@ class ArcadeTUI(App):
     def _word_pass(self):
         if self.engine and self.selected_id:
             self._run_action(partial(self.engine.legal_action, self.selected_id, b"\x01"))
+
+    async def _show_world_conquest_board(self,board,session,view,sid):
+        """Keyboard-first territory orders, with no map or RF drafts sent."""
+        key=(sid,session["revision"])
+        plan=self._world_tui_plan.get(sid)
+        if not plan or plan["key"]!=key:
+            plan={"key":key,"selected":None,"source":None,"target":None,"alloc":{}}
+            self._world_tui_plan[sid]=plan
+        regions=view["regions"]
+        seat=view["turn_seat"]
+        phase=view["phase"]
+        can=(session["status"]=="active" and session["current_player"]==self.settings.callsign
+             and not self.settings.observer_mode and not session.get("pending_action")
+             and not session.get("resync_pending")
+             and (self.settings.transport=="practice" or self.settings.tx_enabled))
+        await board.mount(Static("♟  WORLD CONQUEST   ·   COMMAND DESK",classes="world-tui-title"))
+        await board.mount(Static(
+            f"ROUND {view['round']}   ·   {phase.upper()}   ·   {view['turn']} TO PLAY",
+            classes="world-tui-phase"))
+        if phase=="reinforce":
+            owned=[r for r in regions if r["owner"]==seat]
+            if plan["selected"] not in [r["id"] for r in owned]:
+                plan["selected"]=owned[0]["id"] if owned else None
+            if owned:
+                await board.mount(Select(((f"{r['name']}  ·  {r['armies']} armies",r["id"])
+                    for r in owned),value=plan["selected"],allow_blank=False,
+                    id="world-region",classes="world-selector"))
+            spent=sum(plan["alloc"].values())
+            await board.mount(Static(
+                f"✦  {spent} / {view['remaining']} REINFORCEMENTS PLACED",
+                classes="world-tui-summary"))
+            selected=plan["selected"]
+            await board.mount(Horizontal(
+                Button("↗ Commit armies",id="world-commit",classes="world-action",
+                       variant="success",disabled=not can or spent!=view["remaining"]),
+                Button("＋ All remaining",id="world-add-rest",classes="world-action",
+                       disabled=not can or spent>=view["remaining"] or selected is None),
+                classes="world-tui-actions"))
+            await board.mount(Horizontal(
+                Button("＋ 1 army",id="world-add-one",classes="world-action",
+                       disabled=not can or spent>=view["remaining"] or selected is None),
+                Button("− 1 army",id="world-remove-one",classes="world-action",
+                       disabled=not can or not plan["alloc"].get(selected)),
+                Button("Clear",id="world-clear",classes="world-action",
+                       disabled=not can or not spent),classes="world-tui-actions"))
+            if plan["alloc"]:
+                await board.mount(Static("Staged locally · "+", ".join(
+                    regions[t]["name"]+" +"+str(n) for t,n in sorted(plan["alloc"].items())),
+                    classes="world-tui-muted"))
+        elif phase in ("attack","fortify"):
+            sources=[r for r in regions if r["owner"]==seat and r["armies"]>1]
+            if plan["source"] not in [r["id"] for r in sources]:
+                plan["source"]=sources[0]["id"] if sources else None
+                plan["target"]=None
+            source=plan["source"]
+            if sources:
+                await board.mount(Select(((f"FROM  {r['name']} · {r['armies']} armies",r["id"])
+                    for r in sources),value=source,allow_blank=False,
+                    id="world-source",classes="world-selector"))
+            if phase=="attack":
+                destinations=([regions[i] for i in regions[source]["neighbors"]
+                               if regions[i]["owner"]!=seat] if source is not None else [])
+            else:
+                connected={source} if source is not None else set()
+                frontier=list(connected)
+                while frontier:
+                    from_id=frontier.pop()
+                    for i in regions[from_id]["neighbors"]:
+                        if i not in connected and regions[i]["owner"]==seat:
+                            connected.add(i);frontier.append(i)
+                destinations=[regions[i] for i in sorted(connected) if i!=source]
+            if plan["target"] not in [r["id"] for r in destinations]:
+                plan["target"]=destinations[0]["id"] if destinations else None
+            if destinations:
+                await board.mount(Select(((f"TO  {r['name']} · {r['armies']} armies",r["id"])
+                    for r in destinations),value=plan["target"],allow_blank=False,
+                    id="world-target",classes="world-selector"))
+            else:
+                await board.mount(Static("No eligible neighboring territory. You can end this phase.",
+                                         classes="world-tui-muted"))
+            ready=can and source is not None and plan["target"] is not None
+            if phase=="attack":
+                await board.mount(Horizontal(
+                    Select(((f"{count} dice",count) for count in (1,2,3)),value=3,
+                           allow_blank=False,id="world-dice"),
+                    Button("⚔ Attack border ↗",id="world-attack",variant="success",
+                           classes="world-action",disabled=not ready),
+                    Button("End attacks ↗",id="world-attack-end",classes="world-action",
+                           disabled=not can),classes="world-tui-actions"))
+            else:
+                await board.mount(Horizontal(
+                    Input("1",placeholder="Armies to move",id="world-count"),
+                    Button("♟ Fortify ↗",id="world-fortify",classes="world-action",
+                           variant="success",disabled=not ready),
+                    Button("End turn ↗",id="world-turn-end",classes="world-action",
+                           disabled=not can),classes="world-tui-actions"))
+        else:
+            await board.mount(Static("🏆  "+str(view.get("winner"))+" CONQUERS THE WORLD!",
+                                     classes="world-tui-title"))
+        region_id=(plan["selected"] if phase=="reinforce" else plan["target"])
+        if region_id is not None:
+            region=regions[region_id]
+            owner="Neutral" if region["owner"]==6 else view["scores"][region["owner"]]["name"]
+            await board.mount(Static(
+                f"◎  {region['name']}   ·   {owner}   ·   {region['armies']} armies",
+                classes="world-tui-summary"))
+            await board.mount(Static(
+                "BORDERS  ·  "+", ".join(regions[i]["name"] for i in region["neighbors"]),
+                classes="world-tui-muted"))
+        await board.mount(Static(
+            "NO RF FOR SELECTIONS  ·  THE ↗ ACTION SENDS ONE GAME MOVE",
+            classes="world-tui-footer"))
+        for score in view["scores"]:
+            await board.mount(Static(
+                f"▤  {score['name']}   ·   {score['regions']} territories   ·   {score['armies']} armies",
+                classes="world-tui-muted"))
+
+    @on(Select.Changed, ".world-selector")
+    async def _world_tui_select(self,event):
+        sid=self.selected_id
+        if not sid or sid not in self._world_tui_plan or event.value==Select.BLANK:
+            return
+        plan=self._world_tui_plan[sid]
+        val=int(event.value)
+        field={"world-region":"selected","world-source":"source","world-target":"target"}.get(event.select.id)
+        if field is None or plan[field]==val:
+            return
+        plan[field]=val
+        if field=="source":
+            plan["target"]=None
+        self._board_signature=None
+        await self._show_session(sid)
+
+    @on(Button.Pressed, ".world-action")
+    async def _world_tui_action(self,event):
+        sid=self.selected_id
+        if not sid or not self.engine:
+            return
+        row=self.engine.session(sid)
+        plan=self._world_tui_plan.get(sid)
+        if not plan or row["revision"]!=plan["key"][1] or row["current_player"]!=self.settings.callsign:
+            return
+        view=row["view"]
+        cmd=event.button.id.removeprefix("world-")
+        regions=view["regions"]
+        spent=sum(plan["alloc"].values())
+        selected=plan["selected"]
+        if cmd in ("add-one","add-rest","remove-one","clear"):
+            if cmd=="clear":
+                plan["alloc"].clear()
+            elif selected is not None and regions[selected]["owner"]==view["turn_seat"]:
+                before=plan["alloc"].get(selected,0)
+                delta=(1 if cmd=="add-one" else
+                       view["remaining"]-spent if cmd=="add-rest" else -1)
+                if 0<=before+delta and 0<=spent+delta<=view["remaining"]:
+                    if before+delta:plan["alloc"][selected]=before+delta
+                    else:plan["alloc"].pop(selected,None)
+            self._board_signature=None
+            await self._show_session(sid)
+            return
+        action=None
+        if cmd=="commit" and spent==view["remaining"] and plan["alloc"]:
+            pairs=sorted(plan["alloc"].items())
+            action=(bytes((0x10,pairs[0][0])) if len(pairs)==1
+                    else bytes((0x11,)+tuple(v for pair in pairs for v in pair)))
+        elif cmd=="attack-end" and view["phase"]=="attack":
+            action=bytes((0x30,))
+        elif cmd=="turn-end" and view["phase"]=="fortify":
+            action=bytes((0x41,))
+        elif cmd=="attack" and view["phase"]=="attack":
+            src,dst=plan["source"],plan["target"]
+            if src is not None and dst is not None and dst in regions[src]["neighbors"]:
+                dice=int(self.query_one("#world-dice",Select).value)
+                action=bytes((0x20,src,dst,dice,0))
+        elif cmd=="fortify" and view["phase"]=="fortify":
+            src,dst=plan["source"],plan["target"]
+            try:qty=int(self.query_one("#world-count",Input).value)
+            except (ValueError,TypeError):qty=0
+            if src is not None and dst is not None and 1<=qty<=255:
+                action=bytes((0x40,src,dst,qty))
+        if action is not None:
+            # As in every other frontend, selection and drafting are local.
+            # Only the actual action passes through the normal game queue.
+            self._run_action(partial(self.engine.legal_action,sid,action))
+
+    @on(Button.Pressed, ".uno-card")
+    def _uno_card(self,event):
+        if not self.engine or not self.selected_id:return
+        card=int(event.button.id.rsplit("-",1)[1])
+        if card>=52:
+            selector=self.query("#uno-wild-color")
+            color=selector.first().value if selector else "red"
+            from .games.table_games import UnoGame
+            action=bytes([card,UnoGame.colors.index(color.title())])
+        else:
+            action=bytes([card])
+        self._run_action(partial(self.engine.legal_action,self.selected_id,action))
+
+    @on(Button.Pressed, "#uno-draw")
+    def _uno_draw(self):
+        if self.engine and self.selected_id:
+            self._run_action(partial(self.engine.legal_action,self.selected_id,bytes([255])))
+
+    @on(Button.Pressed, ".poker-option")
+    def _poker_option(self,event):
+        if not self.engine or not self.selected_id:return
+        code=int(event.button.id.rsplit("-",1)[1])
+        self._poker_discards.pop(self.selected_id,None)
+        self._run_action(partial(self.engine.legal_action,self.selected_id,bytes([code])))
+
+    @on(Button.Pressed, ".poker-card")
+    async def _poker_toggle(self,event):
+        if not self.selected_id:return
+        index=int(event.button.id.rsplit("-",1)[1])
+        selected=self._poker_discards.setdefault(self.selected_id,set())
+        if index in selected:selected.remove(index)
+        elif len(selected)<3:selected.add(index)
+        else:
+            self.notify("Three discards maximum.",severity="warning")
+            return
+        self._board_signature=None
+        await self._show_session(self.selected_id)
+
+    @on(Button.Pressed, "#poker-draw")
+    def _poker_draw(self):
+        if not self.engine or not self.selected_id:return
+        selected=self._poker_discards.get(self.selected_id,set())
+        if not selected:return
+        mask=sum(1<<index for index in selected)
+        self._poker_discards.pop(self.selected_id,None)
+        self._run_action(partial(self.engine.legal_action,self.selected_id,bytes([mask])))
+
+    @on(Button.Pressed, "#poker-stand")
+    def _poker_stand(self):
+        if not self.engine or not self.selected_id:return
+        self._poker_discards.pop(self.selected_id,None)
+        self._run_action(partial(self.engine.legal_action,self.selected_id,b"\x00"))
+
+    @on(Button.Pressed, ".wayfarer-choice")
+    def _wayfarer_choice(self, event):
+        if not self.engine or not self.selected_id: return
+        view = self.engine.session(self.selected_id)["view"]
+        i = int(event.button.id.rsplit("-", 1)[1])
+        if i < len(view["choices"]):
+            self._run_action(partial(self.engine.legal_action, self.selected_id, bytes(view["choices"][i]["action"])))
+
+    @on(Button.Pressed, ".wayfarer-quick")
+    def _wayfarer_quick(self, event):
+        if not self.engine or not self.selected_id:
+            return
+        cmd=event.button.id.removeprefix("wayfarer-quick-").replace("_"," ")
+        self._run_action(partial(self.engine.play_wayfarer,self.selected_id,cmd))
+
+    @on(Input.Submitted, "#wayfarer-command")
+    def _wayfarer_enter(self, event):
+        self._wayfarer_send()
+
+    def _restore_wayfarer_entry(self, sid, refocus=False):
+        """Carry keyboard text into a replacement board widget."""
+        if self.selected_id != sid:
+            return
+        entries=self.query("#wayfarer-command")
+        if not entries:
+            return
+        field=entries.first()
+        saved=getattr(self,"_wayfarer_command_drafts",{}).get(sid,"")
+        if saved and not field.value:
+            field.value=saved
+            refocus=True
+        if refocus:
+            field.focus()
+
+    @on(Collapsible.Toggled, "#wayfarer-shortcuts")
+    def _wayfarer_toggle_shortcuts(self, event):
+        if not hasattr(self,"_wayfarer_controls_open"):
+            self._wayfarer_controls_open={}
+        if self.selected_id:
+            self._wayfarer_controls_open[self.selected_id]=not event.collapsible.collapsed
+
+    @on(Input.Changed, "#wayfarer-command")
+    def _wayfarer_preview(self, event):
+        from .games.wayfarer import parse_expedition
+        if not self.engine or not self.selected_id: return
+        if not hasattr(self, "_wayfarer_command_drafts"):
+            self._wayfarer_command_drafts = {}
+        current=self.query("#wayfarer-command")
+        if not current or current.first() is not event.input:
+            if event.value:
+                self._wayfarer_command_drafts[self.selected_id]=event.value
+                self.call_later(self._restore_wayfarer_entry,self.selected_id,True)
+            return
+        self._wayfarer_command_drafts[self.selected_id] = event.value
+        try:
+            session = self.engine.session(self.selected_id)
+            is_camp=(event.value or "").strip().casefold()=="camp" and session["view"].get("version")==3
+            action = b"" if is_camp else parse_expedition(
+                event.value or "look",limit=64 if session["view"].get("version")==3 else 8)
+            result = self.engine.preview_wayfarer(self.selected_id, event.value or "look")
+            is_local = session["view"].get("version")==3
+            radio = bool(result.get("will_transmit"))
+            message = (f"{result['description']} · "
+                       f"✧ {result.get('new_events',0)} discoveries "
+                       + ("· 📡 This action will send the batch" if radio else "· Saved locally"))
+            try:
+                self.query_one("#wayfarer-send", Button).label = (
+                    "▶ Set out  📡" if radio else "▶ Set out" if is_local else "Transmit expedition")
+            except Exception: pass
+        except (ValueError, KeyError, TypeError) as exc:
+            message = str(exc)
+        try: self.query_one("#wayfarer-preview", Static).update(message)
+        except Exception: pass
+
+    @on(Button.Pressed, "#wayfarer-camp")
+    def _wayfarer_camp(self):
+        if self.engine and self.selected_id:
+            self._run_action(partial(self.engine.play_wayfarer,self.selected_id,"camp"))
+
+    @on(Button.Pressed, "#wayfarer-send")
+    def _wayfarer_send(self):
+        if not self.engine or not self.selected_id: return
+        from .games.wayfarer import parse_expedition
+        try:
+            command = self.query_one("#wayfarer-command", Input).value
+            view = self.engine.session(self.selected_id)["view"]
+            is_local = view.get("version")==3
+            action = b"" if (is_local and command.strip().casefold()=="camp") else parse_expedition(
+                command,limit=64 if is_local else 8)
+            if not action and not is_local:
+                self.notify("Look is local; your current room is shown above. No transmission.")
+                return
+            view = self.engine.session(self.selected_id)["view"]
+            if view.get("version") == 3:
+                if hasattr(self, "_wayfarer_command_drafts"):
+                    self._wayfarer_command_drafts.pop(self.selected_id, None)
+                self._run_action(partial(self.engine.play_wayfarer, self.selected_id, command))
+            else:
+                self._run_action(partial(self.engine.legal_action, self.selected_id, action))
+        except ValueError as exc:
+            self.notify(str(exc), severity="error")
 
     @on(Button.Pressed, "#plugin-submit")
     def _plugin_submit(self):
