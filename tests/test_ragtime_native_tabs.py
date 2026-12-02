@@ -481,6 +481,43 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(self.ab.engine.session(sid)["revision"],3)
         self.assertFalse(self.a.errors)
 
+    def test_uno_native_responsive_cards_and_controls_do_not_overlap(self):
+        """Compact and normal Ragtime canvas layouts are not shrunk 560px mocks."""
+        sid=self._invite("uno")
+        self._accept(sid)
+        tab="game:"+sid
+        for station,arcade in ((self.a,self.aa),(self.b,self.ab)):
+            for width,height in ((280,300),(310,340),(360,360),(390,420),
+                                 (650,560),(720,720)):
+                with self.subTest(station=station.call,width=width,height=height):
+                    ops=station.paint(tab,width=width,height=height)
+                    actions=arcade.tabs.hitboxes[tab]["rects"]
+                    # Every clickable card, page control, color picker and
+                    # draw button is actually inside the real canvas.
+                    for x,y,w,h,action in actions:
+                        self.assertGreaterEqual(x,0,(width,height,action))
+                        self.assertGreaterEqual(y,0,(width,height,action))
+                        self.assertLessEqual(x+w,width+.01,(width,height,action))
+                        self.assertLessEqual(y+h,height+.01,(width,height,action))
+                    # No invisible draw action under a playable card; users
+                    # must be able to click the intended control reliably.
+                    draw=next((r for r in actions if r[4]==("draw",255)),None)
+                    card_actions=[r for r in actions if r[4][0] in ("play","wild")]
+                    if draw is not None:
+                        for card in card_actions:
+                            self.assertTrue(card[1]+card[3]<=draw[1],
+                                            (width,height,card,draw))
+                    faces=[op for op in ops if op[0]=="text"]
+                    strings=[item[3] for item in faces]
+                    self.assertTrue(any("COLOR CLASH" in t for t in strings))
+                    self.assertTrue(any("HAND" in t for t in strings))
+                    self.assertTrue(any("DRAW PILE" in t for t in strings))
+                    self.assertTrue(any("ACTIVE COLOR" in t for t in strings))
+                    # Other players have a count and no actual card faces.
+                    self.assertTrue(any("cards" in t or "UNO!" in t for t in strings))
+        self.assertEqual(self.aa.engine.session(sid)["state"],
+                         self.ab.engine.session(sid)["state"])
+
     def test_uno_native_hidden_hand_page_draw_and_two_station_sync(self):
         sid=self._invite("uno");self._accept(sid)
         tab="game:"+sid
