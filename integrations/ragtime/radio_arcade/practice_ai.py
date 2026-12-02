@@ -85,6 +85,16 @@ def choose(game, state, players, actor, rng=random, difficulty="standard"):
         raise ValueError("invalid AI difficulty")
     key = game.key
     if key == "poker":
+        if state.get("phase") in ("prebet","postbet"):
+            from .games import poker_tournament as t
+            options=t.choices(state)
+            category=game.rank(state["hands"][state["turn"]])[0]
+            owed=max(state["committed"])-state["committed"][state["turn"]]
+            if owed and category==0 and owed>10:
+                return bytes([t.FOLD])
+            if not owed and category>=2 and any(x["action"]==[t.BET10] for x in options):
+                return bytes([t.BET10])
+            return bytes([t.CHECK_CALL])
         return _poker_draw(game,state)
     if key == "open-word-tiles":
         from .word_ai import choose_word

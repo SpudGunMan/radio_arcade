@@ -2959,20 +2959,34 @@ class NativeArcadeTabs:
         if len(selected)>3:selected.clear()
         active=(own is not None and row.get("status")=="active"
                 and not row.get("pending_action") and not row.get("resync_pending")
-                and row.get("current_player")==mine and data["phase"]=="draw")
-        w,h=canvas.width,canvas.height
+                and row.get("current_player")==mine and self._engine().tx_enabled)
+        can_draw=active and data["phase"]=="draw"
+        w,actual_h=canvas.width,canvas.height
+        h=max(actual_h,560)
+        scale=max(0.05,(actual_h-105)/(h-105))
+        def sy(y): return 105+(y-105)*scale
+        def rect(x,y,width,height,**kwargs):
+            canvas.rect(x,sy(y),width,height*scale,**kwargs)
+        def label(x,y,text,**kwargs):
+            canvas.text(x,sy(y),text,**kwargs)
+        def font(size,**kwargs):
+            canvas.font(max(7,round(size*max(0.62,scale))),**kwargs)
         canvas.brush("#0b4b3b");canvas.pen("#c79a50",2)
-        canvas.rect(14,105,w-28,max(80,h-118),radius=32)
-        canvas.text_colour("#f4d38e");canvas.font(11,bold=True)
-        canvas.text(w/2,125,"♠  ♥  THE CARD ROOM  ♦  ♣",anchor="c")
-        canvas.text_colour("#fff4dc");canvas.font(22,bold=True)
-        canvas.text(w/2,154,"FIVE-CARD DRAW",anchor="c")
-        canvas.text_colour("#cde3d2");canvas.font(11)
+        rect(14,105,w-28,max(80,h-118),radius=32)
+        canvas.text_colour("#f4d38e");font(11,bold=True)
+        label(w/2,125,"♠  ♥  THE CARD ROOM  ♦  ♣",anchor="c")
+        canvas.text_colour("#fff4dc");font(22,bold=True)
+        label(w/2,154,"FIVE-CARD DRAW",anchor="c")
+        canvas.text_colour("#cde3d2");font(11)
         status="SHOWDOWN" if data["phase"]=="showdown" else (
             "YOUR DRAW" if row.get("current_player")==mine else
             str(row.get("current_player") or "DRAW ROUND")+" IS DRAWING")
-        canvas.text(w/2,175,status+"  ·  "+str(data["deck_count"])+" IN THE DECK",anchor="c")
         rects=[]
+        if "hand" in data:
+            label(w/2,171,data["phase"].upper()+" · "+data["match_status"],anchor="c")
+            label(w/2,184,data["stack_status"],anchor="c")
+        else:
+            label(w/2,175,status+"  ·  "+str(data["deck_count"])+" IN THE DECK",anchor="c")
         opponents=[(i,hand) for i,hand in enumerate(data["hands"]) if hand["player"]!=mine]
         if opponents:
             seat_w=min(205,(w-50)/len(opponents))
@@ -2981,72 +2995,94 @@ class NativeArcadeTabs:
             for n,(index,hand) in enumerate(opponents):
                 x=left+n*(seat_w+12);y=190
                 canvas.brush("#123f34");canvas.pen("#729b7f",1)
-                canvas.rect(x,y,seat_w,87,radius=11)
-                canvas.text_colour("#fff0d0");canvas.font(12,bold=True)
-                canvas.text(x+seat_w/2,y+16,hand["player"],anchor="c")
+                rect(x,y,seat_w,87,radius=11)
+                canvas.text_colour("#fff0d0");font(12,bold=True)
+                label(x+seat_w/2,y+16,hand["player"],anchor="c")
                 back_w=min(24,(seat_w-22)/max(1,hand["count"]))
                 gap=3;all_w=hand["count"]*back_w+(hand["count"]-1)*gap
                 start=x+(seat_w-all_w)/2
                 for j in range(hand["count"]):
                     bx=start+j*(back_w+gap)
                     canvas.brush("#203d75");canvas.pen("#e3c17d",1)
-                    canvas.rect(bx,y+26,back_w,35,radius=4)
-                    canvas.text_colour("#f5d58f");canvas.font(10,bold=True)
-                    canvas.text(bx+back_w/2,y+43,"✦",anchor="c")
+                    rect(bx,y+26,back_w,35,radius=4)
+                    canvas.text_colour("#f5d58f");font(10,bold=True)
+                    label(bx+back_w/2,y+43,"✦",anchor="c")
                 progress=("DONE" if data["phase"]=="showdown" or index<data["turn_index"]
                           else "AT THE TABLE" if index==data["turn_index"] else "ON DECK")
-                canvas.text_colour("#c6dfd0");canvas.font(9)
-                canvas.text(x+seat_w/2,y+75,progress+"  ·  HAND HIDDEN",anchor="c")
+                canvas.text_colour("#c6dfd0");font(9)
+                label(x+seat_w/2,y+75,progress+"  ·  HAND HIDDEN",anchor="c")
         if own:
-            canvas.text_colour("#ffe2a1");canvas.font(12,bold=True)
-            canvas.text(w/2,300,"YOUR HAND  ·  "+own["hand_name"].upper()+"  ·  TAP UP TO THREE TO DISCARD",anchor="c")
+            canvas.text_colour("#ffe2a1");font(12,bold=True)
+            label(w/2,300,"YOUR HAND  ·  "+own["hand_name"].upper()+("  ·  TAP UP TO THREE TO DISCARD" if data["phase"]=="draw" else ""),anchor="c")
             gap=8;card_w=min(64,(w-58-4*gap)/5);card_h=min(82,max(60,h-390))
             total=5*card_w+4*gap;left=(w-total)/2;y=315
             for i,card in enumerate(own["cards"]):
                 x=left+i*(card_w+gap)
                 canvas.brush("#fff0c8" if i in selected else "#fffaf0")
                 canvas.pen("#ffce65" if i in selected else "#d8cdb6",3 if i in selected else 1)
-                canvas.rect(x,y,card_w,card_h,radius=8)
+                rect(x,y,card_w,card_h,radius=8)
                 color="#c73548" if card["color"]=="red" else "#18212b"
-                canvas.text_colour(color);canvas.font(14,bold=True)
-                canvas.text(x+8,y+18,card["value"])
-                canvas.font(25,bold=True)
-                canvas.text(x+card_w/2,y+card_h/2,card["suit"],anchor="c")
-                canvas.font(14,bold=True)
-                canvas.text(x+card_w-8,y+card_h-9,card["value"],anchor="c")
+                canvas.text_colour(color);font(14,bold=True)
+                label(x+8,y+18,card["value"])
+                font(25,bold=True)
+                label(x+card_w/2,y+card_h/2,card["suit"],anchor="c")
+                font(14,bold=True)
+                label(x+card_w-8,y+card_h-9,card["value"],anchor="c")
                 if i in selected:
-                    canvas.text_colour("#875313");canvas.font(8,bold=True)
-                    canvas.text(x+card_w/2,y+card_h-20,"DISCARD",anchor="c")
-                if active:rects.append((x,y,card_w,card_h,("toggle",i)))
-            canvas.text_colour("#d5e9d9");canvas.font(10)
-            canvas.text(w/2,y+card_h+17,str(len(selected))+" selected · "+str(5-len(selected))+" staying",anchor="c")
-            if active:
+                    canvas.text_colour("#875313");font(8,bold=True)
+                    label(x+card_w/2,y+card_h-20,"DISCARD",anchor="c")
+                if can_draw:rects.append((x,y,card_w,card_h,("toggle",i)))
+            canvas.text_colour("#d5e9d9");font(10)
+            label(w/2,y+card_h+17,str(len(selected))+" selected · "+str(5-len(selected))+" staying",anchor="c")
+            if can_draw:
                 button_y=y+card_h+29;button_h=30;button_gap=10
                 button_w=min(150,(w-48-button_gap)/2)
                 total=2*button_w+button_gap;start=(w-total)/2
                 mask=sum(1<<i for i in selected)
-                def paint_action(x,label,primary):
+                def paint_action(x,caption,primary):
                     canvas.brush(ARCADE["mint"] if primary else "#1b2940")
                     canvas.pen("#c2fff1" if primary else ARCADE["violet"],1)
-                    canvas.rect(x,button_y,button_w,button_h,radius=8)
+                    rect(x,button_y,button_w,button_h,radius=8)
                     canvas.text_colour(ARCADE["surface"] if primary else ARCADE["text"])
-                    canvas.font(12,bold=True)
-                    canvas.text(x+button_w/2,button_y+button_h/2,label,anchor="c")
+                    font(12,bold=True)
+                    label(x+button_w/2,button_y+button_h/2,caption,anchor="c")
                 if selected:
                     paint_action(start,"DRAW "+str(len(selected)),True)
                     rects.append((start,button_y,button_w,button_h,("draw",mask)))
                 paint_action(start+button_w+button_gap,"STAND PAT",False)
                 rects.append((start+button_w+button_gap,button_y,button_w,button_h,("stand",0)))
         else:
-            canvas.text_colour("#d5e9d9");canvas.font(12)
-            canvas.text(w/2,310,"SPECTATING  ·  ALL HANDS FACE-DOWN",anchor="c")
+            canvas.text_colour("#d5e9d9");font(12)
+            label(w/2,310,"SPECTATING  ·  ALL HANDS FACE-DOWN",anchor="c")
+        if data.get("controls"):
+            options=data["controls"]
+            columns=min(len(options),3)
+            width=min(145,(w-44-(columns-1)*6)/columns)
+            rows=(len(options)+columns-1)//columns
+            # Tournament action rows replace draw controls. Setup options sit
+            # below the existing quick-hand actions when height permits.
+            top=h-36-rows*32
+            if "hand" not in data:
+                top=max(top,435)
+            for k,choice in enumerate(options):
+                x=(w-(columns*width+(columns-1)*6))/2+(k%columns)*(width+6)
+                y=top+(k//columns)*32
+                canvas.brush("#e8bb66" if active else "#345649");canvas.pen("#b9a575",1)
+                rect(x,y,width,29,radius=6)
+                canvas.text_colour("#172c26" if active else "#d5e9d9");font(10,bold=True)
+                label(x+width/2,y+14,choice["label"],anchor="c")
+                if active:rects.append((x,y,width,29,("option",choice["action"][0])))
+        if data.get("hand_result"):
+            canvas.text_colour("#ffe7aa");font(11,bold=True)
+            label(w/2,286,data["hand_result"],anchor="c")
         if data["phase"]=="showdown":
-            result=(str(view.get("winner"))+" TAKES THE HAND!" if view.get("winner") else "SPLIT HAND · IT'S A TIE")
-            canvas.text_colour("#ffe7aa");canvas.font(18,bold=True)
-            canvas.text(w/2,h-34,result,anchor="c")
+            result=(str(view.get("winner"))+(" WINS THE MATCH!" if "hand" in data else " TAKES THE HAND!") if view.get("winner") else "SPLIT HAND · IT'S A TIE")
+            canvas.text_colour("#ffe7aa");font(18,bold=True)
+            label(w/2,h-34,result,anchor="c")
         else:
-            canvas.text_colour("#c6dfd0");canvas.font(9)
-            canvas.text(w/2,h-25,"NO BETTING · NO STAKES · JUST BRAGGING RIGHTS",anchor="c")
+            canvas.text_colour("#c6dfd0");font(9)
+            label(w/2,h-25,"PLAY CHIPS ONLY · NO CASH OR PRIZES" if "hand" in data else "QUICK HAND OR TOURNAMENT",anchor="c")
+        rects=[(x,sy(y),width,height*scale,action) for x,y,width,height,action in rects]
         self.hitboxes[tab]=dict(kind="poker",sid=row["id"],revision=row.get("revision"),rects=rects)
 
     def _paint_table_game(self, canvas, row, tab):
@@ -3572,7 +3608,7 @@ class NativeArcadeTabs:
                             self._error("Three discards maximum")
                             return
                         self.plugin.refresh(e.tab)
-                    elif kind=="draw":
+                    elif kind in ("draw","option"):
                         self.poker_discards.pop(e.tab,None)
                         self._perform(self._engine().legal_action,hit["sid"],bytes([value]))
                     elif kind=="stand":

@@ -799,14 +799,21 @@ class ArcadeTUI(App):
                          and session["status"]=="active" and not session["pending_action"]
                          and not session.get("resync_pending")
                          and turn==mine
-                         and (self.settings.transport=="practice" or self.settings.tx_enabled)
-                         and poker["phase"]=="draw")
+                         and (self.settings.transport=="practice" or self.settings.tx_enabled))
+                can_draw=enabled and poker["phase"]=="draw"
                 await board.mount(Static("♠  ♥  THE CARD ROOM  ♦  ♣",classes="poker-eyebrow"))
                 await board.mount(Static("FIVE-CARD DRAW",classes="poker-title"))
                 await board.mount(Static(
                     ("SHOWDOWN" if poker["phase"]=="showdown" else
                      "YOUR DRAW" if turn==mine else f"{turn} IS DRAWING")
                     +f"  ·  {poker['deck_count']} cards in the deck",classes="poker-meta"))
+                if "hand" in poker:
+                    await board.mount(Static(poker["phase"].upper()+" · "+poker["match_status"],classes="poker-meta"))
+                    await board.mount(Static(poker["stack_status"],classes="poker-meta"))
+                    if poker["hand_result"]:await board.mount(Static(poker["hand_result"],classes="poker-result"))
+                if poker.get("controls"):
+                    if "hand" not in poker:await board.mount(Static("Tournament · 100 play chips each",classes="poker-meta"))
+                    await board.mount(Vertical(*(Button(c["label"],id=f"poker-option-{c['action'][0]}",classes="poker-option",disabled=not enabled) for c in poker["controls"])))
                 for i,hand in enumerate(poker["hands"]):
                     if hand["player"]==mine:continue
                     progress=("Draw complete" if poker["phase"]=="showdown" or i<poker["turn_index"]
@@ -819,7 +826,7 @@ class ArcadeTUI(App):
                         Button(card["value"]+card["suit"]+("  ↘" if i in selected else ""),
                                id=f"poker-card-{i}",classes="poker-card"+(" poker-discard" if i in selected else ""),
                                variant="warning" if card["color"]=="red" else "default",
-                               disabled=not enabled)
+                               disabled=not can_draw)
                         for i,card in enumerate(own["cards"])),classes="poker-cards"))
                     await board.mount(Static(
                         f"{len(selected)} selected · {5-len(selected)} staying in your hand",
@@ -827,9 +834,9 @@ class ArcadeTUI(App):
                     await board.mount(Horizontal(
                         Button(f"Draw {len(selected)} card"+("s" if len(selected)!=1 else ""),
                                id="poker-draw",variant="success",
-                               disabled=not enabled or not selected),
+                               disabled=not can_draw or not selected),
                         Button("Stand pat ✓",id="poker-stand",
-                               disabled=not enabled),
+                               disabled=not can_draw),
                         classes="poker-actions"))
                 else:
                     await board.mount(Static("You're watching this hand. Every player's cards stay face-down.",classes="poker-meta"))
@@ -842,7 +849,7 @@ class ArcadeTUI(App):
                             [card["card_id"] for card in own["cards"]])
                         await board.mount(Static("Your hand: "+rank,classes="poker-meta"))
                 else:
-                    await board.mount(Static("No betting, no stakes. Just cards and bragging rights.",classes="poker-meta"))
+                    await board.mount(Static("Play chips only · no cash or prizes" if "hand" in poker else "Quick hand · or choose a tournament above",classes="poker-meta"))
             elif state["kind"] == "world-conquest":
                 await self._show_world_conquest_board(board,session,state,sid)
             elif state["kind"] == "grid":
@@ -1719,6 +1726,13 @@ class ArcadeTUI(App):
             # As in every other frontend, selection and drafting are local.
             # Only the actual action passes through the normal game queue.
             self._run_action(partial(self.engine.legal_action,sid,action))
+
+    @on(Button.Pressed, ".poker-option")
+    def _poker_option(self,event):
+        if not self.engine or not self.selected_id:return
+        code=int(event.button.id.rsplit("-",1)[1])
+        self._poker_discards.pop(self.selected_id,None)
+        self._run_action(partial(self.engine.legal_action,self.selected_id,bytes([code])))
 
     @on(Button.Pressed, ".poker-card")
     async def _poker_toggle(self,event):

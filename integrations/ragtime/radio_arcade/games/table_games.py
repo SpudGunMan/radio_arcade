@@ -184,6 +184,12 @@ class PokerGame(TableGame):
         self.roster(players); deck=deck_order(players,52,"poker-v1")
         n=len(players)
         return dict(n=n,turn=0,hands=[deck[i*5:i*5+5] for i in range(n)],deck=deck[n*5:],discard=[],finished=False,winner=-1)
+    def new_session_deal(self,players,seed):
+        state=self.new_state(players)
+        deck=deck_order(players,52,f"poker-v1-{seed}")
+        n=len(players)
+        state.update(hands=[deck[i*5:i*5+5] for i in range(n)],deck=deck[n*5:])
+        return state
     HAND_NAMES=("High card","One pair","Two pair","Three of a kind","Straight",
                 "Flush","Full house","Four of a kind","Straight flush")
     @classmethod
@@ -195,7 +201,12 @@ class PokerGame(TableGame):
             s["winner"]=ranks.index(max(ranks)) if ranks.count(max(ranks))==1 else -1
         return s
     def apply_action(self,state,players,actor,a):
+        from . import poker_tournament as tournament
+        if "limit" in state:
+            return tournament.apply(self,state,players,actor,a)
         self.check(state,players,actor)
+        if len(a)==1 and a[0] in tournament.LIMITS:
+            return tournament.initial(self,state,players,tournament.LIMITS[a[0]])
         if len(a)!=1 or a[0]>=32 or a[0].bit_count()>3: raise ValueError("discard at most three cards")
         s=deepcopy(state); h=s["hands"][s["turn"]]
         for i in range(5):
@@ -204,12 +215,24 @@ class PokerGame(TableGame):
         s["finished"]=s["turn"]==s["n"]
         return self.result(s)
     def encode_state(self,s):
+        if "limit" in s:
+            from . import poker_tournament
+            return poker_tournament.encode(s)
         return bytes([s["n"],s["turn"],len(s["discard"]),*(c for h in s["hands"] for c in h),*s["discard"],*s["deck"]])
     def decode_state(self,b):
+        if b and b[0]==0xA2:
+            from . import poker_tournament
+            return poker_tournament.decode(b)
         if len(b)!=55 or not 2<=b[0]<=4 or b[1]>b[0] or b[2]>3*b[1] or sorted(b[3:])!=list(range(52)): raise ValueError("invalid poker state")
         n,t,d=b[:3]; end=3+5*n
         return self.result(dict(n=n,turn=t,hands=[list(b[3+i*5:8+i*5]) for i in range(n)],discard=list(b[end:end+d]),deck=list(b[end+d:]),finished=t==n,winner=-1))
     def describe_action(self,a):
+        from . import poker_tournament as tournament
+        if len(a)==1:
+            if a[0] in tournament.LIMITS:
+                return "start "+(str(tournament.LIMITS[a[0]])+"-hand match" if tournament.LIMITS[a[0]] else "unlimited match")
+            label=tournament.describe(a[0])
+            if label: return label
         if len(a)!=1 or a[0]>=32 or a[0].bit_count()>3: raise ValueError("invalid draw")
         return "stand pat" if not a[0] else "replace "+", ".join(str(i+1) for i in range(5) if a[0]&(1<<i))
     def view_model(self,s,players):
@@ -232,9 +255,24 @@ class PokerGame(TableGame):
         choices=[] if s["finished"] else [
             dict(label=self.describe_action(bytes([mask])),action=[mask])
             for mask in range(32) if mask.bit_count()<=3]
-        return self.view(
-            s,players,self.name,lines,choices,
-            poker=dict(hands=hands,deck_count=len(s["deck"]),
-                       discard_count=len(s["discard"]),
-                       phase="showdown" if s["finished"] else "draw",
-                       turn_index=s["turn"],max_discards=3))
+        data=dict(hands=hands,deck_count=len(s["deck"]),discard_count=len(s["discard"]),
+                  phase="showdown" if s["finished"] else "draw",
+                  turn_index=s["turn"],max_discards=3)
+        from . import poker_tournament as tournament
+        if "limit" in s:
+            data.update(phase=s["phase"],hand=s["hand"],limit=s["limit"],pot=s["pot"],
+                        stacks=s["stacks"],last_pot=s["last_pot"],
+                        last_winner=players[s["last_winner"]] if s["last_winner"]>=0 else None,
+                        folded=bool(s["folded"]))
+            data["match_status"]=f"Hand {s['hand']} / {s['limit'] or '∞'} · Pot {s['pot']} chips"
+            data["stack_status"]=" · ".join(f"{p}: {chips} chips" for p,chips in zip(players,s["stacks"]))
+            data["hand_result"]=(f"{data['last_winner']} wins {s['last_pot']} chips"
+                                 if data["last_winner"] else f"Split pot · {s['last_pot']} chips") if s["last_pot"] else ""
+            data["controls"]=tournament.choices(s)
+            if s["phase"]!="draw": choices=data["controls"]
+            lines=[data["match_status"],data["stack_status"],data["hand_result"]]
+        elif s["n"]==2 and s["turn"]==0 and not s["finished"]:
+            data["controls"]=[dict(label=label,action=[code]) for code,label in
+                              ((32,"5 hands"),(33,"10 hands"),(34,"Unlimited"))]
+            choices+=data["controls"]
+        return self.view(s,players,self.name,lines,choices,poker=data)

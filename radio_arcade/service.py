@@ -1170,6 +1170,10 @@ class ArcadeService:
             players = tuple(row["players"])
             state = (game.new_seeded_state(players, int(sid, 16))
                      if callable(getattr(game, "new_seeded_state", None)) else game.new_state(players))
+            # Poker's public session-specific deal is encoded in the existing
+            # v1 card snapshot. Unlike seeded-world games, v1 has no seed field.
+            if game.key == "poker":
+                state = game.new_session_deal(players, int(sid, 16))
             encoded_state = game.encode_state(state)
             snapshot = encode_roster_state(players, encoded_state)
             if row.get("hosted"):

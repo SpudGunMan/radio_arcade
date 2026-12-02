@@ -12,7 +12,7 @@ GUIDES = {
     ],
     "dots-and-boxes": ["Select a dashed edge. Complete a box to score and take another turn.", "Claim the most boxes to win."],
     "uno": ["Match the discard color or rank, or play a wild and choose a color.", "This simplified open-hand edition uses 56 cards; drawing ends your turn."],
-    "poker": ["Your five cards are face-up only on your station. Opponents appear as card backs; the shared radio state still carries ordinary readable card values.", "Select up to three cards to discard, then Draw. Choose Stand pat to keep all five. Each player gets one draw; the best five-card hand wins. No betting or stakes."],
+    "poker": ["Your cards are face-up; opponents are face-down. Radio state remains public.", "At a two-player table choose 5 hands, 10 hands, or Unlimited. Both players get 100 play chips; each hand antes 5. Check, bet, raise, call, or fold before and after the draw.", "Select up to three discards or stand pat. The match ends at the hand limit or when a player runs out of chips after a hand. Quick single-hand play remains available. No money or prizes."],
     "tic-tac-toe": ["Choose an empty square to place your mark.", "Make three in a row horizontally, vertically or diagonally to win. A full board without a winner is a draw."],
     "nim": ["Choose one pile and remove one or more stones from it.", "Take the last remaining stone to win. Plan ahead so your opponent must leave you a winning move."],
     "connect-four": ["Choose a column to drop a disc into the lowest empty space.", "Connect four discs horizontally, vertically or diagonally. A full board without a winning line is a draw."],

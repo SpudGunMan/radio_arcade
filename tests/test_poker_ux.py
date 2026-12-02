@@ -137,6 +137,18 @@ const draw=tree.find(x=>x.className==='button poker-draw');
 if(!draw||draw.disabled||draw.textContent!=='Draw 2 cards ↗')throw Error('discard selection UI failed');
 await draw.events.click();
 if(sent.length!==1||sent[0][0]!==3)throw Error('discard mask not submitted as plain action byte');
+
+view.poker.phase="prebet";
+Object.assign(view.poker,{hand:1,limit:5,match_status:"Hand 1 / 5 · Pot 10 chips",
+  stack_status:"AG7SU: 95 chips · K7ABC: 95 chips",
+  controls:[{label:"Check",action:[48]},{label:"Bet 10",action:[51]}]});
+const tour=node('div');renderPoker(session,view,tour);
+const tourNodes=all(tour);
+const bet=tourNodes.find(x=>x.tag==='button'&&x.textContent==='Bet 10');
+if(!bet||bet.disabled)throw Error('bet control missing');
+if(tourNodes.some(x=>x.tag==='button'&&x.textContent==='Stand pat ✓'))throw Error('draw controls shown during betting');
+await bet.events.click();
+if(sent.length!==2||sent[1][0]!==51)throw Error('bet not sent as one-byte action');
 console.log('web poker local-hand test passed');
 })();
 """
@@ -178,6 +190,32 @@ class PokerDesktopTests(unittest.TestCase):
         draw.click();app.processEvents()
         self.assertEqual(sent,[bytes((0b00101,))])
         root.close()
+
+    def test_desktop_tournament_setup_and_bet_buttons(self):
+        os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
+        from types import SimpleNamespace
+        from PySide6.QtWidgets import QApplication,QWidget,QVBoxLayout,QPushButton,QLabel
+        from radio_arcade.desktop import ArcadeWindow
+        app=QApplication.instance() or QApplication([])
+        game=PokerGame();players=("AG7SU","K7ABC")
+        state=game.new_state(players)
+        session=dict(id="poker-match",players=list(players),status="active",
+                     current_player="AG7SU",pending_action=None,resync_pending=False)
+        def render(state):
+            root=QWidget();layout=QVBoxLayout(root);sent=[]
+            stub=SimpleNamespace(settings=SimpleNamespace(callsign="AG7SU",observer_mode=False,transport="practice",tx_enabled=True),
+                                 board_layout=layout,_poker_discards={},_submit_action=sent.append)
+            ArcadeWindow._render_poker(stub,session,game.view_model(state,players))
+            root.show();app.processEvents()
+            return root,sent
+        root,sent=render(state)
+        next(b for b in root.findChildren(QPushButton) if b.text()=="5 hands").click()
+        self.assertEqual(sent,[bytes([32])]);root.close()
+        state=game.apply_action(state,players,players[0],sent[0])
+        root,sent=render(state)
+        self.assertTrue(any("95 chips" in x.text() for x in root.findChildren(QLabel)))
+        next(b for b in root.findChildren(QPushButton) if b.text()=="Bet 10").click()
+        self.assertEqual(sent,[bytes([51])]);root.close()
 
 
 if __name__ == "__main__":

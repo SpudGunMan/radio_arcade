@@ -240,6 +240,31 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(self.ab.engine.session(sid)["revision"],3)
         self.assertFalse(self.a.errors)
 
+    def test_poker_tournament_native_bets_and_two_station_convergence(self):
+        sid=self._invite("poker");self._accept(sid);tab="game:"+sid
+        def click(fake,arcade,action,width=700,height=560):
+            fake.paint(tab,width=width,height=height)
+            rect=next(r for r in arcade.tabs.hitboxes[tab]["rects"] if r[4]==action)
+            x,y,w,h,_=rect
+            self.assertTrue(0<=x<x+w<=width and 0<=y<y+h<=height)
+            fake.pointer(tab,"down",x+w/2,y+h/2)
+            fake.pointer(tab,"up",x+w/2,y+h/2)
+            pump(self.a,self.b)
+            self.assertEqual(self.aa.engine.session(sid)["state"],self.ab.engine.session(sid)["state"])
+        click(self.a,self.aa,("option",32),width=360,height=360)
+        self.assertEqual(len(self.aa.engine.session(sid)["state"]),77)
+        click(self.a,self.aa,("option",51),width=360,height=360)
+        click(self.b,self.ab,("option",48),width=360,height=360)
+        click(self.a,self.aa,("stand",0))
+        click(self.b,self.ab,("stand",0))
+        click(self.a,self.aa,("option",48))
+        click(self.b,self.ab,("option",48))
+        poker=self.aa.engine.session(sid)["view"]["poker"]
+        self.assertEqual(poker["phase"],"between")
+        self.assertEqual(sum(poker["stacks"]),200)
+        click(self.a,self.aa,("option",54))
+        self.assertEqual(self.aa.engine.session(sid)["view"]["poker"]["hand"],2)
+
     def test_poker_native_table_hides_opponents_but_keeps_plain_protocol_cards(self):
         sid=self._invite("poker")
         self._accept(sid)

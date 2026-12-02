@@ -2480,6 +2480,22 @@ function renderPoker(session,view,block){
   status.append(node("span","",data.phase==="showdown"?"SHOWDOWN":session.current_player===me?"YOUR DRAW":"DRAWING ROUND"),
     node("span","","♧ "+data.deck_count+" in the deck"));
   table.append(status);
+  if(data.hand!==undefined){
+    status.children[0].textContent=data.phase.toUpperCase()+" · "+data.match_status;
+    table.append(node("p","poker-hand-heading",data.stack_status));
+    if(data.hand_result)table.append(node("p","poker-result",data.hand_result));
+  }
+  if(data.controls?.length){
+    if(data.hand===undefined)table.append(node("p","poker-hand-hint","Tournament · 100 play chips each · choose a match length, or play a quick hand"));
+    const controlBar=node("div","poker-actions");
+    for(const choice of data.controls){
+      const button=node("button","button poker-draw",choice.label);
+      button.disabled=!(own&&canAct(session));
+      button.addEventListener("click",()=>submitAction(choice.action));
+      controlBar.append(button);
+    }
+    table.append(controlBar);
+  }
   const opponents=node("div","poker-opponents");
   for(const [i,hand] of data.hands.entries()){
     if(hand.player===me)continue;
@@ -2495,7 +2511,7 @@ function renderPoker(session,view,block){
   if(own){
     const ownPanel=node("section","poker-own-hand");
     ownPanel.append(node("div","poker-hand-heading","YOUR HAND  ·  "+own.hand_name.toUpperCase()),
-      node("p","poker-hand-hint","Tap up to three cards to mark them for the discard."));
+      node("p","poker-hand-hint",data.phase==="draw"?"Tap up to three cards to mark them for the discard.":"Your cards are face-up only on this screen."));
     const cards=node("div","poker-cards");
     own.cards.forEach((card,index)=>{
       const button=node("button","poker-card"+(card.color==="red"?" is-red":"")+(selected.has(index)?" is-discard":""));
@@ -2517,7 +2533,7 @@ function renderPoker(session,view,block){
     });
     ownPanel.append(cards);
     const count=selected.size;
-    ownPanel.append(node("p","poker-selection",count+" selected · "+(5-count)+" staying in your hand"));
+    if(data.phase==="draw")ownPanel.append(node("p","poker-selection",count+" selected · "+(5-count)+" staying in your hand"));
     const actions=node("div","poker-actions");
     const draw=node("button","button poker-draw",count?"Draw "+count+" card"+(count===1?"":"s")+" ↗":"Choose cards to draw");
     draw.type="button";draw.disabled=!allowed||count===0;
@@ -2536,18 +2552,18 @@ function renderPoker(session,view,block){
       const result=await submitAction([0]);
       if(!result){state.pokerDiscards.set(session.id,new Set());renderGame(session);}
     });
-    actions.append(draw,stand);ownPanel.append(actions);
+    actions.append(draw,stand);if(data.phase==="draw")ownPanel.append(actions);
     table.append(ownPanel);
   }else{
     table.append(node("p","poker-observer-note","You're watching this hand. All player cards remain face-down on this screen."));
   }
   if(data.phase==="showdown"){
     const result=node("div","poker-result"+(view.winner?" is-winner":""));
-    result.append(node("strong","",view.winner?"🏆 "+view.winner+" takes the hand!":"🤝 A split pot — it's a tie."));
+    result.append(node("strong","",view.winner?"🏆 "+view.winner+(data.hand!==undefined?" wins the match!":" takes the hand!"):"🤝 It's a tie."));
     if(own)result.append(node("span","","Your cards stay visible; opponents stay face-down."));
     table.append(result);
   }else{
-    table.append(node("p","poker-footnote","Friendly table · no betting, no stakes · just bragging rights."));
+    table.append(node("p","poker-footnote",data.hand!==undefined?"Play chips only · no cash or prizes":"Quick hand · or choose a tournament above"));
   }
   block.append(table);
 }

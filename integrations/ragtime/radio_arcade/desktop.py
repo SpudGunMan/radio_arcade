@@ -3218,6 +3218,22 @@ class ArcadeWindow(QMainWindow):
         meta=QLabel(f"{status}     ·     {poker['deck_count']} IN THE DECK")
         meta.setObjectName("pokerMuted");meta.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(meta)
 
+        if "hand" in poker:
+            meta.setText(poker["phase"].upper()+" · "+poker["match_status"])
+            chips=QLabel(poker["stack_status"]);chips.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            chips.setStyleSheet("color:#ffe08a;font-weight:800;");box.addWidget(chips)
+            if poker["hand_result"]:
+                result=QLabel(poker["hand_result"]);result.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(result)
+        if poker.get("controls"):
+            bar=QGridLayout()
+            if "hand" not in poker:
+                box.addWidget(QLabel("Tournament · 100 play chips each · choose a match length, or play a quick hand"))
+            for index,choice in enumerate(poker["controls"]):
+                button=QPushButton(choice["label"]);button.setObjectName("pokerSecondary")
+                button.setEnabled(enabled)
+                button.clicked.connect(lambda checked=False, action=bytes(choice["action"]):self._submit_action(action))
+                bar.addWidget(button,index//3,index%3)
+            box.addLayout(bar)
         seats=QHBoxLayout();seats.setSpacing(14)
         for i,hand in enumerate(poker["hands"]):
             if hand["player"]==mine:
@@ -3279,19 +3295,23 @@ class ArcadeWindow(QMainWindow):
                 self._poker_discards.pop(sid,None)
                 self._submit_action(bytes([0]))
             stand.clicked.connect(stand_pat)
-            actions.addWidget(draw_button);actions.addWidget(stand);box.addLayout(actions)
+            actions.addWidget(draw_button);actions.addWidget(stand)
+            if poker["phase"]=="draw":box.addLayout(actions)
+            else:
+                draw_button.hide();stand.hide();instruction.hide()
+                own_label.setText("YOUR HAND · "+own["hand_name"].upper())
         else:
             note=QLabel("Your seat is not in this hand. All cards remain face-down.")
             note.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(note)
         if poker["phase"]=="showdown":
-            result=QLabel(("🏆  "+str(view.get("winner"))+" WINS!" if view.get("winner") else "🤝  IT'S A TIE"))
+            result=QLabel(("🏆  "+str(view.get("winner"))+(" WINS THE MATCH!" if "hand" in poker else " WINS!") if view.get("winner") else "🤝  IT'S A TIE"))
             result.setStyleSheet("font-size:20px;font-weight:900;color:#ffe08a;")
             result.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(result)
             if own:
                 box.addWidget(QLabel("Your hand: "+self.engine.registry.by_id(16).hand_name(
                     [card["card_id"] for card in own["cards"]])))
         else:
-            footer=QLabel("One draw each · no betting, no stakes · best hand takes the bragging rights.")
+            footer=QLabel("Play chips only · no cash or prizes" if "hand" in poker else "Quick hand · or choose a tournament above")
             footer.setObjectName("pokerMuted");footer.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(footer)
         self.board_layout.addWidget(table)
 
