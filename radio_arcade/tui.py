@@ -35,6 +35,26 @@ WORD_PREMIUM_STYLES = {
 }
 
 
+def dots_ascii_board(view: dict) -> Text:
+    """A clean terminal board: four dot rows, gray/claimed line segments only."""
+    points={(cell["row"],cell["col"]):cell for cell in view.get("cells", [])}
+    palette=("#667786","#22deb1","#ffb85c","#c4a5ff","#71b9ff")
+    rows=[]
+    for r in range(7):
+        line=Text()
+        for c in range(7):
+            if r%2==0 and c%2==0:
+                line.append("●",style="bold #e0e9f3")
+            elif (r+c)%2==1:
+                cell=points.get((r,c),{})
+                owner=int(cell.get("owner") or 0)
+                line.append("───" if r%2==0 else "│",style=palette[owner])
+            else:
+                line.append("   ")
+        rows.append(line)
+    return Text("\n").join(rows)
+
+
 def word_preview(view: dict, start: str, direction: str, word: str) -> tuple[dict[int, str], str]:
     """Preview glyphs only; the game still validates the actual submitted move."""
     match = re.fullmatch(r"([A-Oa-o])(1[0-5]|[1-9])", start.strip())
@@ -814,7 +834,29 @@ class ArcadeTUI(App):
         controls.display = bool(state and state.get("kind") == "word-tiles")
         await board.remove_children()
         if state:
-            if state["kind"] == "table-game" and session.get("game_id") == 15:
+            if state["kind"] == "table-game" and session.get("game_id") == 14:
+                enabled=(not self.settings.observer_mode and session["status"]=="active"
+                         and session["current_player"]==self.settings.callsign
+                         and not session.get("pending_action") and not session.get("resync_pending")
+                         and (self.settings.transport=="practice" or self.settings.tx_enabled))
+                await board.mount(Static(dots_ascii_board(state),classes="dots-board"))
+                available=[c for c in state.get("cells",[]) if c.get("action")]
+                choices=[]
+                for cell in available:
+                    r,c=cell["row"],cell["col"]
+                    label=("Row %d, dots %d–%d" % (r//2+1,(c+1)//2,(c+3)//2)
+                           if r%2==0 else
+                           "Column %d, dots %d–%d" % (c//2+1,(r+1)//2,(r+3)//2))
+                    choices.append((label,cell["action"][0]))
+                await board.mount(Static("Gray = free · colors = drawn · finish a box for another turn",
+                                         classes="muted"))
+                if choices:
+                    await board.mount(Horizontal(
+                        Select(choices,allow_blank=False,value=choices[0][1],
+                               id="dots-edge",disabled=not enabled),
+                        Button("Draw selected line",id="dots-draw",disabled=not enabled),
+                        classes="dots-controls"))
+            elif state["kind"] == "table-game" and session.get("game_id") == 15:
                 uno=state["uno"]
                 me=self.settings.callsign
                 own=next((hand for hand in uno["hands"] if hand["player"]==me),None)
@@ -931,8 +973,8 @@ class ArcadeTUI(App):
                         classes="poker-result"))
                     if own:
                         await board.mount(Static("Your hand: "+own["hand_name"],classes="poker-meta"))
-                else:
-                    await board.mount(Static("Play chips only · no cash or prizes" if "hand" in poker else "Quick hand · or choose a tournament above",classes="poker-meta"))
+                elif "hand" not in poker:
+                    await board.mount(Static("Quick hand · or choose a tournament above",classes="poker-meta"))
             elif state["kind"] == "world-conquest":
                 await self._show_world_conquest_board(board,session,state,sid)
             elif state["kind"] == "grid":
@@ -1991,6 +2033,23 @@ class ArcadeTUI(App):
                 self._run_action(partial(self.engine.legal_action, self.selected_id, action))
         except ValueError as exc:
             self.notify(str(exc), severity="error")
+
+    @on(Button.Pressed,"#dots-draw")
+    def _dots_draw(self):
+        if not self.engine or not self.selected_id:return
+        session=self.engine.session(self.selected_id)
+        if (session.get("game_id")!=14 or session.get("status")!="active"
+                or session.get("current_player")!=self.settings.callsign
+                or session.get("pending_action") or session.get("resync_pending")
+                or self.settings.observer_mode
+                or (self.settings.transport!="practice" and not self.settings.tx_enabled)):
+            return
+        try:choice=int(self.query_one("#dots-edge",Select).value)
+        except (TypeError,ValueError):return
+        legal={cell["action"][0] for cell in (session.get("view") or {}).get("cells",[])
+               if cell.get("action")}
+        if choice in legal:
+            self._run_action(partial(self.engine.legal_action,self.selected_id,bytes([choice])))
 
     @on(Button.Pressed, "#plugin-submit")
     def _plugin_submit(self):

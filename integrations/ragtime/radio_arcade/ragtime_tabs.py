@@ -427,6 +427,7 @@ class NativeArcadeTabs:
         self.panels = {}
         self._gossip_tick_timer = None
         self.selected_move_revisions = {}
+        self.dots_selected = {}
         # Unread chat is keyed by session, so it survives closing/reopening a
         # native tab. Opening the Chat panel clears that session's count.
         self.unread_chat = {}
@@ -749,6 +750,7 @@ class NativeArcadeTabs:
             self.home_session_hitboxes = []
         self.panels.pop(tab, None)
         self.selected_move_revisions.pop(tab, None)
+        self.dots_selected.pop(tab, None)
         self.nim_pile.pop(tab, None)
         self.nim_amount.pop(tab, None)
         self.hex_source.pop(tab, None)
@@ -1674,6 +1676,29 @@ class NativeArcadeTabs:
             ),
         ]
         view = row.get("view") or {}
+        if info.key == "dots-and-boxes" and state == "active":
+            # Native keyboard fallback to the canvas. Only the 24 lines are
+            # selectable; dots and box interiors are purely decorative.
+            available = [cell for cell in view.get("cells", []) if cell.get("action")]
+            options = []
+            for cell in available:
+                r,c=cell["row"],cell["col"]
+                if r%2==0:
+                    label="Row %d · columns %d–%d"%(r//2+1,(c+1)//2,(c+3)//2)
+                else:
+                    label="Column %d · rows %d–%d"%(c//2+1,(r+1)//2,(r+3)//2)
+                options.append(ui.option(cell["action"][0],label))
+            choices={cell["action"][0] for cell in available}
+            selected=self.dots_selected.get(tab)
+            if selected not in choices:
+                selected=available[0]["action"][0] if available else None
+                self.dots_selected[tab]=selected
+            if options:
+                bottom.append(ui.choice("dots-edge",options,value=selected,
+                                       enabled=bool(can_play),
+                                       tip="Keyboard alternative to selecting a gray line on the dots board"))
+            bottom.append(ui.button("dots-draw","Draw selected line",
+                                    enabled=bool(can_play and selected is not None)))
         if info.key == "nim" and state == "active":
             piles = view.get("piles", [])
             selected = self.nim_pile.get(tab)
@@ -1970,6 +1995,20 @@ class NativeArcadeTabs:
         elif control == "resend":
             if row.get("pending_action"):
                 self._perform(self._engine().resend_pending_action, sid)
+        elif control == "dots-edge":
+            if row.get("game_id")==14:
+                try: edge=int(value)
+                except (TypeError,ValueError): return
+                self.dots_selected[tab]=edge
+        elif control == "dots-draw":
+            if row.get("game_id")==14 and tab not in self.replays:
+                edge=self.dots_selected.get(tab)
+                available={cell["action"][0] for cell in (row.get("view") or {}).get("cells",[])
+                           if cell.get("action")}
+                if (edge in available and row["status"]=="active"
+                        and row.get("current_player")==self.plugin.call
+                        and not row.get("pending_action") and not row.get("resync_pending")):
+                    self._perform(self._engine().legal_action,sid,bytes([edge]))
         elif control == "nim-amount":
             piles = (row.get("view") or {}).get("piles", [])
             pile = self.nim_pile.get(tab)
@@ -3599,13 +3638,60 @@ class NativeArcadeTabs:
             result=(str(view.get("winner"))+(" WINS THE MATCH!" if "hand" in data else " TAKES THE HAND!") if view.get("winner") else "SPLIT HAND · IT'S A TIE")
             canvas.text_colour("#ffe7aa");font(18,bold=True)
             label(w/2,h-34,result,anchor="c")
-        else:
+        elif "hand" not in data:
             canvas.text_colour("#c6dfd0");font(9)
-            label(w/2,h-25,"PLAY CHIPS ONLY · NO CASH OR PRIZES" if "hand" in data else "QUICK HAND OR TOURNAMENT",anchor="c")
+            label(w/2,h-25,"QUICK HAND OR TOURNAMENT",anchor="c")
         rects=[(x,sy(y),width,height*scale,action) for x,y,width,height,action in rects]
         self.hitboxes[tab]=dict(kind="poker",sid=row["id"],revision=row.get("revision"),rects=rects)
 
+    def _paint_dots(self,canvas,row,tab):
+        """Only dots and thin lines, with unclaimed edges gray until drawn."""
+        view=row.get("view") or {}
+        w,h=canvas.width,canvas.height
+        step=max(22,min(85,(w-76)/3,(h-195)/3))
+        ox=(w-3*step)/2
+        oy=max(160,(h-3*step)/2+35)
+        palette=("#667786",ARCADE["mint"],ARCADE["amber"],ARCADE["violet"],"#71b9ff")
+        available=(row["status"]=="active" and row.get("current_player")==self.plugin.call
+                   and not row.get("pending_action") and not row.get("resync_pending")
+                   and tab not in self.replays and not self._engine().observer_mode
+                   and self._engine().tx_enabled)
+        rects=[]
+        for c in view.get("cells",[]):
+            r,co=c["row"],c["col"]
+            if (r+co)%2!=1:continue
+            horizontal=r%2==0
+            owner=int(c.get("owner") or 0)
+            color=palette[owner]
+            canvas.pen(color, 5 if owner else 2.8,cap="round")
+            if horizontal:
+                x=ox+(co//2)*step
+                y=oy+(r//2)*step
+                canvas.line(x+8,y,x+step-8,y)
+                rect=(x+6,y-13,step-12,26,c.get("action"))
+            else:
+                x=ox+(co//2)*step
+                y=oy+(r//2)*step
+                canvas.line(x,y+8,x,y+step-8)
+                rect=(x-13,y+6,26,step-12,c.get("action"))
+            if available and c.get("action") is not None:
+                rects.append(rect)
+        canvas.pen(None);canvas.brush("#e0e9f3")
+        for r in range(4):
+            for c in range(4):
+                canvas.circle(ox+c*step,oy+r*step,6)
+        for i,line in enumerate(view.get("lines",[])[:4]):
+            canvas.font(11,bold=False);canvas.text_colour(ARCADE["text"])
+            canvas.text(23,136+i*14,_arcade_fit(line,max(70,w-48),11))
+        _arcade_eyebrow(canvas,24,h-24,
+            "DRAW A GRAY LINE · CLOSE A BOX TO SCORE" if available else
+            "GRAY = AVAILABLE · COLORS = DRAWN",width=w-48)
+        self.hitboxes[tab]=dict(kind="table-game",sid=row["id"],
+                                revision=row.get("revision"),rects=rects)
+
     def _paint_table_game(self, canvas, row, tab):
+        if row.get("game_id")==14:
+            return self._paint_dots(canvas,row,tab)
         if row.get("game_id")==15:
             return self._paint_uno(canvas,row,tab)
         if row.get("game_id")==16:

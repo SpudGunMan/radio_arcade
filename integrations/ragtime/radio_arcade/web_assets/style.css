@@ -1228,3 +1228,34 @@ body { min-width: 320px; min-height: 100svh; overflow-x: hidden; font-size: 14px
   .arena-panel.board-first .arena-body{min-height:100px}
 }
 @media(prefers-reduced-motion:reduce){.live-pulse::after{animation:none}}
+
+/* Dots and Boxes: geometry, not a 7x7 grid of card-shaped buttons. */
+.dots-board{--dots-node:24px;--dots-link:clamp(37px,8vw,68px);
+  display:grid;grid-template-columns:repeat(3,var(--dots-node) var(--dots-link)) var(--dots-node);
+  grid-template-rows:repeat(3,var(--dots-node) var(--dots-link)) var(--dots-node);
+  gap:0;justify-content:center;align-content:center;width:max-content;max-width:100%;
+  margin:clamp(14px,3.5vh,36px) auto 6px;padding:16px;border-radius:20px;
+  background:radial-gradient(ellipse at 50% 50%,rgba(33,61,79,.35),transparent 80%)}
+.dots-point{position:relative;display:grid;place-items:center;z-index:3;pointer-events:none}
+.dots-point::after{content:"";display:block;width:10px;height:10px;border-radius:100%;
+  background:#e0e9f3;box-shadow:0 0 0 2px #0e2737,0 1px 4px #000a}
+.dots-edge{display:block;position:relative;z-index:2;background:transparent;border:0;border-radius:0;
+  padding:0;margin:0;appearance:none;cursor:pointer;opacity:1;min-width:0;min-height:0}
+.dots-edge::before{content:"";position:absolute;inset:auto;border-radius:99px;
+  background:#667786;box-shadow:none;transition:background .14s,box-shadow .14s,transform .14s}
+.dots-edge.dots-horizontal::before{height:3px;left:0;right:0;top:calc(50% - 1.5px)}
+.dots-edge.dots-vertical::before{width:3px;top:0;bottom:0;left:calc(50% - 1.5px)}
+.dots-edge.dots-owner-1::before{background:#22deb1;box-shadow:0 0 5px #22deb140}
+.dots-edge.dots-owner-2::before{background:#ffb85c;box-shadow:0 0 5px #ffb85c40}
+.dots-edge.dots-owner-3::before{background:#c4a5ff;box-shadow:0 0 5px #c4a5ff40}
+.dots-edge.dots-owner-4::before{background:#71b9ff;box-shadow:0 0 5px #71b9ff40}
+.dots-edge[class*="dots-owner-"]:not(.dots-owner-0){cursor:default}
+.dots-edge:disabled{opacity:1;cursor:default}
+.dots-edge.dots-owner-0:enabled:hover::before,
+.dots-edge.dots-owner-0:enabled:focus-visible::before{background:#d8f9ec;box-shadow:0 0 10px #66ecd6;
+  transform:scale(1.07)}
+.dots-edge:focus-visible{outline:2px solid #d8f9ec;outline-offset:3px;border-radius:6px}
+.dots-help{text-align:center;margin:6px auto 12px;color:#afc4d0;font-size:12px;line-height:1.5;
+  max-width:370px}
+@media(max-width:450px){.dots-board{--dots-node:21px;--dots-link:clamp(34px,14vw,56px);padding:9px}}
+@media(prefers-reduced-motion:reduce){.dots-edge::before{transition:none}}

@@ -34,6 +34,57 @@ class FeedbackTests(unittest.TestCase):
 
 @unittest.skipUnless(importlib.util.find_spec("PySide6"), "install the desktop extra")
 class TableUX(unittest.TestCase):
+    def test_dots_board_has_only_points_and_lines_in_desktop(self):
+        os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
+        from PySide6.QtWidgets import QApplication,QWidget,QPushButton,QLabel
+        from radio_arcade.desktop import ArcadeWindow
+        from radio_arcade.practice import PracticeService
+        from radio_arcade.settings import Settings
+        app=QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as folder,patch.dict(os.environ,{"RADIO_ARCADE_HOME":folder}):
+            engine=PracticeService("AG7SU")
+            window=ArcadeWindow(Settings(callsign="AG7SU",transport="practice"))
+            window.resize(1100,820)
+            window.show();window._service_ready(engine)
+            try:
+                sid=engine.create_game("dots-and-boxes")
+                window.selected_id=sid
+                window._board_signature=None
+                window._show_session(sid)
+                app.processEvents()
+                board=window.board_scroll.findChild(QWidget,"dotsBoard")
+                self.assertIsNotNone(board)
+                points=board.findChildren(QLabel,"dotsPoint")
+                edges=board.findChildren(QPushButton,"dotsEdge")
+                self.assertEqual(len(points),16)
+                self.assertEqual(len(edges),24)
+                self.assertTrue(all(edge.text() in ("━━","━━━━","┃") for edge in edges))
+                self.assertEqual(len({edge.property("edgeId") for edge in edges}),24)
+                self.assertTrue(all(edge.property("edgeOwner")==0 for edge in edges))
+                first=next(edge for edge in edges if edge.property("edgeId")==0)
+                self.assertTrue(first.isEnabled())
+                before=engine.session(sid)["revision"]
+                first.click();app.processEvents()
+                self.assertGreater(engine.session(sid)["revision"],before)
+                window._board_signature=None
+                window._show_session(sid)
+                app.processEvents()
+                board=window.board_scroll.findChild(QWidget,"dotsBoard")
+                edges=board.findChildren(QPushButton,"dotsEdge")
+                self.assertEqual(len(edges),24)
+                self.assertEqual(len(board.findChildren(QLabel,"dotsPoint")),16)
+                self.assertEqual(next(e.property("edgeOwner") for e in edges if e.property("edgeId")==0),1)
+                window.resize(360,660)
+                window.compact_tabs.setCurrentIndex(1)
+                app.processEvents()
+                window._board_signature=None
+                window._show_session(sid)
+                app.processEvents()
+                board=window.board_scroll.findChild(QWidget,"dotsBoard")
+                self.assertLessEqual(board.sizeHint().width(),window.board_scroll.viewport().width()+2)
+            finally:
+                window.close();engine.close();app.processEvents()
+
     def test_creation_dialog_modes_validation_and_cancel(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtWidgets import QApplication

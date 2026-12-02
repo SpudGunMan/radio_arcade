@@ -2856,10 +2856,51 @@ function renderPoker(session,view,block){
     result.append(node("strong","",view.winner?"🏆 "+view.winner+(data.hand!==undefined?" wins the match!":" takes the hand!"):"🤝 It's a tie."));
     if(own)result.append(node("span","","Your cards stay visible; opponents stay face-down."));
     table.append(result);
-  }else{
-    table.append(node("p","poker-footnote",data.hand!==undefined?"Play chips only · no cash or prizes":"Quick hand · or choose a tournament above"));
+  }else if(data.hand===undefined){
+    table.append(node("p","poker-footnote","Quick hand · or choose a tournament above"));
   }
   block.append(table);
+}
+
+function renderDotsAndBoxes(session,view,host){
+  // The old generic 7x7 button matrix looked like 49 separate boxes. This
+  // game only has 16 dots and 24 selectable lines; box ownership is already
+  // summarized by the scoreboard and need not be drawn inside every square.
+  const board=node("div","dots-board");
+  board.setAttribute("role","group");
+  board.setAttribute("aria-label","Dots and Boxes: select an available gray line between dots");
+  const active=canAct(session);
+  const colors=["gray","mint","amber","violet","blue"];
+  for(const cell of view.cells||[]){
+    const row=cell.row,col=cell.col;
+    let item;
+    if(row%2===0&&col%2===0){
+      item=node("span","dots-point");
+      item.setAttribute("aria-hidden","true");
+    }else if((row+col)%2===1){
+      const horizontal=row%2===0;
+      const edge=horizontal?(row/2*3+(col-1)/2):(12+(row-1)/2*4+col/2);
+      const occupied=Number(cell.owner)||0;
+      item=node("button",`dots-edge ${horizontal?"dots-horizontal":"dots-vertical"} dots-owner-${occupied}`);
+      item.type="button";
+      item.dataset.moveEdge=String(edge);
+      item.disabled=!active||!cell.action;
+      const start=horizontal?`row ${row/2+1}, columns ${(col+1)/2}–${(col+3)/2}`:
+        `column ${col/2+1}, rows ${(row+1)/2}–${(row+3)/2}`;
+      const owner=occupied?`drawn by ${session.players?.[occupied-1]||"another player"}`:
+        active?"available; click to draw":"available; wait for your turn";
+      item.setAttribute("aria-label",`${horizontal?"Horizontal":"Vertical"} line ${start}; ${owner}`);
+      if(cell.action)item.addEventListener("click",()=>submitAction(cell.action));
+      item.title=item.getAttribute("aria-label");
+    }else continue; // Box interiors remain clear, without numbers or buttons.
+    item.style.gridRow=String(row+1);
+    item.style.gridColumn=String(col+1);
+    board.append(item);
+  }
+  const note=node("p","dots-help",active?
+    "Choose a gray line. Close a square to earn a point and another turn.":
+    "Gray lines are available; colored lines are claimed. Scores are above the board.");
+  host.append(board,note);
 }
 
 function renderGame(session) {
@@ -2886,6 +2927,7 @@ function renderGame(session) {
     case "hexxagon": renderHexxagon(session, view, block); break;
     case "world-conquest": renderWorldConquest(session, view, block); break;
     case "table-game": {
+      if(session.game_id===14){renderDotsAndBoxes(session,view,block);break;}
       if(session.game_id===18){renderWayfarer(session,view,block);break;}
       if(session.game_id===15){renderUno(session,view,block);break;}
       if(session.game_id===16){renderPoker(session,view,block);break;}

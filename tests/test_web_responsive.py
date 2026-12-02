@@ -143,6 +143,45 @@ class BrowserResponsiveness(unittest.TestCase):
             self.pause(80)
         self.assertTrue(self.js("Number(state.session?.revision||0)>0"))
 
+    def test_dots_board_is_just_16_dots_and_24_gray_lines_then_colored(self):
+        self.controller.engine.create_game("dots-and-boxes")
+        self.start()
+        for _ in range(85):
+            if self.js("document.querySelectorAll('.dots-board .dots-edge').length===24"):
+                break
+            self.pause(55)
+        check=self.js("""JSON.stringify((()=>{
+            const board=document.querySelector('.dots-board');
+            const edges=[...board.querySelectorAll('.dots-edge')];
+            return {dots:board.querySelectorAll('.dots-point').length,
+                    edges:edges.length, generic:board.querySelectorAll('.table-cell').length,
+                    gray:edges.every(e=>e.classList.contains('dots-owner-0')),
+                    positions:new Set(edges.map(e=>e.style.gridRow+':'+e.style.gridColumn)).size,
+                    available:edges.filter(e=>!e.disabled).length};
+        })())""")
+        check=json.loads(check)
+        self.assertEqual(check,{"dots":16,"edges":24,"generic":0,"gray":True,
+                                "positions":24,"available":24})
+        self.js("document.querySelector('[data-move-edge=\"0\"]').click();true")
+        for _ in range(85):
+            if self.js("document.querySelector('[data-move-edge=\"0\"]').classList.contains('dots-owner-1')"):
+                break
+            self.pause(55)
+        self.assertTrue(self.js("document.querySelector('[data-move-edge=\"0\"]').classList.contains('dots-owner-1')"))
+        self.assertTrue(self.js("document.querySelector('[data-move-edge=\"0\"]').disabled"))
+        self.assertEqual(self.js("document.querySelectorAll('.dots-board .dots-point').length"),16)
+
+    def test_poker_tournament_has_no_repetitive_cash_warning(self):
+        self.controller.engine.create_game("poker",options={"variant":"holdem","hands":5})
+        self.start()
+        for _ in range(70):
+            if self.js("Boolean(document.querySelector('.poker-table'))"):
+                break
+            self.pause(60)
+        self.assertTrue(self.js("Boolean(document.querySelector('.poker-table'))"))
+        self.assertFalse(self.js("Boolean(document.querySelector('.poker-table .poker-footnote'))"))
+        self.assertTrue(self.js("!/(?:no cash|no prizes)/i.test(document.querySelector('.poker-table').textContent)"))
+
     def test_board_first_toggle_frees_height_and_persists(self):
         self.controller.engine.create_game('tic-tac-toe')
         self.browser.resize(1366,850)

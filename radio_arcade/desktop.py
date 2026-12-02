@@ -3630,10 +3630,70 @@ class ArcadeWindow(QMainWindow):
             if own:
                 box.addWidget(QLabel("Your hand: "+self.engine.registry.by_id(16).hand_name(
                     [card["card_id"] for card in own["cards"]])))
-        else:
-            footer=QLabel("Play chips only · no cash or prizes" if "hand" in poker else "Quick hand · or choose a tournament above")
+        elif "hand" not in poker:
+            footer=QLabel("Quick hand · or choose a tournament above")
             footer.setObjectName("pokerMuted");footer.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(footer)
         self.board_layout.addWidget(table)
+
+    def _render_dots(self, session: dict, view: dict):
+        """Purpose-built dots and lines; never draw a button for empty boxes."""
+        host=QWidget()
+        host.setObjectName("dotsBoardHost")
+        layout=QVBoxLayout(host)
+        layout.setContentsMargins(6,12,6,12)
+        layout.setSpacing(12)
+        board=QWidget()
+        board.setObjectName("dotsBoard")
+        grid=QGridLayout(board)
+        grid.setContentsMargins(0,0,0,0)
+        grid.setSpacing(0)
+        colors=("#6b7c8d","#22deb1","#ffb85c","#c4a5ff","#71b9ff")
+        # Allow a full 4x4 board in the compact desktop viewport too.
+        dot_size=24
+        available_width=max(195,self.board_scroll.viewport().width()-36)
+        edge_size=max(33,min(66,int((available_width-4*dot_size)/3)))
+        allowed=(not self.settings.observer_mode and session["status"]=="active"
+                 and not session.get("pending_action") and not session.get("resync_pending")
+                 and (self.settings.transport=="practice" or
+                      (self.settings.tx_enabled and session["current_player"]==self.settings.callsign)))
+        for cell in view.get("cells",[]):
+            r,c=cell["row"],cell["col"]
+            if r%2==0 and c%2==0:
+                point=QLabel("●")
+                point.setObjectName("dotsPoint")
+                point.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                point.setFixedSize(24,24)
+                point.setStyleSheet("color:#e0e9f3;background:transparent;border:0;font-size:13px")
+                grid.addWidget(point,r,c)
+            elif (r+c)%2==1:
+                horizontal=r%2==0
+                edge=(r//2*3+c//2) if horizontal else (12+r//2*4+c//2)
+                owner=int(cell.get("owner") or 0)
+                line=QPushButton(("━━━━" if edge_size>=50 else "━━") if horizontal else "┃")
+                line.setObjectName("dotsEdge")
+                line.setProperty("edgeId",edge)
+                line.setProperty("edgeOwner",owner)
+                line.setFixedSize(edge_size,dot_size) if horizontal else line.setFixedSize(dot_size,edge_size)
+                line.setEnabled(bool(allowed and cell.get("action") is not None))
+                line.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+                line.setAccessibleName(("Horizontal" if horizontal else "Vertical")+
+                                       f" edge {edge+1}, "+("available" if not owner else "drawn"))
+                line.setStyleSheet(f"""QPushButton{{background:transparent;border:none;
+                    color:{colors[owner]};font-size:{15 if horizontal else 28}px;padding:0}}
+                    QPushButton:disabled{{color:{colors[owner]}}}
+                    QPushButton:enabled:hover,QPushButton:enabled:focus{{color:#def8ef}}""")
+                if cell.get("action") is not None:
+                    line.clicked.connect(lambda checked=False,a=bytes(cell["action"]):self._submit_action(a))
+                grid.addWidget(line,r,c)
+        layout.addWidget(board,0,Qt.AlignmentFlag.AlignHCenter)
+        hint=QLabel("Select a gray line. Close a square to score and take another turn."
+                    if allowed else "Gray lines are free; colored lines have been claimed.")
+        hint.setObjectName("dotsHelp")
+        hint.setWordWrap(True)
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hint.setStyleSheet("color:#afc4d0;font-size:12px")
+        layout.addWidget(hint)
+        self.board_layout.addWidget(host)
 
     def _render_state(self, session: dict):
         view = session["view"]
@@ -3644,6 +3704,8 @@ class ArcadeWindow(QMainWindow):
             self._render_world_conquest(session, view)
         elif view["kind"] == "table-game" and session["game_id"] == 18 and view.get("version") == 3:
             self._render_wayfarer_adventure(session, view)
+        elif view["kind"] == "table-game" and session["game_id"] == 14:
+            self._render_dots(session,view)
         elif view["kind"] == "table-game" and session["game_id"] == 15:
             self._render_uno(session, view)
         elif view["kind"] == "table-game" and session["game_id"] == 16:

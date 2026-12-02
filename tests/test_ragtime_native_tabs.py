@@ -204,6 +204,39 @@ class NativeTabTests(unittest.TestCase):
         self.a.paint(tab,width=700,height=600)
         self.assertEqual(self.aa.tabs.hitboxes[tab]["kind"],"world-conquest")
 
+    def test_dots_board_draws_only_dots_and_lines_and_sends_single_edge(self):
+        sid=self._invite("dots-and-boxes")
+        self._accept(sid)
+        tab="game:"+sid
+        for width,height in ((360,355),(760,600)):
+            with self.subTest(width=width,height=height):
+                ops=self.a.paint(tab,width=width,height=height)
+                self.assertEqual(self.aa.tabs.hitboxes[tab]["kind"],"table-game")
+                self.assertEqual(len(self.aa.tabs.hitboxes[tab]["rects"]),24)
+                # One line per legal edge, a dot at each vertex; no button-like
+                # background blocks or owner numbers in the 3x3 box interiors.
+                circles=[op for op in ops if op[0]=="ellipse"]
+                self.assertEqual(len(circles),16)
+                lines=[op for op in ops if op[0]=="lines"]
+                self.assertGreaterEqual(len(lines),24)
+                self.assertIsNotNone(self.a.find_control(tab,"dots-edge"))
+                self.assertIsNotNone(self.a.find_control(tab,"dots-draw"))
+        rect=self.aa.tabs.hitboxes[tab]["rects"][0]
+        x,y,w,h,action=rect
+        self.assertEqual(action,[0])
+        self.a.pointer(tab,"down",x+w/2,y+h/2)
+        self.a.pointer(tab,"up",x+w/2,y+h/2)
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.engine.session(sid)["revision"],1)
+        self.assertEqual(self.ab.engine.session(sid)["revision"],1)
+        self.assertEqual(self.aa.tabs.hitboxes.get(tab,{}).get("kind"),"table-game")
+        # Guest takes the next turn via the native keyboard-accessible chooser.
+        self.b.control(tab,"dots-edge",1,"change")
+        self.b.control(tab,"dots-draw",None,"click")
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.engine.session(sid)["revision"],2)
+        self.assertEqual(self.ab.engine.session(sid)["revision"],2)
+
     def test_world_conquest_commands_stay_onscreen_at_small_sizes(self):
         sid=self._invite("world-conquest")
         self._accept(sid)
