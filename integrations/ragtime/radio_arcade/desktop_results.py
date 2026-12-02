@@ -66,6 +66,12 @@ class Scoreboard(QFrame):
                 status.setStyleSheet("color: #00f5c4; font-weight: 700;")
             for widget in (name, value, status):
                 widget.setAlignment(Qt.AlignmentFlag.AlignCenter); seat.addWidget(widget)
+            if entry.get("detail"):
+                detail = QLabel(entry["detail"])
+                detail.setObjectName("scoreDetail")
+                detail.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                detail.setStyleSheet("font-size: 11px; color: #b8d9e9; font-weight: 600;")
+                seat.addWidget(detail)
             row.addLayout(seat, 1)
 
 

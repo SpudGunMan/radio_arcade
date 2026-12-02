@@ -10,6 +10,61 @@ from unittest.mock import patch
 
 @unittest.skipUnless(importlib.util.find_spec("PySide6"), "install the desktop extra")
 class DesktopScenarios(unittest.TestCase):
+    def test_world_conquest_native_scoreboard_and_rf_track_match_web(self):
+        """Visible scores plus radio phase bar at normal and compact widths."""
+        os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
+        from pathlib import Path
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication,QLabel
+        from radio_arcade.desktop import ArcadeWindow
+        from radio_arcade.practice import PracticeService
+        from radio_arcade.presentation import scoreboard
+        from radio_arcade.settings import Settings
+        app=QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,{"RADIO_ARCADE_HOME":tmp}):
+            with patch("radio_arcade.desktop.QSettings",
+                    side_effect=lambda _org,_app: QSettings(str(Path(tmp)/"ui.ini"),QSettings.Format.IniFormat)):
+                engine=PracticeService("AG7SU")
+                window=ArcadeWindow(Settings(callsign="AG7SU",transport="practice"))
+                window._service_ready(engine)
+                sid=engine.create_game("world-conquest")
+                window.selected_id=sid
+                window.show()
+                try:
+                    snapshot=scoreboard(engine.session(sid))
+                    self.assertTrue(all(row.get("detail","").endswith(" armies") for row in snapshot["entries"]))
+                    for width,height in ((1320,880),(780,700),(390,610)):
+                        with self.subTest(width=width):
+                            window.resize(width,height)
+                            window._update_compact_layout()
+                            if window.layout_stack.currentWidget() is window.compact_tabs:
+                                window.compact_tabs.setCurrentIndex(1)
+                            window._board_signature=None
+                            window._show_session(sid)
+                            app.processEvents()
+                            self.assertTrue(window.global_scores_button.isVisible())
+                            self.assertLessEqual(window.global_scores_button.geometry().right(),window.top_frame.width()+2)
+                            self.assertTrue(window.tx_phase_label.isVisible())
+                            self.assertTrue(window.tx_phase_progress.isVisible())
+                            self.assertGreaterEqual(window.tx_phase_progress.height(),12)
+                            self.assertEqual(window.tx_phase_label.text(),"Local · no RF")
+                            self.assertTrue(window.scoreboard_host.isVisible() or window.scoreboard_compact.isVisible())
+                            if width>=950:
+                                labels=[label.text() for label in window.scoreboard_host.findChildren(QLabel)]
+                                self.assertIn("SCOREBOARD  /  LIVE",labels)
+                                self.assertIn("42 armies",labels)
+                            else:
+                                self.assertIn("REGIONS /",window.scoreboard_compact.text())
+                                self.assertIn("armies",window.scoreboard_compact.text())
+                    # No fabricated RF percentage: busy is indeterminate.
+                    window.settings=Settings(callsign="AG7SU",transport="broadcast",tx_enabled=True)
+                    window._tx_in_handoff=True
+                    window._refresh_tx_phase()
+                    self.assertEqual((window.tx_phase_progress.minimum(),window.tx_phase_progress.maximum()),(0,0))
+                    self.assertIn("Submitting",window.tx_phase_label.text())
+                finally:
+                    window.close();engine.close();app.processEvents()
+
     def test_manual_compact_table_header_forces_vertical_breakpoint_and_persists(self):
         """Collapse scoreboard chrome at a large resolution without resizing."""
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")

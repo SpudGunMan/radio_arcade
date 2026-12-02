@@ -1087,6 +1087,13 @@ class ArcadeWindow(QMainWindow):
         self.focus_toggle.setToolTip("Hide sidebars and focus on the game")
         self.focus_toggle.toggled.connect(self._toggle_focus)
         top_layout.addWidget(self.chat_toggle); top_layout.addWidget(self.focus_toggle)
+        # The web header has a Scores shortcut. Give the native UI equivalent
+        # one-click access even in Focus mode and on compact Table/Chat tabs.
+        self.global_scores_button = QPushButton("🏆 Scores")
+        self.global_scores_button.setObjectName("globalScoresButton")
+        self.global_scores_button.setToolTip("Heard-on-air Arcade Points leaderboard")
+        self.global_scores_button.clicked.connect(self._show_arcade_scores)
+        top_layout.addWidget(self.global_scores_button)
         self.settings_button = QPushButton("⚙  Settings"); self.settings_button.setObjectName("settingsButton")
         self.settings_button.clicked.connect(self._edit_settings)
         top_layout.addWidget(self.settings_button)
@@ -1094,15 +1101,29 @@ class ArcadeWindow(QMainWindow):
         # Always visible across lobby/game/focus views. Never show a fictional
         # RF percentage: Data2G may queue the handed-off packet for later TX.
         self.tx_phase_label = QLabel("RF idle")
-        self.tx_phase_label.setMinimumWidth(130)
-        self.tx_phase_label.setObjectName("muted")
+        self.tx_phase_label.setMinimumWidth(145)
+        self.tx_phase_label.setObjectName("txPhaseLabel")
+        self.tx_phase_label.setToolTip("Radio transmission state; this is not a measured on-air percentage")
         self.tx_phase_progress = QProgressBar()
+        self.tx_phase_progress.setObjectName("txPhaseProgress")
         self.tx_phase_progress.setTextVisible(False)
         self.tx_phase_progress.setRange(0,100)
         self.tx_phase_progress.setValue(0)
         self.tx_phase_progress.setAccessibleName("Radio transmit and confirmation state")
-        self.tx_phase_progress.setMaximumHeight(7)
+        # The former 7px unstyled bar disappeared against the dark background
+        # at its zero (idle) value. Always draw a visible track, not just the
+        # moving/finished chunk. Unknown RF duration stays indeterminate.
+        self.tx_phase_progress.setFixedHeight(13)
         self.tx_phase_progress.setMinimumWidth(80)
+        self.tx_phase_progress.setStyleSheet("""
+            QProgressBar#txPhaseProgress {
+                border: 1px solid #486b83; border-radius: 6px;
+                background: #183043;
+            }
+            QProgressBar#txPhaseProgress::chunk {
+                background: #21cba6; border-radius: 5px;
+            }
+        """)
         tx_strip = QHBoxLayout()
         tx_strip.setContentsMargins(4,0,4,0)
         tx_strip.addWidget(self.tx_phase_label)
@@ -1470,6 +1491,9 @@ class ArcadeWindow(QMainWindow):
         self.status_label.setVisible(not compact)
         self.tx_activity.setVisible(not compact)
         self.settings_button.setText("⚙" if compact else "⚙  Settings")
+        self.global_scores_button.setText("🏆" if compact else "🏆 Scores")
+        self.global_scores_button.setToolTip("Heard-on-air Arcade Points leaderboard")
+        self.global_scores_button.setMaximumHeight(28 if compact else 16777215)
         self.settings_button.setToolTip("Station settings")
         self.footer_label.setVisible(not compact)
         self.mode_label.setVisible(not compact)
@@ -2825,7 +2849,9 @@ class ArcadeWindow(QMainWindow):
         if score_visible:
             data = scoreboard(session)
             self.scoreboard_compact.setText("  ·  ".join(
-                f"{entry['player']}: {entry['value']} {entry['unit']}" for entry in data["entries"]))
+                f"{entry['player']}: {entry['value']} {entry['unit']}"
+                + (f" / {entry['detail']}" if entry.get("detail") else "")
+                for entry in data["entries"]))
         else:
             self.scoreboard_compact.clear()
         self.result_button.setVisible(bool(session and session["status"] == "finished"))
