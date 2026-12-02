@@ -21,6 +21,7 @@ class GeoChallengeRagtime:
         self.plugin, self.bridge = plugin, bridge
         self.game = None
         self.mode = "country"
+        self.return_view = "scores"  # Restore the launcher that opened this solo tab.
         self._registered = False
         self._timer = None
         self.bind()
@@ -44,6 +45,8 @@ class GeoChallengeRagtime:
         return True
 
     def open(self):
+        if TAB not in self.bridge.tabs.opened:
+            self.return_view = self.bridge.tabs.lobby_view
         return self._open()
 
     def _best(self):
@@ -99,7 +102,9 @@ class GeoChallengeRagtime:
         if best:
             side += [ui.label("YOUR BEST: %s / 1,000 · %s" % (
                 best["score"], (best.get("metrics") or {}).get("difficulty", "Previous run")))]
-        toolbar = [ui.button("geo-home", "← Scores"),
+        back_label = "← Game library" if self.return_view == "games" else (
+            "← Radio Arcade" if self.return_view == "tables" else "← Scores")
+        toolbar = [ui.button("geo-home", back_label),
                    ui.button("geo-new", "New run" if phase not in ("menu", "finished") else "Restart",
                              enabled=self.available()),
                    ui.stretch(), ui.label("GLOBUS · OFFLINE")]
@@ -119,7 +124,7 @@ class GeoChallengeRagtime:
             self.stop()
             self.plugin.close_tab(TAB)
             self.bridge.tabs._forget(TAB)
-            self.bridge.tabs.lobby_view="scores"
+            self.bridge.tabs.lobby_view=self.return_view
             self.bridge.tabs.show_lobby()
             return
         if control == "geo-mode" and value in MODES:

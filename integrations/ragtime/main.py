@@ -37,7 +37,7 @@ except ModuleNotFoundError as exc:
 
 
 def main():
-    plugin = Plugin(app=1, name="Radio Arcade", version="0.3.1", max_data=240)
+    plugin = Plugin(app=1, name="Radio Arcade", version="0.3.2", max_data=240)
     bridge = RagtimeArcade(plugin)
     # Explicitly opt in only for the no-RF two-station bench. Normal Ragtime
     # starts with the game window hidden until the operator chooses it.

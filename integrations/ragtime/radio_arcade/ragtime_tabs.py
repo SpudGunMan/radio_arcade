@@ -8,6 +8,7 @@ moves; ArcadeService remains the authority that validates and transmits them.
 from __future__ import annotations
 
 from math import cos, pi, sin, sqrt
+from types import SimpleNamespace
 
 try:
     from ragtime_plugin import ui, linear, radial
@@ -20,6 +21,14 @@ from .games.hexxagon import pack_move as pack_hex_move
 from .games.signal_siege import pack_play, pack_draft
 
 LOBBY = "arcade"
+# Local Globus solo mode is intentionally *not* an RF/GameRegistry game. The
+# library knows about it, while CQ matching and invitations continue to use
+# only the actual radio game catalog.
+GEO_LIBRARY_KEY = "globus-geography"
+GEO_LIBRARY_ENTRY = SimpleNamespace(
+    key=GEO_LIBRARY_KEY, name="Globus Geography · Solo",
+    min_players=1, max_players=1,
+)
 MAX_GAME_TABS = 7  # Ragtime allows eight plugin tabs, including the lobby.
 NATIVE_GAMES = frozenset(
     {"tic-tac-toe", "connect-four", "nim", "hexxagon", "signal-siege", "dots-and-boxes", "uno", "poker", "world-conquest", "wayfarer"}
@@ -50,6 +59,7 @@ GAME_PANELS = (
     ("guide", "How to play"),
 )
 GAME_COPY = {
+    GEO_LIBRARY_KEY: "Find countries, capitals, callsign prefixes and DXCC entities on Globus. No RF to play.",
     "tic-tac-toe": "A quick three-in-a-row duel.",
     "connect-four": "Drop discs and connect four.",
     "nim": "Take stones; avoid the last move.",
@@ -87,6 +97,7 @@ ARCADE = {
     "blue": "#7dd3fc",
 }
 GAME_GLYPHS = {
+    GEO_LIBRARY_KEY: "🌐",
     "tic-tac-toe": "✕○",
     "connect-four": "●四",
     "nim": "◆",
@@ -105,6 +116,7 @@ GAME_GLYPHS = {
     "external-game": "🕹",
 }
 GAME_ACCENTS = {
+    GEO_LIBRARY_KEY: ARCADE["blue"],
     "tic-tac-toe": ARCADE["mint"],
     "connect-four": ARCADE["amber"],
     "nim": "#61dfb8",
@@ -510,6 +522,21 @@ class NativeArcadeTabs:
 
     def _game_info(self, key):
         return next((info for info in self._catalog() if info.key == key), None)
+
+    def _library_catalog(self):
+        """Discover standalone solo modes without advertising them over RF."""
+        games = self._catalog()
+        if getattr(self.bridge, "geo_challenge", None) is not None:
+            return [GEO_LIBRARY_ENTRY, *games]
+        return games
+
+    def _library_game_info(self, key):
+        return next((info for info in self._library_catalog() if info.key == key), None)
+
+    @staticmethod
+    def _library_game_mode(game):
+        return "Solo · Globus · Offline" if game.key == GEO_LIBRARY_KEY else (
+            "Play here" if game.key in NATIVE_GAMES else "Full app")
 
     def _sessions(self):
         return self._engine().sessions() if self._engine() else []
@@ -979,11 +1006,12 @@ class NativeArcadeTabs:
             urgent = next((r for r in sessions if self._attention_rank(r) <= 1), None)
             self.selected = (sessions[0]["id"] if sessions and self.filter != "all"
                              else urgent["id"] if urgent else None)
-        catalog = self._catalog()
-        if self.selected_game not in {g.key for g in catalog} and catalog:
-            self.selected_game = catalog[0].key
+        catalog = self._catalog()  # RF/CQ games only.
+        library_catalog = self._library_catalog()  # Also includes local-only solo modes.
+        if self.selected_game not in {g.key for g in library_catalog} and library_catalog:
+            self.selected_game = library_catalog[0].key
         selected = next((s for s in sessions if s["id"] == self.selected), None)
-        selected_game = self._game_info(self.selected_game)
+        selected_game = self._library_game_info(self.selected_game)
         counters = {category: len(self._category_rows(category))
                     for category, _, _ in LOBBY_METRICS}
 
@@ -1059,22 +1087,24 @@ class NativeArcadeTabs:
                 ui.cells(
                     g.key,
                     g.name,
+                    "Solo" if g.key == GEO_LIBRARY_KEY else
                     "%d–%d" % (g.min_players, g.max_players),
-                    "Play here" if g.key in NATIVE_GAMES else "Full app",
+                    self._library_game_mode(g),
                 )
-                for g in catalog
+                for g in library_catalog
             ]
             side += [
-                ui.label("GAME LIBRARY · %d GAMES" % len(catalog)),
+                ui.label("GAME LIBRARY · %d GAMES" % len(library_catalog)),
                 ui.choice(
                     "game-picker",
-                    [ui.option(g.key, g.name) for g in catalog],
+                    [ui.option(g.key, g.name) for g in library_catalog],
                     value=self.selected_game,
-                    tip="Choose any installed game from the dropdown; no radio transmission yet",
+                    tip="Choose a radio game or a local solo game; selecting does not transmit",
                 ),
                 ui.button(
                     "invite-game",
-                    "Start / invite · %s" % (selected_game.name if selected_game else "game"),
+                    ("🌐 Play solo · Globus Geography" if self.selected_game == GEO_LIBRARY_KEY
+                     else "Start / invite · %s" % (selected_game.name if selected_game else "game")),
                     enabled=selected_game is not None,
                 ),
                 ui.table(
@@ -1170,6 +1200,11 @@ class NativeArcadeTabs:
         )
 
     def _create(self, game_key=None):
+        if game_key == GEO_LIBRARY_KEY:
+            # Same local entry point as the Scores shortcut. Never create a
+            # hosted table, ask for a callsign, or queue a radio packet.
+            self.bridge.geo_challenge.open()
+            return
         if not self._engine():
             return
         catalog = self._catalog()
@@ -1893,7 +1928,7 @@ class NativeArcadeTabs:
                 self._open_game_library()
             elif control == "find":
                 self._find_players()
-            elif control == "games" and value in {g.key for g in self._catalog()}:
+            elif control == "games" and value in {g.key for g in self._library_catalog()}:
                 self.selected_game = str(value)
                 if what == "open":
                     self._create(self.selected_game)
@@ -1947,7 +1982,7 @@ class NativeArcadeTabs:
                 self.lobby_view = value
                 self._layout(LOBBY, self._lobby_layout())
                 self.plugin.refresh(LOBBY)
-            elif control == "game-picker" and value in {g.key for g in self._catalog()}:
+            elif control == "game-picker" and value in {g.key for g in self._library_catalog()}:
                 self.selected_game = str(value)
                 self._layout(LOBBY, self._lobby_layout())
                 self.plugin.refresh(LOBBY)
@@ -2431,11 +2466,11 @@ class NativeArcadeTabs:
         canvas.font(19, bold=True)
         canvas.text(24, section_y, "CHOOSE YOUR GAME")
         _arcade_eyebrow(
-            canvas, 24, section_y + 26, "INVITE A STATION · OPEN A GAME TABLE",
+            canvas, 24, section_y + 26, "PLAY SOLO OR INVITE A STATION",
             width=w - 48,
         )
 
-        catalog = self._catalog()
+        catalog = self._library_catalog()
         game_cols = 3 if w >= 690 else 2 if w >= 430 else 1
         left, gap_x, gap_y, card_h = 24, 12, 12, 98
         card_w = max(100, (w - 2 * left - gap_x * (game_cols - 1)) / game_cols)
@@ -2469,7 +2504,8 @@ class NativeArcadeTabs:
                 canvas,
                 x + 60,
                 y + 33,
-                ("PLAY IN RAGTIME" if info.key in NATIVE_GAMES else "FULL GAME UI"),
+                ("SOLO · GLOBUS · OFFLINE" if info.key == GEO_LIBRARY_KEY else
+                 "PLAY IN RAGTIME" if info.key in NATIVE_GAMES else "FULL GAME UI"),
                 accent, width=card_w - 72,
             )
             canvas.text_colour(ARCADE["muted"])
@@ -2481,7 +2517,8 @@ class NativeArcadeTabs:
                 canvas,
                 x + 14,
                 y + 80,
-                "%d–%d STATIONS · INVITE" % (info.min_players, info.max_players),
+                ("1 PLAYER · PLAY SOLO" if info.key == GEO_LIBRARY_KEY else
+                 "%d–%d STATIONS · INVITE" % (info.min_players, info.max_players)),
                 width=card_w - 28,
             )
             self.home_hitboxes[LOBBY].append((x, y, card_w, card_h, info.key))
@@ -2699,7 +2736,7 @@ class NativeArcadeTabs:
         Paging is local UI only; it cannot enqueue a radio transmission.
         Choosing a game opens the same invite form as the original six tiles.
         """
-        catalog=self._catalog()
+        catalog=self._library_catalog()
         w,h=canvas.width,canvas.height
         self.home_hitboxes[LOBBY]=[]
         self.home_session_hitboxes=[]
@@ -2730,9 +2767,12 @@ class NativeArcadeTabs:
             canvas.text_colour(ARCADE["text"]);canvas.font(15,bold=True)
             canvas.text(x+42,yy+9,_arcade_fit(game.name,card_w-54,15,bold=True))
             _arcade_eyebrow(canvas,x+12,yy+44,
+                            "SOLO · GLOBUS · OFFLINE" if game.key == GEO_LIBRARY_KEY else
                             "PLAY IN RAGTIME" if game.key in NATIVE_GAMES else "FULL GAME UI",
                             accent,width=card_w-24)
-            _arcade_eyebrow(canvas,x+12,yy+63,"%d–%d PLAYERS · INVITE"%(game.min_players,game.max_players),
+            _arcade_eyebrow(canvas,x+12,yy+63,
+                            "1 PLAYER · PLAY SOLO" if game.key == GEO_LIBRARY_KEY else
+                            "%d–%d PLAYERS · INVITE"%(game.min_players,game.max_players),
                             width=card_w-24)
             self.home_hitboxes[LOBBY].append((x,yy,card_w,card_h,game.key))
         if page_count>1:

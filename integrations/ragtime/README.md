@@ -57,9 +57,9 @@ or SDK setup is needed. The radio and modem remain owned by Ragtime.
 ## Install from a downloadable ZIP (no source checkout)
 
 Download an archive from the
-[Radio Arcade Ragtime plugin release](https://github.com/tcarwash/radio_arcade/releases/tag/v0.3.0-rc.1):
+[Radio Arcade Ragtime plugin release](https://github.com/tcarwash/radio_arcade/releases/tag/v0.3.0-rc.2):
 
-- **Linux/macOS:** `radio-arcade-ragtime-0.3.0-rc.1-linux-macos.zip` (`python3`)
+- **Linux/macOS:** `radio-arcade-ragtime-0.3.0-rc.2-linux-macos.zip` (`python3`)
 - **Windows:** `radio-arcade-ragtime-0.3.0-rc.1-windows.zip` (`py -3`)
 
 Use the **same** Ragtime **Settings > Plugins > Install plugin...** dialog to

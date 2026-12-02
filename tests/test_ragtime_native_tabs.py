@@ -148,6 +148,60 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(self.aa.engine.session(sid)["status"], "active")
         self.assertEqual(self.ab.engine.session(sid)["status"], "active")
 
+    def test_globus_geography_is_in_normal_game_library_and_new_game_picker(self):
+        from radio_arcade.ragtime_tabs import GEO_LIBRARY_KEY
+        before=(len(self.a.sent), len(self.b.sent))
+        self.assertFalse(self.aa.engine.sessions())
+        catalog=self.aa.tabs._library_catalog()
+        self.assertEqual(catalog[0].key,GEO_LIBRARY_KEY)
+        self.assertEqual(catalog[0].min_players,1)
+        self.assertNotIn(GEO_LIBRARY_KEY,{g.key for g in self.aa.tabs._catalog()})
+        # The solo option is never advertised for RF CQ/invitations.
+        self.assertNotIn("game:"+GEO_LIBRARY_KEY,
+                         [item["id"] for item in next(i for i in self.a.menu
+                           if i["id"]=="invite")["items"]])
+        self.a.paint("arcade",width=900,height=620)
+        first=self.aa.tabs.home_hitboxes["arcade"][0]
+        self.assertEqual(first[4],GEO_LIBRARY_KEY)
+        self.a.pointer("arcade","down",first[0]+first[2]/2,first[1]+first[3]/2)
+        pump(self.a,self.b)
+        self.assertIn("arcade:geo",self.a.tabs)
+        self.assertEqual(self.a.asks,[])
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+        self.assertFalse(self.aa.engine.sessions())
+        self.a.control("arcade:geo","geo-home")
+        pump(self.a,self.b)
+
+        self.a.control("arcade","actions","new")
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.tabs.lobby_view,"games")
+        picker=self.a.find_control("arcade","game-picker")
+        table=self.a.find_control("arcade","games")
+        self.assertIn(GEO_LIBRARY_KEY,[option["value"] for option in picker["options"]])
+        geo_row=next(row for row in table["rows"] if row["id"]==GEO_LIBRARY_KEY)
+        self.assertIn("Solo",str(geo_row))
+        self.a.control("arcade","game-picker",GEO_LIBRARY_KEY,"change")
+        pump(self.a,self.b)
+        self.assertEqual(self.a.find_control("arcade","game-picker")["value"],GEO_LIBRARY_KEY)
+        action=self.a.find_control("arcade","invite-game")
+        self.assertIn("Play solo",action["label"])
+        self.a.control("arcade","invite-game")
+        pump(self.a,self.b)
+        self.assertIn("arcade:geo",self.a.tabs)
+        self.assertEqual(self.a.asks,[])
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+        self.assertFalse(self.aa.engine.sessions())
+        self.a.control("arcade:geo","geo-home")
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.tabs.lobby_view,"games")
+        self.a.control("arcade","lobby-view","games")
+        pump(self.a,self.b)
+        self.a.control("arcade","games",GEO_LIBRARY_KEY,"open")
+        pump(self.a,self.b)
+        self.assertIn("arcade:geo",self.a.tabs)
+        self.assertEqual(self.a.asks,[])
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+
     def test_globus_geography_solo_from_scores_records_best_without_rf(self):
         from radio_arcade.geo_challenge import GAME_ID
         layers = self.a.globus_layers  # True SDK 1.8+ layers, not monkeypatches.
@@ -1077,7 +1131,7 @@ class NativeTabTests(unittest.TestCase):
         picker=self.a.find_control("arcade", "game-picker")
         self.assertEqual(picker["kind"],"choice")
         self.assertEqual({o["value"] for o in picker["options"]},
-                         {g.key for g in self.aa.tabs._catalog()})
+                         {g.key for g in self.aa.tabs._library_catalog()})
         self.a.control("arcade", "invite-game")
         pump(self.a, self.b)
         form=self.a.asks[-1]
@@ -1239,7 +1293,7 @@ class NativeTabTests(unittest.TestCase):
         self.a.paint("arcade", width=900, height=620)
         cards = self.aa.tabs.home_hitboxes["arcade"]
         self.assertGreaterEqual(len(cards), 6)
-        x, y, w, h, game = cards[0]
+        x, y, w, h, game = next(card for card in cards if card[4] == "tic-tac-toe")
         self.a.pointer("arcade", "down", x + w / 2, y + h / 2)
         pump(self.a, self.b)
         self.assertEqual(len(self.a.asks), 1)
@@ -1292,7 +1346,7 @@ class NativeTabTests(unittest.TestCase):
         self.assertIsNotNone(games)
         names={r["id"] for r in games["rows"]}
         self.assertTrue({"dots-and-boxes","uno","poker","world-conquest","wayfarer"} <= names)
-        self.assertEqual(names,{game.key for game in self.aa.tabs._catalog()})
+        self.assertEqual(names,{game.key for game in self.aa.tabs._library_catalog()})
         self.assertEqual(len(self.a.sent),before)  # browsing is local UI
         # On-screen paging exposes the games absent from the original six cards.
         self.a.paint("arcade",width=900,height=620)
@@ -1319,7 +1373,7 @@ class NativeTabTests(unittest.TestCase):
 
     def test_more_games_link_is_clickable_in_short_tabs_and_exposes_every_game(self):
         """No dead callout when preview cards fill the remaining canvas height."""
-        catalog={g.key for g in self.aa.tabs._catalog()}
+        catalog={g.key for g in self.aa.tabs._library_catalog()}
         before=(len(self.a.sent),len(self.b.sent))
         for width,height in ((900,560),(530,520),(360,460)):
             with self.subTest(width=width,height=height):
@@ -1348,7 +1402,7 @@ class NativeTabTests(unittest.TestCase):
     def test_game_library_rows_and_dropdown_launch_selected_game_without_radio_list(self):
         self.a.control("arcade","actions","new")
         pump(self.a,self.b)
-        catalog={g.key for g in self.aa.tabs._catalog()}
+        catalog={g.key for g in self.aa.tabs._library_catalog()}
         picker=self.a.find_control("arcade","game-picker")
         self.assertEqual({o["value"] for o in picker["options"]},catalog)
         before=(len(self.a.sent),len(self.b.sent))
