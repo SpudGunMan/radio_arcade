@@ -172,6 +172,19 @@ class RagtimeTransport:
         except OSError:
             pass
 
+    def arcade_queue_idle(self):
+        """Require Ragtime's broadcast-ready signal, not just an empty App queue.
+
+        This honours channel holds and host-down state. Ragtime still arbitrates
+        actual RF activity and airtime budgets after the App request arrives.
+        """
+        link=self.plugin.transport
+        if link is None or not link.broadcast_ready or not link.host_up:
+            return False
+        with self._lock:
+            return (not self._waiting and self._active is None
+                    and self._pending_cq is None and not self._stopped)
+
     def send(self, frame: bytes) -> None:
         frame = bytes(frame)
         if not frame or len(frame) > MAX_FRAME:
@@ -939,11 +952,17 @@ class RagtimeArcade:
             "rollcall_started", "rollcall_queued", "rollcall_waiting", "rollcall_on_air", "rollcall_response", "rollcall_finished", "rollcall_plain", "match_availability",
             "chat_message",
             "arcade_scores_updated",
+            "score_gossip_countdown", "score_gossip_cancelled", "score_gossip_sent",
         ):
             return
         if event.name in ("invitation", "session_updated"):
             self.plugin.call_soon(self._refresh_station_menus)
         self.plugin.call_soon(self.tabs.changed, event.session, event.name, event.data)
+        if event.name == "score_gossip_countdown":
+            self.plugin.call_soon(self.tabs.gossip_started)
+            return
+        if event.name in ("score_gossip_cancelled","score_gossip_sent"):
+            return
         if event.name == "arcade_scores_updated":
             return  # repaint native board; do not inject a chat notification
         if event.name == "match_availability":

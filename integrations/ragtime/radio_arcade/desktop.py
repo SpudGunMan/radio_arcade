@@ -1102,6 +1102,17 @@ class ArcadeWindow(QMainWindow):
         tx_strip.setContentsMargins(4,0,4,0)
         tx_strip.addWidget(self.tx_phase_label)
         tx_strip.addWidget(self.tx_phase_progress,1)
+        self.gossip_countdown_label=QLabel("")
+        self.gossip_countdown_label.setObjectName("muted")
+        self.gossip_countdown_label.hide()
+        tx_strip.addWidget(self.gossip_countdown_label)
+        self.gossip_cancel_button=QPushButton("Cancel gossip")
+        self.gossip_cancel_button.setToolTip("Cancel the planned score postcard for this turn; sends no radio data")
+        self.gossip_cancel_button.clicked.connect(self._cancel_score_gossip)
+        self.gossip_cancel_button.hide()
+        tx_strip.addWidget(self.gossip_cancel_button)
+        self._gossip_ui_timer=QTimer(self)
+        self._gossip_ui_timer.timeout.connect(self._refresh_tx_phase)
         layout.addLayout(tx_strip)
 
         splitter = QSplitter(Qt.Orientation.Horizontal); splitter.setChildrenCollapsible(False)
@@ -1603,6 +1614,11 @@ class ArcadeWindow(QMainWindow):
         body.addStretch(1)
         dialog.exec()
 
+    def _cancel_score_gossip(self):
+        if self.engine:
+            self.engine.cancel_score_gossip()
+        self._refresh_tx_phase()
+
     def _refresh_tx_phase(self):
         if not hasattr(self,"tx_phase_progress"):
             return
@@ -1624,6 +1640,15 @@ class ArcadeWindow(QMainWindow):
             self.tx_phase_progress.setRange(0,100)
             self.tx_phase_progress.setValue(100 if mode=="sent" else 0)
         self.tx_phase_progress.setToolTip(label+" · Not a measured on-air percentage")
+        gossip=self.engine.score_gossip_status() if self.engine else {"status":"idle"}
+        counting=gossip["status"]=="countdown"
+        self.gossip_countdown_label.setVisible(counting)
+        self.gossip_cancel_button.setVisible(counting)
+        if counting:
+            self.gossip_countdown_label.setText(f"Score gossip in {gossip['seconds_remaining']}s")
+            if not self._gossip_ui_timer.isActive():self._gossip_ui_timer.start(1000)
+        else:
+            self._gossip_ui_timer.stop()
 
     def _show_history(self):
         dialog,_,body=themed_scroll_dialog(self,"Match history",680,650)

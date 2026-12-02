@@ -25,6 +25,10 @@
           <span id="global-tx-label" class="global-tx-label" role="status" aria-live="polite">RF idle</span>
           <div id="global-tx-progress" class="global-tx-progress" role="progressbar" aria-label="Transmission phase" aria-valuetext="Idle"><span></span></div>
         </div>
+        <div id="score-gossip-warning" class="score-gossip-warning" hidden role="group" aria-label="Upcoming score broadcast">
+          <span id="score-gossip-countdown" role="status" aria-live="off">Score gossip in 30s</span>
+          <button id="score-gossip-cancel" class="button secondary" type="button" aria-label="Cancel upcoming score gossip transmission">Cancel</button>
+        </div>
         <button id="leaderboard-open" class="button secondary" type="button">🏆 Scores</button>
         <button id="chat-toggle" class="button secondary" type="button" aria-pressed="true">Chat</button>
         <button id="focus-toggle" class="button secondary" type="button" aria-pressed="false">Focus</button>

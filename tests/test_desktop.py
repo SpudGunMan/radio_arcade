@@ -10,6 +10,33 @@ from unittest.mock import patch
 
 @unittest.skipUnless(importlib.util.find_spec("PySide6"), "install the desktop extra")
 class DesktopScenarios(unittest.TestCase):
+    def test_score_gossip_countdown_can_be_cancelled_in_global_tx_strip(self):
+        os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
+        from PySide6.QtWidgets import QApplication
+        from radio_arcade.desktop import ArcadeWindow
+        from radio_arcade.practice import PracticeService
+        from radio_arcade.settings import Settings
+        app=QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"RADIO_ARCADE_HOME":tmp}):
+            engine=PracticeService("AG7SU")
+            window=ArcadeWindow(Settings(callsign="AG7SU",transport="practice"))
+            window._service_ready(engine)
+            window.show();app.processEvents()
+            try:
+                with patch.object(engine,"score_gossip_status",return_value={
+                        "status":"countdown","seconds_remaining":26}), \
+                     patch.object(engine,"cancel_score_gossip",return_value=True) as cancel:
+                    window._refresh_tx_phase();app.processEvents()
+                    self.assertTrue(window.gossip_cancel_button.isVisible())
+                    self.assertIn("26s",window.gossip_countdown_label.text())
+                    self.assertTrue(window._gossip_ui_timer.isActive())
+                    window.gossip_cancel_button.click()
+                    cancel.assert_called_once_with()
+                window._refresh_tx_phase()
+                self.assertFalse(window._gossip_ui_timer.isActive())
+            finally:
+                window.close();engine.close();app.processEvents()
+
     def test_compact_cq_request_can_be_answered(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from pathlib import Path

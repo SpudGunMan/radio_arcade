@@ -185,6 +185,57 @@ def _arcade_brand_mark(canvas, x, y, size=27):
         canvas.rect(x + c + dx - 1.2, y + c - height / 2, 2.4, height, radius=1)
 
 
+def _native_wrapped_blocks(text, *, width=29, first_indent="", rest_indent=""):
+    """Readable multiline wxStaticText, not a single-line native list row.
+
+    Ragtime's list control is a wxListBox and never wraps. Native labels do
+    accept explicit newlines, but Ragtime limits each label to 200 UTF-8
+    bytes. Split long paragraphs into several bounded labels; the side pane
+    itself scrolls. A conservative width fits the default narrow sidebar.
+    """
+    from textwrap import wrap
+
+    paragraphs = str(text).splitlines() or [""]
+    lines = []
+    for index, paragraph in enumerate(paragraphs):
+        if not paragraph.strip():
+            if lines:
+                lines.append("")
+            continue
+        lines.extend(wrap(paragraph, width=width,
+                          initial_indent=first_indent if index == 0 else rest_indent,
+                          subsequent_indent=rest_indent,
+                          break_long_words=True, break_on_hyphens=False))
+    if not lines:
+        return ("",)
+    chunks = []
+    current = []
+    for line in lines:
+        joined = "\n".join(current + [line])
+        if current and (len(current) >= 4 or len(joined.encode("utf-8")) > 180):
+            chunks.append("\n".join(current))
+            current = [line]
+        else:
+            current.append(line)
+    if current:
+        chunks.append("\n".join(current))
+    return tuple(chunks)
+
+
+def _native_chat_rows(history, *, width=29):
+    """Split read-only chat over distinct visible rows (wxListBox can't wrap)."""
+    rows = []
+    for i, message in enumerate(history):
+        sentence = "%s: %s" % (message.get("sender", "?"), message.get("body", ""))
+        segments = []
+        for block in _native_wrapped_blocks(sentence, width=width):
+            segments.extend(block.splitlines())
+        for line_no, line in enumerate(segments):
+            rows.append(ui.row("%d:%d" % (i, line_no), line))
+    # Ragtime's list has a 2000-row cap. Retain the newest visible messages.
+    return rows[-2000:]
+
+
 def _arcade_fit(words, width, size=14, *, bold=False):
     """Conservatively elide captions within their *actual* canvas space.
 
@@ -374,6 +425,8 @@ class NativeArcadeTabs:
         self.lobby_view = "tables"
         self.library_page = 0
         self.panels = {}
+        self._gossip_tick_timer = None
+        self.selected_move_revisions = {}
         # Unread chat is keyed by session, so it survives closing/reopening a
         # native tab. Opening the Chat panel clears that session's count.
         self.unread_chat = {}
@@ -695,6 +748,7 @@ class NativeArcadeTabs:
         if tab == LOBBY:
             self.home_session_hitboxes = []
         self.panels.pop(tab, None)
+        self.selected_move_revisions.pop(tab, None)
         self.nim_pile.pop(tab, None)
         self.nim_amount.pop(tab, None)
         self.hex_source.pop(tab, None)
@@ -795,6 +849,21 @@ class NativeArcadeTabs:
             else:
                 self._layout(tab, self._watch_layout(row))
                 self.plugin.refresh(tab)
+
+    def gossip_started(self):
+        """Countdown updates only while armed; no permanent UI polling."""
+        self.changed()
+        if self._gossip_tick_timer is None:
+            self._gossip_tick_timer=self.plugin.after(5.0,self._gossip_tick)
+
+    def _gossip_tick(self):
+        self._gossip_tick_timer=None
+        engine=self._engine()
+        if not self.available() or engine is None:
+            return
+        self.changed()
+        if engine.score_gossip_status()["status"]=="countdown":
+            self._gossip_tick_timer=self.plugin.after(5.0,self._gossip_tick)
 
     def changed(self, sid=None, name=None, data=None):
         """Called on the plugin thread, never on ArcadeService's worker thread."""
@@ -1056,6 +1125,10 @@ class NativeArcadeTabs:
                 if selected.get("archived"):
                     table_items.append(ui.item("restore", "Restore to tables"))
                 side.append(ui.menu("table-actions", "Table actions", table_items))
+        gossip=engine.score_gossip_status() if engine else {"status":"idle"}
+        if gossip["status"]=="countdown":
+            toolbar.insert(1,ui.button("cancel-score-gossip",
+                                       "Cancel gossip (%ds)"%gossip["seconds_remaining"]))
         return {
             "title": "Radio Arcade",
             "toolbar": toolbar,
@@ -1434,43 +1507,30 @@ class NativeArcadeTabs:
                     "move-history",
                     ["Rev", "Station", "Move"],
                     [
-                        ui.cells(
-                            str(m["revision"]), m["actor"], str(m["description"])[:110]
-                        )
+                        ui.cells(str(m["revision"]), m["actor"],
+                                 _arcade_fit(str(m["description"]), 135, 12))
                         for m in moves
                     ],
+                    value=str(self.selected_move_revisions.get(tab, moves[-1]["revision"])) if moves else None,
                 ),
             ]
+            if moves:
+                chosen = self.selected_move_revisions.get(tab, moves[-1]["revision"])
+                selected = next((m for m in moves if m["revision"] == chosen), moves[-1])
+                side.append(ui.label("FULL MOVE DESCRIPTION"))
+                side.extend(ui.label(block) for block in _native_wrapped_blocks(
+                    "%s: %s" % (selected["actor"], selected["description"])))
         elif panel == "chat":
             side += [
                 ui.label("TABLE CHAT"),
-                ui.rows(
-                    "chat-history",
-                    [
-                        ui.row(
-                            str(i),
-                            ("%s  %s" % (m.get("sender", "?"), m.get("body", "")))[
-                                :170
-                            ],
-                        )
-                        for i, m in enumerate(history)
-                    ],
-                    follow=True,
-                )
-                if history
-                else ui.label("No messages yet."),
+                ui.rows("chat-history", _native_chat_rows(history), follow=True)
+                if history else ui.label("No messages yet."),
             ]
         elif panel == "guide":
-            side += [
-                ui.label("HOW TO PLAY"),
-                ui.rows(
-                    "game-guide",
-                    [
-                        ui.row(str(i), line)
-                        for i, line in enumerate(guide_for(info.key))
-                    ],
-                ),
-            ]
+            side.append(ui.label("HOW TO PLAY"))
+            for i, instruction in enumerate(guide_for(info.key), 1):
+                side.extend(ui.label(block) for block in _native_wrapped_blocks(
+                    instruction, first_indent="%d. " % i, rest_indent="   "))
         else:
             player_rows = []
             scores = (row.get("view") or {}).get("scores", {})
@@ -1497,17 +1557,10 @@ class NativeArcadeTabs:
                     "players", ["Station", "Seat", "Status", "Score"], player_rows
                 ),
                 ui.label("LAST MOVE"),
-                ui.label(
-                    (
-                        "%s · %s"
-                        % (
-                            row["last_move"].get("actor", ""),
-                            row["last_move"].get("description", ""),
-                        )
-                    )
-                    if row.get("last_move")
-                    else "No moves yet."
-                ),
+                *[ui.label(block) for block in _native_wrapped_blocks(
+                    "%s · %s" % (row["last_move"].get("actor", ""),
+                                  row["last_move"].get("description", ""))
+                    if row.get("last_move") else "No moves yet.")],
                 ui.label("GAME PROGRESS"),
                 ui.label(
                     "%s confirmed move%s · Match %s"
@@ -1519,9 +1572,11 @@ class NativeArcadeTabs:
                 ),
             ]
             if row.get("invited"):
-                side.append(ui.label("Invited: " + ", ".join(row["invited"])))
+                side.extend(ui.label(block) for block in _native_wrapped_blocks(
+                    "Invited: " + ", ".join(row["invited"])))
             if row.get("error"):
-                side.append(ui.label("Radio: " + str(row["error"])[:120]))
+                side.extend(ui.label(block) for block in _native_wrapped_blocks(
+                    "Radio: " + str(row["error"])))
 
         # A table is a narrow pane in Ragtime. Only show actions that are
         # meaningful *now*; recovery and management live in More.
@@ -1689,6 +1744,11 @@ class NativeArcadeTabs:
             status += "  ·  Archived locally"
         if not replay and self.send_feedback:
             status += "  ·  " + self.send_feedback
+        gossip=self._engine().score_gossip_status()
+        if gossip["status"]=="countdown":
+            toolbar.insert(1,ui.button("cancel-score-gossip",
+                                       "Cancel gossip (%ds)"%gossip["seconds_remaining"]))
+            status += " · Score gossip in %ds · cancel above"%gossip["seconds_remaining"]
         return {
             "title": ("%s #%s" % (info.name, self._match_number(row)))[:68],
             "toolbar": toolbar,
@@ -1717,6 +1777,11 @@ class NativeArcadeTabs:
 
     def control(self, tab, control, value, what):
         if tab not in self.opened:
+            return
+        if control == "cancel-score-gossip":
+            engine=self._engine()
+            if engine:engine.cancel_score_gossip()
+            self.changed()
             return
         if tab.startswith("watch:"):
             # Deliberately no path to the player engine's RF actions.
@@ -1821,6 +1886,16 @@ class NativeArcadeTabs:
             return
         if control == "lobby":
             self.show_lobby()
+        elif control == "move-history" and what in ("pick", "open"):
+            try:
+                selected=int(value)
+            except (TypeError,ValueError):
+                return
+            moves=self._engine().move_history(sid)
+            if selected in {m["revision"] for m in moves}:
+                self.selected_move_revisions[tab] = selected
+                self._layout(tab, self._game_layout(row, tab))
+                self.plugin.refresh(tab)
         elif control == "panel" and value in {v for v, _ in GAME_PANELS}:
             self.panels[tab] = value
             if value == "chat":

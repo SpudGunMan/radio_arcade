@@ -3,7 +3,10 @@
 import tempfile
 import unittest
 
-from radio_arcade.ragtime_tabs import (ARCADE, HEX_BOARD_TOP, HEX_GUIDE_Y, _arcade_fit, grid_action, grid_geometry, hex_geometry)
+from radio_arcade.ragtime_tabs import (ARCADE, HEX_BOARD_TOP, HEX_GUIDE_Y, _arcade_fit,
+                                       _native_wrapped_blocks, _native_chat_rows,
+                                       grid_action, grid_geometry, hex_geometry)
+from radio_arcade.game_guides import guide_for
 from radio_arcade.ragtime_integration import RagtimeArcade, fragment, MAX_FRAME
 from radio_arcade.wire import Packet, Kind, encode, encode_compact
 
@@ -11,6 +14,30 @@ try:
     from ragtime_plugin import Plugin, FakeRagtime, pair, pump
 except ImportError:
     Plugin = None
+
+
+class NativeTextWrappingTests(unittest.TestCase):
+    def test_all_builtin_guides_preserve_every_word_and_fit_native_label(self):
+        for key in ("uno", "poker", "wayfarer", "world-conquest", "open-word-tiles",
+                    "battleship-classic", "sea-warfare", "signal-siege", "scorched-earth"):
+            for i, instruction in enumerate(guide_for(key), 1):
+                with self.subTest(game=key, instruction=i):
+                    blocks=_native_wrapped_blocks(instruction, first_indent=f"{i}. ",rest_indent="   ")
+                    self.assertGreater(len(blocks),0)
+                    self.assertTrue(all(len(block.encode("utf-8"))<=180 for block in blocks))
+                    self.assertTrue(all(len(line)<=29 for block in blocks for line in block.splitlines()))
+                    # Joining blocks must not silently clip any instruction.
+                    text=" ".join(" ".join(block.splitlines()) for block in blocks)
+                    self.assertEqual(" ".join(text.split())[len(f"{i}. "):], instruction)
+
+    def test_long_chat_stays_legible_and_preserves_every_word(self):
+        message="The last transmission was delayed, but the game state is synchronized and your next turn is ready."
+        rows=_native_chat_rows([{"sender":"AG7SU","body":message}])
+        self.assertGreater(len(rows),1)
+        self.assertTrue(all(len(row["label"])<=29 for row in rows))
+        self.assertEqual(" ".join(row["label"] for row in rows),"AG7SU: "+message)
+        self.assertEqual(len({row["id"] for row in rows}),len(rows))
+        self.assertTrue(all(len(row["label"].encode("utf-8"))<=400 for row in rows))
 
 
 class GeometryTests(unittest.TestCase):
@@ -969,6 +996,25 @@ class NativeTabTests(unittest.TestCase):
         self.assertIn("signal-siege", [r["id"] for r in game_table["rows"]])
         self.assertIn("hexxagon", [r["id"] for r in game_table["rows"]])
 
+    def test_score_gossip_countdown_cancellation_visible_in_lobby_and_game(self):
+        from unittest.mock import patch
+        sid=self._invite()
+        self._accept(sid)
+        before=len(self.a.sent)
+        with patch.object(self.aa.engine,"score_gossip_status",return_value={
+                "status":"countdown","session_id":sid,"seconds_remaining":24}), \
+             patch.object(self.aa.engine,"cancel_score_gossip",return_value=True) as cancel:
+            self.aa.tabs.changed()
+            pump(self.a,self.b)
+            self.assertIsNotNone(self.a.find_control("arcade","cancel-score-gossip"))
+            tab="game:"+sid
+            self.assertIsNotNone(self.a.find_control(tab,"cancel-score-gossip"))
+            self.assertIn("Score gossip in 24s",self.a.tabs[tab]["status"])
+            self.a.control(tab,"cancel-score-gossip")
+            pump(self.a,self.b)
+            cancel.assert_called_once_with()
+        self.assertEqual(len(self.a.sent),before)
+
     def test_actions_anchor_and_library_callout_reach_every_new_game(self):
         # The old toolbar placed Actions after a stretch on the right, but
         # the native popup opened to the left across the full toolbar.
@@ -1324,6 +1370,14 @@ class NativeTabTests(unittest.TestCase):
         pump(self.a, self.b)
         self.assertEqual(self.a.find_control(tab, "move-history")["kind"], "table")
         self.assertEqual(len(self.a.find_control(tab, "move-history")["rows"]), 1)
+        before=len(self.a.sent)
+        self.a.control(tab, "move-history", "1", "pick")
+        pump(self.a, self.b)
+        self.assertEqual(self.aa.tabs.selected_move_revisions[tab],1)
+        self.assertEqual(len(self.a.sent),before)
+        descriptions=[c["label"] for c in self.a.tabs[tab]["side"] if c["kind"]=="label"]
+        self.assertIn("FULL MOVE DESCRIPTION",descriptions)
+        self.assertTrue(any("AG7SU" in part for part in descriptions))
         self.a.control(tab, "chat-input", "hello panel", "change")
         pump(self.a, self.b)
         self.a.control(tab, "send-chat")
@@ -1333,7 +1387,11 @@ class NativeTabTests(unittest.TestCase):
         self.assertIsNotNone(self.a.find_control(tab, "chat-history"))
         self.a.control(tab, "panel", "guide")
         pump(self.a, self.b)
-        self.assertIsNotNone(self.a.find_control(tab, "game-guide"))
+        self.assertIsNone(self.a.find_control(tab, "game-guide"))  # single-line list replaced
+        labels = [c["label"] for c in self.a.tabs[tab]["side"] if c["kind"] == "label"]
+        self.assertIn("HOW TO PLAY", labels)
+        self.assertTrue(any("1. " in part for part in labels))
+        self.assertTrue(all(len(part.encode("utf-8")) <= 200 for part in labels))
         self.a.control(tab, "panel", "overview")
         pump(self.a, self.b)
         self.assertEqual(self.a.find_control(tab, "players")["kind"], "table")
@@ -1378,12 +1436,11 @@ class NativeTabTests(unittest.TestCase):
         panel = self.a.find_control(tab, "panel")
         self.assertNotIn("Chat (1)", [option["label"] for option in panel["options"]])
         history = self.a.find_control(tab, "chat-history")
-        self.assertTrue(
-            any(
-                "A message while chat is open" in row["label"]
-                for row in history["rows"]
-            )
-        )
+        # A native wxListBox cannot word-wrap. The message is now split over
+        # multiple short visible rows rather than clipped to one long row.
+        self.assertIn("A message while chat is open",
+                      " ".join(row["label"] for row in history["rows"]))
+        self.assertTrue(all(len(row["label"]) <= 29 for row in history["rows"]))
 
     def test_new_game_cta_hover_keyboard_and_release_outside(self):
         ops = self.a.paint("arcade", width=620, height=560)

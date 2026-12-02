@@ -83,8 +83,15 @@ class ArcadeService:
                 # their rules, we cannot safely decode or resume their state.
                 continue
             self._sessions[saved["id"]] = saved
-        self._gossip_last_sent = time.monotonic()
+        # Gossip is an opt-out, low-priority opportunistic burst only during
+        # a long, quiet *local* turn. No new watchdog or RF polling thread.
+        self._gossip_last_sent = -1e9  # first turn can gossip after its own quiet interval
         self._gossip_next_index = 0
+        self._gossip_turn_marker = None
+        self._gossip_turn_since = time.monotonic()
+        self._gossip_countdown = None
+        self._gossip_suppressed = set()
+        self._last_rx_activity = time.monotonic()
         self._last_tx_activity = time.monotonic()
         from .score_gossip import PassiveScoreWitness
         self._score_witness = (PassiveScoreWitness(
@@ -596,7 +603,10 @@ class ArcadeService:
             self._emit("session_deleted", sid)
 
     def set_tx_enabled(self, enabled: bool) -> None:
-        self.tx_enabled = bool(enabled)
+        with self._lock:
+            self.tx_enabled = bool(enabled)
+            if not self.tx_enabled:
+                self._score_gossip_clear()  # TX-off must dismiss any countdown immediately
         self._emit("tx_state", enabled=self.tx_enabled)
 
     def catalog(self):
@@ -1690,6 +1700,8 @@ class ArcadeService:
             packet = decode(frame)
             if isinstance(packet, CompactFrame):
                 packet = self._expand_compact(packet)
+            if packet.source != self.callsign:
+                self._last_rx_activity = time.monotonic()
             if self._score_witness is not None:
                 self._score_witness.receive(packet)  # observe public packets only; no RF side effects
             self._handle(packet,ref=ref)
@@ -1775,15 +1787,79 @@ class ArcadeService:
     def arcade_leaderboard(self, limit: int = 100) -> list[dict]:
         return self.store.arcade_leaderboard(limit)
 
-    def send_score_gossip(self) -> bool:
+    # A turn must be idle for three minutes, and the last *Arcade* RX/TX for
+    # at least 90 seconds. This is not a hardware channel-free measurement:
+    # actual RF use is still gated by Data2G/Ragtime at send time.
+    GOSSIP_TURN_IDLE_S = 180
+    GOSSIP_TRAFFIC_QUIET_S = 90
+    GOSSIP_COUNTDOWN_S = 30
+    GOSSIP_INTERVAL_S = 45 * 60
+
+    def _gossip_turn(self):
+        """One currently playable local turn, with no other open play traffic."""
+        eligible=[]
+        for row in self._sessions.values():
+            if row["status"] in ("lobby","joining","invited"):
+                return None
+            if row["status"] != "active":
+                continue
+            if row.get("pending_action") is not None or not row.get("state"):
+                return None
+            try:
+                game=self.registry.by_id(row["game_id"])
+                decoded=game.decode_state(row["state"])
+                current=game.current_player(decoded, tuple(row["players"]))
+            except (ValueError, KeyError, IndexError, TypeError):
+                return None
+            if current != self.callsign:
+                return None
+            eligible.append((row["id"],row["revision"]))
+        return eligible[0] if len(eligible)==1 else None
+
+    def _score_gossip_clear(self):
+        if self._gossip_countdown is not None:
+            self._gossip_countdown=None
+            self._emit("score_gossip_cancelled")
+
+    def score_gossip_status(self):
+        """An estimate of planned App submission, not RF airtime progress."""
+        with self._lock:
+            plan=self._gossip_countdown
+            marker=self._gossip_turn()
+            if not plan or marker != plan["turn"]:
+                return {"status":"idle"}
+            return {"status":"countdown", "session_id":plan["turn"][0],
+                    "seconds_remaining":max(0,int(plan["at"]-time.monotonic()+0.999))}
+
+    def cancel_score_gossip(self) -> bool:
+        """Dismiss this turn's proposed postcard with zero transmitted bytes."""
+        with self._lock:
+            plan=self._gossip_countdown
+            if not plan:return False
+            self._gossip_suppressed.add(plan["turn"])
+            self._score_gossip_clear()
+            return True
+
+    def _gossip_transport_idle(self) -> bool:
+        check=getattr(self.transport,"arcade_queue_idle",None)
+        return bool(check()) if callable(check) else True
+
+    def send_score_gossip(self, *, auto=False) -> bool:
         """One bounded broadcast, never sent by receive-only observers."""
         if self.observer_mode or not self.tx_enabled or not getattr(self.transport, "supports_broadcast", not hasattr(self.transport,"connect_peer")):
             return False
         from .score_gossip import encode_gossip
         with self._lock:
-            # Explicit score sharing is still low-priority. Never interrupt
-            # active sessions or a reliable pending retry to publish rumors.
-            if any(row["status"] in ("active","lobby","joining","invited") for row in self._sessions.values()):
+            # A manual postcard can be sent outside a match or on *our* idle
+            # turn. Never seize somebody else's turn or an outstanding queue.
+            if any(row["status"] in ("lobby","joining","invited") for row in self._sessions.values()):
+                return False
+            if any(row["status"] == "active" for row in self._sessions.values()) and not self._gossip_turn():
+                return False
+            if not self._gossip_transport_idle():
+                return False
+            if auto and (time.monotonic()-max(self._last_rx_activity,self._last_tx_activity)
+                         < self.GOSSIP_TRAFFIC_QUIET_S):
                 return False
             if self.store.has_arcade_outgoing():
                 return False
@@ -1801,6 +1877,8 @@ class ArcadeService:
             self._transmit(encode(packet))
             self._gossip_next_index+=1
             self._gossip_last_sent=time.monotonic()
+            self._gossip_countdown=None
+            self._emit("score_gossip_sent")
             return True
 
     def _handle_score_gossip(self, packet: Packet) -> None:
@@ -2385,22 +2463,46 @@ class ArcadeService:
         return True
 
     def _maybe_gossip(self) -> None:
-        """Very low priority; never steal the channel from an active match."""
-        if (self.observer_mode or not self.tx_enabled or
-                not getattr(self.transport,"supports_broadcast",not hasattr(self.transport,"connect_peer"))):
-            return
-        now=time.monotonic()
-        if now-self._gossip_last_sent<45*60 or now-self._last_tx_activity<5*60:
-            return
+        """Propose one cancellable, low-priority postcard during our idle turn."""
         with self._lock:
-            if any(row["status"] in ("active","lobby","invited","joining") for row in self._sessions.values()):
+            now=time.monotonic()
+            marker=self._gossip_turn()
+            if marker != self._gossip_turn_marker:
+                self._gossip_turn_marker=marker
+                self._gossip_turn_since=now
+                self._score_gossip_clear()
+                # Bound historical cancellations; new revisions are new turns.
+                self._gossip_suppressed.clear()
+            quiet=now-max(self._last_rx_activity,self._last_tx_activity)
+            allowed=(marker is not None and self.tx_enabled and not self.observer_mode
+                     and getattr(self.transport,"supports_broadcast",
+                                 not hasattr(self.transport,"connect_peer"))
+                     and now-self._gossip_last_sent>=self.GOSSIP_INTERVAL_S
+                     and now-self._gossip_turn_since>=self.GOSSIP_TURN_IDLE_S
+                     and quiet>=self.GOSSIP_TRAFFIC_QUIET_S
+                     and self._gossip_transport_idle()
+                     and not self.store.has_arcade_outgoing()
+                     and marker not in self._gossip_suppressed
+                     and bool(self.store.arcade_gossip_origins()))
+            if not allowed:
+                self._score_gossip_clear()
                 return
-            if self.store.has_arcade_outgoing():
+            if self._gossip_countdown is None:
+                self._gossip_countdown={"turn":marker,"at":now+self.GOSSIP_COUNTDOWN_S}
+                self._emit("score_gossip_countdown", session_id=marker[0],
+                           seconds=self.GOSSIP_COUNTDOWN_S)
                 return
-            if not self.store.arcade_gossip_origins():
-                self._gossip_last_sent=now  # avoid half-second polling on an empty board
+            if now<self._gossip_countdown["at"]:
                 return
-        self.send_score_gossip()
+            self._gossip_countdown=None
+            # Fail closed on transmission errors, and never retry automatically
+            # on this turn if the host queues/refuses a speculative postcard.
+            self._gossip_suppressed.add(marker)
+            try:
+                if not self.send_score_gossip(auto=True):
+                    self._emit("score_gossip_cancelled")
+            except (OSError,ValueError,RuntimeError) as exc:
+                self._emit("score_gossip_cancelled", reason=str(exc))
 
     def _retry_loop(self) -> None:
         while not self._stop.wait(0.5):

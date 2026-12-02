@@ -141,6 +141,7 @@ class WebController:
             "transmitting": self.transmitting,
             "last_transmission": self.last_transmission,
             "leaderboard": engine.arcade_leaderboard(64) if engine else [],
+            "score_gossip": engine.score_gossip_status() if engine else {"status":"idle"},
             "ready": engine is not None,
             "connected": bool(engine and (
                 self.settings.transport == "practice"
@@ -566,6 +567,8 @@ class WebController:
                     if not self.engine or self.settings.transport == "practice":
                         raise ValueError("Score gossip requires an active broadcast radio")
                     return 200, {"sent": self.engine.send_score_gossip()}
+                if method == "POST" and route == "/api/leaderboard/gossip/cancel":
+                    return 200, {"cancelled": bool(self.engine and self.engine.cancel_score_gossip())}
                 if method == "GET" and route == "/api/history":
                     from .match_history import match_history
                     return 200, match_history(self.engine.sessions() if self.engine else [],self.settings.callsign,

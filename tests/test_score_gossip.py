@@ -89,18 +89,63 @@ class ScoreGossipTests(unittest.TestCase):
             finally:
                 for node in nodes:node.close()
 
-    def test_idle_gossip_does_not_consume_game_outbox_retries(self):
+    def test_idle_turn_countdown_cancellation_and_resumption(self):
         with tempfile.TemporaryDirectory() as tmp:
             air=SimulatedAir()
-            node=ArcadeService("AG7SU",air.station(),SessionStore(Path(tmp)/"one.db"))
+            host=ArcadeService("AG7SU",air.station(),SessionStore(Path(tmp)/"one.db"))
+            peer=ArcadeService("N0AAA",air.station(),SessionStore(Path(tmp)/"peer.db"))
             try:
-                node.store.record_arcade_result("X",1,{"AG7SU":1000})
-                node._gossip_last_sent-=4000
-                node._last_tx_activity-=4000
-                self.assertFalse(node.store.has_arcade_outgoing())
-                node._maybe_gossip()
-                self.assertEqual([x[0].kind for x in air.sent],[Kind.SCORE_GOSSIP])
-            finally:node.close()
+                host.store.record_arcade_result("X",1,{"AG7SU":1000})
+                sid=host.create_game("tic-tac-toe",peer="N0AAA")
+                air.pump();peer.accept_invite(sid);air.pump()
+                if host.session(sid)["status"]=="lobby":host.start_game(sid);air.pump()
+                marker=host._gossip_turn()
+                self.assertEqual(marker,(sid,0))
+                host._gossip_turn_marker=marker
+                host._gossip_turn_since-=host.GOSSIP_TURN_IDLE_S+10
+                host._last_tx_activity-=host.GOSSIP_TRAFFIC_QUIET_S+10
+                host._last_rx_activity-=host.GOSSIP_TRAFFIC_QUIET_S+10
+                self.assertFalse(host.store.has_arcade_outgoing())
+                air.sent.clear()
+                host._maybe_gossip()
+                self.assertEqual(host.score_gossip_status()["status"],"countdown")
+                self.assertEqual(air.sent,[])  # countdown is not an RF burst
+                self.assertTrue(host.cancel_score_gossip())
+                self.assertEqual(host.score_gossip_status()["status"],"idle")
+                host._maybe_gossip()
+                self.assertEqual(air.sent,[])  # cancel suppresses this revision
+                # A newly started local turn may propose again.
+                host._gossip_suppressed.clear()
+                host._maybe_gossip()
+                self.assertEqual(host.score_gossip_status()["status"],"countdown")
+                host._gossip_countdown["at"]-=host.GOSSIP_COUNTDOWN_S+1
+                host._maybe_gossip()
+                self.assertEqual([f[0].kind for f in air.sent],[Kind.SCORE_GOSSIP])
+                self.assertFalse(host.cancel_score_gossip())
+            finally:host.close();peer.close()
+
+    def test_gossip_cancels_when_move_is_committed_or_other_traffic_heard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            air=SimulatedAir()
+            host=ArcadeService("AG7SU",air.station(),SessionStore(Path(tmp)/"one.db"))
+            peer=ArcadeService("N0AAA",air.station(),SessionStore(Path(tmp)/"peer.db"))
+            try:
+                host.store.record_arcade_result("X",1,{"AG7SU":1000})
+                sid=host.create_game("tic-tac-toe",peer="N0AAA")
+                air.pump();peer.accept_invite(sid);air.pump()
+                if host.session(sid)["status"]=="lobby":host.start_game(sid);air.pump()
+                marker=host._gossip_turn()
+                host._gossip_turn_marker=marker
+                host._gossip_turn_since-=host.GOSSIP_TURN_IDLE_S+10
+                host._last_tx_activity-=host.GOSSIP_TRAFFIC_QUIET_S+10
+                host._last_rx_activity-=host.GOSSIP_TRAFFIC_QUIET_S+10
+                host._maybe_gossip()
+                self.assertEqual(host.score_gossip_status()["status"],"countdown")
+                host.legal_action(sid,b"\x00");air.pump()
+                host._maybe_gossip()
+                self.assertEqual(host.score_gossip_status()["status"],"idle")
+                self.assertNotIn(Kind.SCORE_GOSSIP,[frame[0].kind for frame in air.sent])
+            finally:host.close();peer.close()
 
     def test_finished_historical_game_backfills_once_on_startup(self):
         from radio_arcade.practice import PracticeService

@@ -203,7 +203,17 @@ function updateTableSetup() {
     : "Direct table · Enter a callsign for an invitation, or invite a station after creating the table.";
 }
 
+function renderGossipCountdown(gossip={}) {
+  const root=$("#score-gossip-warning"), label=$("#score-gossip-countdown");
+  if(!root||!label)return;
+  const counting=gossip.status==="countdown";
+  root.hidden=!counting;
+  if(counting)label.textContent=`Score gossip in ${Math.max(0,Number(gossip.seconds_remaining)||0)}s`;
+}
+
 function renderGlobalTx(snapshot) {
+  renderGossipCountdown(snapshot.score_gossip);
+
   const label=$("#global-tx-label"), progress=$("#global-tx-progress");
   if(!label||!progress)return;
   const last=snapshot.last_transmission;
@@ -3383,6 +3393,14 @@ refresh();
 setInterval(refresh, 1250);
 
 // The score board is informational and never broadcasts when merely opened.
+document.querySelector("#score-gossip-cancel")?.addEventListener("click",async()=>{
+  try {
+    const outcome=await request("/api/leaderboard/gossip/cancel",{method:"POST",body:"{}"});
+    notify(outcome.cancelled?"Score gossip cancelled for this turn":"No score gossip is scheduled");
+    $("#score-gossip-warning").hidden=true;
+    await refresh();
+  }catch(error){notify(error.message);}
+});
 document.querySelector("#leaderboard-open")?.addEventListener("click",()=>{
   renderLeaderboard(state.snapshot?.leaderboard||[]);
   document.querySelector("#leaderboard-dialog")?.showModal();

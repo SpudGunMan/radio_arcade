@@ -1153,3 +1153,11 @@ body { min-width: 320px; min-height: 100svh; overflow-x: hidden; font-size: 14px
 .leaderboard-owner{font-weight:900;min-width:0;overflow-wrap:anywhere}
 .leaderboard-game{font-size:12px;min-width:0;overflow-wrap:anywhere}
 @media(max-width:780px){.global-tx{width:98px;min-width:80px}.global-tx-label{font-size:10px}.leaderboard-row{gap:5px}}
+
+/* Appears only for a planned, cancellable low-priority postcard. */
+.score-gossip-warning{display:flex;align-items:center;gap:7px;background:#4e3f21;
+  color:#ffe19d;border:1px solid #b38d45;padding:3px 7px;border-radius:8px;
+  font-weight:800;font-size:11px;white-space:nowrap}
+.score-gossip-warning[hidden]{display:none}
+.score-gossip-warning .button{font-size:11px;padding:3px 6px;min-height:24px}
+@media(max-width:720px){.score-gossip-warning{font-size:10px;gap:3px;padding:3px}}
