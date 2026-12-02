@@ -1,7 +1,7 @@
 "use strict";
 
 const $ = (selector, root = document) => root.querySelector(selector);
-const state = { snapshot: null, selectedId: null, selectedInitialized: false, session: null, listSignature: "", sessionSignature: "", actionSignature: "", chatSignature: "", busy: false, toastTimer: null, setupShown: false, creating:false, chatVisible:null, focusMode:false, librarySignature:"", submitting:new Set(), islandSelection: null, lastTankAnimation: null, lastTankMotion: null, tankZoom: 1, tankWeapons: new Map(), tankAim: new Map(), tankCameras: new Map(), wordDrafts: new Map(), moveCueSeen:new Map(), moveCueTimer:null, unreadBySession: {}, wayfarerControls:new Map(), wayfarerDrafts:new Map(), pokerDiscards:new Map() };
+const state = { snapshot: null, selectedId: null, selectedInitialized: false, session: null, listSignature: "", sessionSignature: "", actionSignature: "", chatSignature: "", busy: false, toastTimer: null, setupShown: false, creating:false, chatVisible:null, focusMode:false, librarySignature:"", submitting:new Set(), islandSelection: null, lastTankAnimation: null, lastTankMotion: null, tankZoom: 1, tankWeapons: new Map(), tankAim: new Map(), tankCameras: new Map(), wordDrafts: new Map(), moveCueSeen:new Map(), moveCueTimer:null, unreadBySession: {}, wayfarerControls:new Map(), wayfarerDrafts:new Map(), pokerDiscards:new Map(), unoWildChoice:new Map() };
 const UNREAD_KEY = "radio-arcade-unread-v1";
 try { state.unreadBySession = JSON.parse(localStorage.getItem(UNREAD_KEY) || "{}"); } catch { state.unreadBySession = {}; }
 if (!state.unreadBySession || typeof state.unreadBySession !== "object" || Array.isArray(state.unreadBySession)) state.unreadBySession = {};
@@ -36,7 +36,7 @@ const GAME_PREVIEWS = {
   "connect-four": ["●", "Drop discs, build a line, and outthink your opponent."],
   "tic-tac-toe": ["✕", "A quick classic for a friendly on-air rivalry."],
   nim: ["◇", "Take turns removing pieces. Plan the final move."],
-  poker: ["♠", "Five-card draw · keep your hand private on-screen · draw up to three cards."],
+  poker: ["♠", "Pick Draw, Texas Holdem or Omaha · play-chip betting · opponents face-down."],
 };
 
 function node(tag, className, text) {
@@ -2461,6 +2461,93 @@ function renderWayfarer(session, view, block) {
   block.append(panel);preview();
 }
 
+function renderUno(session,view,block){
+  const data=view.uno,me=state.snapshot?.callsign;
+  const mine=data.hands.find(hand=>hand.player===me);
+  const enabled=Boolean(mine&&canAct(session)&&data.phase==="play");
+  const table=node("section","uno-table");
+  table.append(node("h2","uno-heading","UNO!  ·  COLOR CLASH"),
+    node("p","uno-rule","Match a color or face · wilds choose a new color · first empty hand wins"));
+  const top=node("div","uno-top");
+  top.append(node("div","uno-deck","◆  DECK  ·  "+data.deck_count),
+    node("div","uno-upcard uno-color-"+data.top.color,data.top.face),
+    node("div","uno-active-color uno-color-"+data.color,"ACTIVE COLOR\n"+data.color.toUpperCase()));
+  table.append(top);
+  const status=node("div","uno-status");
+  status.append(node("span","",data.phase==="winner"?"GAME OVER":session.current_player===me?"YOUR TURN":"WAITING FOR "+session.current_player),
+    node("span","",data.direction===1?"↻ CLOCKWISE":"↺ REVERSED"));
+  table.append(status);
+  const opponents=node("div","uno-opponents");
+  for(const hand of data.hands){
+    if(hand.player===me)continue;
+    const seat=node("article","uno-seat");
+    seat.append(node("strong","",hand.player+(hand.uno?" · UNO!":"")),
+      node("span","uno-seat-count",hand.count+" cards"));
+    const backs=node("div","uno-backs");
+    for(let i=0;i<Math.min(hand.count,12);i++)
+      backs.append(node("span","uno-card-back","✦"));
+    if(hand.count>12)backs.append(node("span","uno-more","+"+(hand.count-12)));
+    seat.append(backs);opponents.append(seat);
+  }
+  table.append(opponents);
+  if(mine){
+    const hand=node("div","uno-my-hand");
+    hand.append(node("h3","",mine.uno?"YOUR HAND  ·  UNO!":"YOUR HAND  ·  "+mine.count+" CARDS"));
+    const cards=node("div","uno-cards");
+    const wild=state.unoWildChoice.get(session.id);
+    for(const card of mine.cards){
+      const playable=enabled&&card.playable;
+      const button=node("button","uno-card uno-color-"+card.color+(!card.playable?" is-unplayable":"")+
+                        (wild===card.card_id?" is-picked":""));
+      button.type="button";button.disabled=!playable;
+      button.setAttribute("aria-label",card.label);
+      button.append(node("span","uno-corner",card.color==="wild"?"★":card.color[0].toUpperCase()),
+                    node("span","uno-face",card.face),node("span","uno-corner bottom",card.color==="wild"?"★":card.color[0].toUpperCase()));
+      button.addEventListener("click",async()=>{
+        if(!playable)return;
+        if(card.color==="wild"){
+          state.unoWildChoice.set(session.id,card.card_id);
+          renderGame(session);
+        }else{
+          state.unoWildChoice.delete(session.id);
+          await submitAction([card.card_id]);
+        }
+      });
+      cards.append(button);
+    }
+    hand.append(cards);
+    if(wild!==undefined&&mine.cards.some(c=>c.card_id===wild)){
+      const colors=node("div","uno-color-picker");
+      colors.append(node("strong","","WILD · CHOOSE A COLOR"));
+      for(const [index,color] of data.colors.entries()){
+        const choice=node("button","uno-pick uno-color-"+color,color.toUpperCase());
+        choice.type="button";choice.disabled=!enabled;
+        choice.addEventListener("click",async()=>{
+          if(!enabled)return;
+          state.unoWildChoice.delete(session.id);
+          await submitAction([wild,index]);
+        });
+        colors.append(choice);
+      }
+      const cancel=node("button","button secondary","Cancel");cancel.type="button";
+      cancel.addEventListener("click",()=>{state.unoWildChoice.delete(session.id);renderGame(session)});
+      colors.append(cancel);hand.append(colors);
+    }
+    const actions=node("div","uno-actions");
+    const draw=node("button","button uno-draw","⬇  Draw a card & pass  📡");
+    draw.type="button";draw.disabled=!enabled;
+    draw.addEventListener("click",()=>{state.unoWildChoice.delete(session.id);return submitAction([255])});
+    actions.append(draw);
+    hand.append(actions);
+    table.append(hand);
+  }else{
+    table.append(node("p","uno-observer","Observing · every station's hand is face-down."));
+  }
+  if(data.phase==="winner")
+    table.append(node("div","uno-winner",view.winner?"🏆 "+view.winner+" WINS UNO!":"UNO! GAME OVER"));
+  block.append(table);
+}
+
 function renderPoker(session,view,block){
   const data=view.poker,me=state.snapshot?.callsign;
   const own=data.hands.find(hand=>hand.player===me);
@@ -2470,10 +2557,10 @@ function renderPoker(session,view,block){
   if(selected.size>3)selected.clear();
   state.pokerDiscards.set(session.id,selected);
   const table=node("section","poker-table");
-  table.setAttribute("aria-label","Five-card draw poker table");
+  table.setAttribute("aria-label","Poker card table");
   const header=node("header","poker-table-header");
   header.append(node("div","poker-suits","♠  ♥  THE CARD ROOM  ♦  ♣"),
-    node("h2","","FIVE-CARD DRAW"),
+    node("h2","",data.variant==="omaha"?"OMAHA":data.variant==="holdem"?"TEXAS HOLD'EM":"FIVE-CARD DRAW"),
     node("p","","One draw. Five cards. All to play for."));
   table.append(header);
   const status=node("div","poker-status");
@@ -2508,6 +2595,18 @@ function renderPoker(session,view,block){
     opponents.append(seat);
   }
   if(opponents.children.length)table.append(opponents);
+  if(data.variant){
+    const board=node("div","poker-community");
+    board.append(node("strong","",data.variant==="omaha"?"OMAHA · USE EXACTLY TWO HOLE CARDS":"TEXAS HOLD'EM · BEST FIVE CARDS"),
+                 node("span","",data.street+" · "+data.board_count+"/5 community cards"));
+    const cards=node("div","poker-cards poker-community-cards");
+    for(let i=0;i<5;i++){
+      const card=data.board?.[i];
+      cards.append(node("span","poker-card "+(card?"is-board "+(card.color==="red"?"is-red":""):"is-unknown"),
+                        card?card.value+card.suit:"◆"));
+    }
+    board.append(cards);table.append(board);
+  }
   if(own){
     const ownPanel=node("section","poker-own-hand");
     ownPanel.append(node("div","poker-hand-heading","YOUR HAND  ·  "+own.hand_name.toUpperCase()),
@@ -2593,6 +2692,7 @@ function renderGame(session) {
     case "world-conquest": renderWorldConquest(session, view, block); break;
     case "table-game": {
       if(session.game_id===18){renderWayfarer(session,view,block);break;}
+      if(session.game_id===15){renderUno(session,view,block);break;}
       if(session.game_id===16){renderPoker(session,view,block);break;}
       for (const line of view.lines) block.append(node("p", "turn-meta", line));
       const board = node("div", "table-game-board");
@@ -2979,9 +3079,10 @@ function closeDialog(id){const dialog=$("#"+id);if(dialog.open)dialog.close();}
 async function chooseGame(game){
   if(!canTransmit()||state.creating)return;
   closeDialog("library-dialog");$("#game-select").value=game.key;updateGamePreview();
-  if(isPractice()){await createTable(game.key,"",false);return;}
+  if(isPractice()&&game.key!=="poker"){await createTable(game.key,"",false);return;}
   const form=$("#create-form");form.dataset.game=game.key;form.elements.mode.value="direct";
   form.elements.mode.querySelector('[value="hosted"]').disabled=state.snapshot.transport!=="broadcast";
+  form.elements.poker_variant.value="draw";form.elements.poker_hands.value="5";
   form.elements.peer.value="";
   $("#create-heading").textContent="New "+game.name+" table";
   $("#create-description").textContent=(GAME_PREVIEWS[game.key]||["",""])[1];
@@ -2989,24 +3090,35 @@ async function chooseGame(game){
 }
 function updateCreateDialog(){
   const form=$("#create-form"),hosted=form.elements.mode.value==="hosted",peer=form.elements.peer.value.trim();
-  $("#create-peer-label").hidden=hosted;form.elements.peer.disabled=hosted;
-  $("#create-submit").textContent=hosted?"Announce open table":peer?"Create & invite":"Create lobby";
+  const poker=form.dataset.game==="poker",practice=isPractice();
+  $("#create-peer-label").hidden=hosted||practice;
+  form.elements.peer.disabled=hosted||practice;
+  form.elements.mode.parentElement.hidden=practice;
+  $("#create-poker-variant-label").hidden=!poker;
+  $("#create-poker-hands-label").hidden=!poker;
+  form.elements.poker_hands.querySelector('[value="1"]').disabled=form.elements.poker_variant.value!=="draw";
+  if(form.elements.poker_hands.value==="1"&&form.elements.poker_variant.value!=="draw")
+    form.elements.poker_hands.value="5";
+  $("#create-submit").textContent=practice?"Start match":hosted?"Announce open table":peer?"Create & invite":"Create lobby";
   $("#create-hint").textContent=hosted?"Announce to listening stations. You choose when to start.":peer?"Send an invitation now. The match starts when the roster is full.":"Create a saved lobby and invite stations when ready.";
   $("#create-error").hidden=true;
 }
-async function createTable(game,peer,hosted){
+async function createTable(game,peer,hosted,options=null){
   if(state.creating||!canTransmit())return;
   state.creating=true;
-  try{const result=await sendCommand("create_game",{game,peer,hosted});if(result){closeDialog("create-dialog");state.focusMode=false;applyWorkspace();}}
+  try{const result=await sendCommand("create_game",{game,peer,hosted,options});if(result){closeDialog("create-dialog");state.focusMode=false;applyWorkspace();}}
   finally{state.creating=false;}
 }
 $("#create-form").addEventListener("submit",async event=>{
   event.preventDefault();const f=event.currentTarget,hosted=f.elements.mode.value==="hosted",peer=hosted?"":f.elements.peer.value.trim().toUpperCase();
   if(peer&&(peer===state.snapshot.callsign||! /^[A-Z0-9/-]{1,15}$/.test(peer))){$("#create-error").textContent="Enter a different, valid station callsign.";$("#create-error").hidden=false;return;}
-  $("#create-submit").disabled=true;try{await createTable(f.dataset.game,peer,hosted);}finally{$("#create-submit").disabled=false;}
+  const options=f.dataset.game==="poker"?{variant:f.elements.poker_variant.value,hands:Number(f.elements.poker_hands.value)}:null;
+  $("#create-submit").disabled=true;try{await createTable(f.dataset.game,peer,hosted,options);}finally{$("#create-submit").disabled=false;}
 });
 $("#create-form").elements.mode.addEventListener("change",updateCreateDialog);
 $("#create-form").elements.peer.addEventListener("input",updateCreateDialog);
+$("#create-form").elements.poker_variant.addEventListener("change",updateCreateDialog);
+$("#create-form").elements.poker_hands.addEventListener("change",updateCreateDialog);
 $("#new-game").addEventListener("click",browseGames);
 document.querySelectorAll("[data-close-dialog]").forEach(b=>b.addEventListener("click",()=>closeDialog(b.dataset.closeDialog)));
 async function startPractice(){

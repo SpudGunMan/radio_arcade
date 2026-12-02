@@ -376,6 +376,8 @@ class NativeArcadeTabs:
         self.world_plan = {}
         self.wayfarer_drafts = {}
         self.poker_discards = {}
+        self.uno_pages = {}
+        self.uno_wild_choices = {}
         self.replays = {}  # tab -> confirmed snapshots, cursor, playback timer
         self.sync_feedback = {}  # tab -> manual request/reply status
         self._last_error = ""
@@ -1002,6 +1004,14 @@ class NativeArcadeTabs:
         ]
         if game_key is None:
             fields.insert(0, ui.choice_field("game", options, value=key, label="Game"))
+        if key == "poker" or (game_key is None and info and info.key == "poker"):
+            fields += [
+                ui.choice_field("poker_variant",[ui.option("draw","Five-card Draw"),
+                                                ui.option("holdem","Texas Hold'em"),
+                                                ui.option("omaha","Omaha")],value="draw",label="Poker variant"),
+                ui.choice_field("poker_hands",[ui.option("5","5 hands"),ui.option("10","10 hands"),
+                                              ui.option("0","Unlimited"),ui.option("1","Quick hand · Draw only")],
+                                value="5",label="Match length")]
         text = (
             "Choose a game and enter your friend's callsign. Ragtime delivers "
             "the invitation, and your friend can accept from chat."
@@ -1032,7 +1042,11 @@ class NativeArcadeTabs:
                 raise ValueError("That game is no longer available")
             peer = str(values.get("peer", "")).strip().upper()
             if peer:
-                sid = self._engine().create_game(game, peer=peer)
+                opts=None
+                if game=="poker" and "poker_variant" in values:
+                    opts={"variant":values["poker_variant"],
+                          "hands":int(values.get("poker_hands","5"))}
+                sid = self._engine().create_game(game, peer=peer, options=opts)
             elif info.min_players == 1:
                 sid = self._engine().create_game(game)
                 self._engine().start_game(sid)
@@ -2949,6 +2963,117 @@ class NativeArcadeTabs:
                 draft["error"] = ""
         self.plugin.refresh(tab)
 
+    def _paint_uno(self, canvas, row, tab):
+        """Bright native UNO table; never paint opponents' card faces."""
+        view=row["view"];data=view["uno"]
+        mine=getattr(self.plugin,"call","")
+        own=next((seat for seat in data["hands"] if seat["player"]==mine),None)
+        active=(own is not None and row.get("status")=="active"
+                and not row.get("pending_action") and not row.get("resync_pending")
+                and row.get("current_player")==mine and self._engine().tx_enabled)
+        w,actual_h=canvas.width,canvas.height
+        h=max(actual_h,560)
+        scale=max(0.05,(actual_h-105)/(h-105))
+        def sy(y):return 105+(y-105)*scale
+        def rect(x,y,width,height,**kwargs):
+            canvas.rect(x,sy(y),width,height*scale,**kwargs)
+        def text(x,y,caption,**kwargs):
+            canvas.text(x,sy(y),caption,**kwargs)
+        def font(size,**kwargs):
+            canvas.font(max(7,round(size*max(0.65,scale))),**kwargs)
+        palette={"red":"#ce344a","yellow":"#f2cd3d","green":"#218962",
+                 "blue":"#296ec9","wild":"#493d88"}
+        rects=[]
+        canvas.brush("#102941");canvas.pen("#537eaa",2)
+        rect(14,105,w-28,h-116,radius=20)
+        canvas.text_colour("#ffdf76");font(23,bold=True)
+        text(w/2,132,"UNO!  ·  COLOR CLASH",anchor="c")
+        canvas.text_colour("#c0d4ee");font(10)
+        text(w/2,150,"MATCH COLOR OR FACE · FIRST EMPTY HAND WINS",anchor="c")
+        canvas.brush(palette[data["top"]["color"]]);canvas.pen("#fff1d3",3)
+        card_w=72;card_h=90;top_x=w/2-36;top_y=160
+        rect(top_x,top_y,card_w,card_h,radius=11)
+        canvas.text_colour("#182638" if data["top"]["color"]=="yellow" else "#fff7ea")
+        font(25,bold=True);text(w/2,top_y+card_h/2,data["top"]["face"],anchor="c")
+        canvas.text_colour("#ffe28c");font(11,bold=True)
+        text(w/2-47,198,"DECK: "+str(data["deck_count"]),anchor="c")
+        text(w/2+47,198,data["color"].upper(),anchor="c")
+        canvas.text_colour("#bcd4ef");font(11)
+        text(w/2,260,("↻ CLOCKWISE" if data["direction"]==1 else "↺ REVERSED")
+             +(" · YOUR TURN" if row.get("current_player")==mine else
+               " · WAITING FOR "+str(row.get("current_player") or "—")),anchor="c")
+        others=[seat for seat in data["hands"] if seat["player"]!=mine]
+        for index,seat in enumerate(others):
+            y=279+index*30
+            canvas.text_colour("#ffe4aa");font(10,bold=True)
+            text(30,y,seat["player"][:13]+("  · UNO!" if seat["uno"] else ""),anchor="c")
+            canvas.text_colour("#d5e1fc");font(9)
+            text(w-28,y,"▧"*min(10,seat["count"])+"  "+str(seat["count"]),anchor="c")
+        cards_start=290+max(1,len(others))*30
+        if own:
+            own_count=own["count"]
+            pages=max(1,(own_count+5)//6)
+            page=min(max(0,self.uno_pages.get(tab,0)),pages-1)
+            self.uno_pages[tab]=page
+            canvas.text_colour("#ffe28a");font(12,bold=True)
+            text(w/2,cards_start,
+                 "YOUR HAND  ·  "+("UNO!" if own["uno"] else str(own_count)+" CARDS"),
+                 anchor="c")
+            show=own["cards"][page*6:(page+1)*6]
+            gap=5;cw=min(61,(w-42-(len(show)-1)*gap)/max(1,len(show)))
+            card_height=76
+            left=(w-(len(show)*cw+(len(show)-1)*gap))/2
+            y=cards_start+13
+            for position,card in enumerate(show):
+                x=left+position*(cw+gap)
+                canvas.brush(palette[card["color"]]);canvas.pen(
+                    "#fff1d3" if card["playable"] else "#5c6680",2 if card["playable"] else 1)
+                rect(x,y,cw,card_height,radius=8)
+                canvas.text_colour("#1a2640" if card["color"]=="yellow" else "#fff6e6")
+                font(14,bold=True);text(x+cw/2,y+37,card["face"],anchor="c")
+                if active and card["playable"]:
+                    action=("wild",card["card_id"]) if card["color"]=="wild" else ("play",card["card_id"])
+                    rects.append((x,y,cw,card_height,action))
+            bottom=y+card_height+12
+            if pages>1:
+                canvas.text_colour("#b7d8f6");font(11,bold=True)
+                text(w/2,bottom,"HAND PAGE "+str(page+1)+"/"+str(pages),anchor="c")
+                if page:
+                    text(30,bottom,"◀ PREV",anchor="c");rects.append((22,bottom-12,76,22,("prev",0)))
+                if page<pages-1:
+                    text(w-28,bottom,"NEXT ▶",anchor="c");rects.append((w-100,bottom-12,82,22,("next",0)))
+            wild=self.uno_wild_choices.get(tab)
+            selected=next((c for c in own["cards"] if c["card_id"]==wild and c["color"]=="wild"),None)
+            if selected and active:
+                color_y=max(bottom+20,475)
+                canvas.text_colour("#fff5c0");font(10,bold=True)
+                text(w/2,color_y-12,"WILD  ·  CHOOSE COLOR",anchor="c")
+                choices=data["colors"];space=6;bw=min(98,(w-45-3*space)/4)
+                left=(w-(4*bw+3*space))/2
+                for ci,color in enumerate(choices):
+                    x=left+ci*(bw+space)
+                    canvas.brush(palette[color]);canvas.pen("#fff5d8",1)
+                    rect(x,color_y,bw,27,radius=6)
+                    canvas.text_colour("#13253a" if color=="yellow" else "#fff7ea")
+                    font(10,bold=True);text(x+bw/2,color_y+13,color.upper(),anchor="c")
+                    rects.append((x,color_y,bw,27,("color",ci)))
+            else:
+                color_y=max(bottom+19,475)
+                if active:
+                    canvas.brush("#edbc60");canvas.pen("#fff0b6",1)
+                    rect(w/2-99,color_y,198,30,radius=8)
+                    canvas.text_colour("#14283a");font(12,bold=True)
+                    text(w/2,color_y+15,"⬇ DRAW & PASS  📡",anchor="c")
+                    rects.append((w/2-99,color_y,198,30,("draw",255)))
+        else:
+            canvas.text_colour("#d5e6fc");font(12)
+            text(w/2,367,"WATCHING · ALL HANDS FACE-DOWN",anchor="c")
+        if data["phase"]=="winner":
+            canvas.text_colour("#ffe08c");font(18,bold=True)
+            text(w/2,h-32,str(view.get("winner") or "PLAYER")+" WINS UNO!",anchor="c")
+        rects=[(x,sy(y),width,height*scale,action) for x,y,width,height,action in rects]
+        self.hitboxes[tab]=dict(kind="uno",sid=row["id"],revision=row.get("revision"),rects=rects)
+
     def _paint_poker(self, canvas, row, tab):
         """Paint the native felt table; show only this station's card faces."""
         view=row["view"];data=view["poker"]
@@ -2976,7 +3101,8 @@ class NativeArcadeTabs:
         canvas.text_colour("#f4d38e");font(11,bold=True)
         label(w/2,125,"♠  ♥  THE CARD ROOM  ♦  ♣",anchor="c")
         canvas.text_colour("#fff4dc");font(22,bold=True)
-        label(w/2,154,"FIVE-CARD DRAW",anchor="c")
+        label(w/2,154,{"holdem":"TEXAS HOLD'EM","omaha":"OMAHA","draw":"FIVE-CARD DRAW"}.get(
+            data.get("variant","draw")),anchor="c")
         canvas.text_colour("#cde3d2");font(11)
         status="SHOWDOWN" if data["phase"]=="showdown" else (
             "YOUR DRAW" if row.get("current_player")==mine else
@@ -3011,11 +3137,18 @@ class NativeArcadeTabs:
                           else "AT THE TABLE" if index==data["turn_index"] else "ON DECK")
                 canvas.text_colour("#c6dfd0");font(9)
                 label(x+seat_w/2,y+75,progress+"  ·  HAND HIDDEN",anchor="c")
+        if data.get("variant"):
+            canvas.text_colour("#ffe3a1");font(10,bold=True)
+            board_faces=[card["value"]+card["suit"] for card in data.get("board",[])]
+            display=" · ".join(board_faces+["◆"]*(5-len(board_faces)))
+            label(w/2,296,data["street"].upper()+"  ·  "+display,anchor="c")
         if own:
             canvas.text_colour("#ffe2a1");font(12,bold=True)
-            label(w/2,300,"YOUR HAND  ·  "+own["hand_name"].upper()+("  ·  TAP UP TO THREE TO DISCARD" if data["phase"]=="draw" else ""),anchor="c")
+            label(w/2,320 if data.get("variant") else 300,"YOUR HAND  ·  "+own["hand_name"].upper()+("  ·  TAP UP TO THREE TO DISCARD" if data["phase"]=="draw" else ""),anchor="c")
             gap=8;card_w=min(64,(w-58-4*gap)/5);card_h=min(82,max(60,h-390))
-            total=5*card_w+4*gap;left=(w-total)/2;y=315
+            count=len(own["cards"])
+            total=count*card_w+(count-1)*gap;left=(w-total)/2
+            y=336 if data.get("variant") else 315
             for i,card in enumerate(own["cards"]):
                 x=left+i*(card_w+gap)
                 canvas.brush("#fff0c8" if i in selected else "#fffaf0")
@@ -3033,7 +3166,8 @@ class NativeArcadeTabs:
                     label(x+card_w/2,y+card_h-20,"DISCARD",anchor="c")
                 if can_draw:rects.append((x,y,card_w,card_h,("toggle",i)))
             canvas.text_colour("#d5e9d9");font(10)
-            label(w/2,y+card_h+17,str(len(selected))+" selected · "+str(5-len(selected))+" staying",anchor="c")
+            if data["phase"]=="draw":
+                label(w/2,y+card_h+17,str(len(selected))+" selected · "+str(5-len(selected))+" staying",anchor="c")
             if can_draw:
                 button_y=y+card_h+29;button_h=30;button_gap=10
                 button_w=min(150,(w-48-button_gap)/2)
@@ -3086,6 +3220,8 @@ class NativeArcadeTabs:
         self.hitboxes[tab]=dict(kind="poker",sid=row["id"],revision=row.get("revision"),rects=rects)
 
     def _paint_table_game(self, canvas, row, tab):
+        if row.get("game_id")==15:
+            return self._paint_uno(canvas,row,tab)
         if row.get("game_id")==16:
             return self._paint_poker(canvas,row,tab)
         view = row["view"]
@@ -3595,6 +3731,30 @@ class NativeArcadeTabs:
             for x,y,w,h,command in hit["rects"]:
                 if x <= e.x < x+w and y <= e.y < y+h:
                     self._wayfarer_action(e.tab, row, command)
+                    return
+        elif hit["kind"] == "uno":
+            for x,y,w,h,action in hit["rects"]:
+                if x<=e.x<x+w and y<=e.y<y+h:
+                    kind,value=action
+                    if kind=="prev":
+                        self.uno_pages[e.tab]=max(0,self.uno_pages.get(e.tab,0)-1)
+                        self.plugin.refresh(e.tab)
+                    elif kind=="next":
+                        self.uno_pages[e.tab]=self.uno_pages.get(e.tab,0)+1
+                        self.plugin.refresh(e.tab)
+                    elif kind=="wild":
+                        self.uno_wild_choices[e.tab]=value
+                        self.plugin.refresh(e.tab)
+                    elif kind=="color":
+                        wild=self.uno_wild_choices.pop(e.tab,None)
+                        if wild is not None:
+                            self._perform(self._engine().legal_action,hit["sid"],bytes([wild,value]))
+                    elif kind=="play":
+                        self.uno_wild_choices.pop(e.tab,None)
+                        self._perform(self._engine().legal_action,hit["sid"],bytes([value]))
+                    elif kind=="draw":
+                        self.uno_wild_choices.pop(e.tab,None)
+                        self._perform(self._engine().legal_action,hit["sid"],bytes([255]))
                     return
         elif hit["kind"] == "poker":
             for x,y,w,h,action in hit["rects"]:

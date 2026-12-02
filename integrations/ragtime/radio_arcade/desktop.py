@@ -365,7 +365,8 @@ GAME_DESCRIPTIONS = {
     "battleship-classic": ("Naval strategy", "Place your fleet and hunt enemy ships."),
     "sea-warfare": ("Tactical strategy", "Command a fleet with sonar, salvos and mines."),
     "signal-siege": ("Experimental co-op", "Build a deck and survive interference waves."),
-    "poker": ("Card game", "Draw up to three cards, keep your hand private on-screen, and take the bragging rights."),
+    "uno": ("Card game", "Bright color-matching cards. Choose Wild colors, draw or play; opponents stay face-down."),
+    "poker": ("Card game", "Pick Draw, Texas Holdem or Omaha. Only your cards appear face-up."),
 }
 
 
@@ -481,6 +482,22 @@ class CreateTableDialog(QDialog):
         category, description = GAME_DESCRIPTIONS.get(game.key, ("Game", "Start a shared game."))
         intro = QLabel(f"{category} · {player_count_label(game)}\n{description}")
         intro.setWordWrap(True); intro.setObjectName("muted"); box.addWidget(intro)
+        self.poker_variant = None
+        self.poker_hands = None
+        if game.key == "poker":
+            box.addWidget(QLabel("Poker variant"))
+            self.poker_variant = QComboBox()
+            for label, variant in (("Five-card Draw", "draw"), ("Texas Hold'em", "holdem"), ("Omaha", "omaha")):
+                self.poker_variant.addItem(label, variant)
+            box.addWidget(self.poker_variant)
+            box.addWidget(QLabel("Match length"))
+            self.poker_hands = QComboBox()
+            for label, count in (("5 hands",5),("10 hands",10),
+                                 ("Unlimited · until a player is out of chips",0),
+                                 ("Quick hand · Draw only",1)):
+                self.poker_hands.addItem(label, count)
+            box.addWidget(self.poker_hands)
+            self.poker_variant.currentIndexChanged.connect(self._poker_variant_changed)
         box.addWidget(QLabel("How do you want others to join?"))
         self.mode = QComboBox()
         self.mode.addItem("Invite a station directly", "direct")
@@ -502,6 +519,18 @@ class CreateTableDialog(QDialog):
         self.peer_input.textChanged.connect(self._update)
         self.peer_input.returnPressed.connect(self._accept)
         self._update()
+
+    def _poker_variant_changed(self):
+        if not self.poker_variant or not self.poker_hands:return
+        quick=self.poker_hands.findData(1)
+        self.poker_hands.model().item(quick).setEnabled(self.poker_variant.currentData()=="draw")
+        if self.poker_hands.currentData()==1 and self.poker_variant.currentData()!="draw":
+            self.poker_hands.setCurrentIndex(0)
+
+    @property
+    def options(self):
+        if self.poker_variant is None:return None
+        return {"variant":self.poker_variant.currentData(),"hands":self.poker_hands.currentData()}
 
     def _update(self):
         hosted = self.mode.currentData() == "hosted"
@@ -1501,7 +1530,7 @@ class ArcadeWindow(QMainWindow):
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.hosted_checkbox.setChecked(dialog.hosted)
             self.peer_input.setText(dialog.peer or "")
-            self._create_table(key, dialog.peer, dialog.hosted)
+            self._create_table(key, dialog.peer, dialog.hosted, options=dialog.options)
 
     def _browse_games(self):
         dialog,scroll,_=themed_scroll_dialog(self,"Choose a game",760,680)
@@ -3161,6 +3190,129 @@ class ArcadeWindow(QMainWindow):
         self.board_layout.setAlignment(Qt.AlignmentFlag(0))
         self.board_layout.addWidget(widget)
 
+    def _render_uno(self, session: dict, view: dict):
+        """UNO card-table UX; only the local seat is rendered face-up."""
+        from PySide6.QtWidgets import QFrame
+        data=view["uno"]
+        mine=self.settings.callsign
+        own=next((h for h in data["hands"] if h["player"]==mine),None)
+        enabled=(own is not None and not self.settings.observer_mode
+                 and session["status"]=="active" and not session["pending_action"]
+                 and not session.get("resync_pending") and
+                 session["current_player"]==mine and
+                 (self.settings.transport=="practice" or self.settings.tx_enabled))
+        colors={"red":("#d83f51","#fff9ee"),"yellow":("#f0cc45","#1b3041"),
+                "green":("#23906c","#fff9ee"),"blue":("#2b6ecc","#fff9ee"),
+                "wild":("#393c78","#fff9ee")}
+        root=QFrame()
+        root.setObjectName("unoTable")
+        root.setStyleSheet("""
+            QFrame#unoTable {background:qradialgradient(cx:.5,cy:.3,radius:.8,
+                stop:0 #1d4e6c,stop:1 #10233d);border:2px solid #4b77ab;border-radius:22px;}
+            QLabel {color:#e8f4ff;background:transparent;}
+            QLabel#unoTitle {font-size:24px;font-weight:900;color:#ffe182;}
+            QLabel#unoInfo {color:#ccdaed;font-size:12px;}
+            QPushButton#unoCard {border:3px solid #fff9e6;border-radius:12px;
+                min-width:58px;min-height:82px;font-size:20px;font-weight:900;}
+            QPushButton#unoCard:disabled {border-color:#527191;}
+            QLabel#unoBack {background:#233a83;border:1px solid #c9ba75;border-radius:5px;
+                color:#ffe2a4;font-size:15px;min-width:22px;min-height:29px;}
+            QPushButton#unoPick {border:2px solid #fff5d2;border-radius:8px;padding:10px;font-weight:900;}
+            QPushButton#unoDraw {background:#e9bd5d;color:#253244;
+                padding:12px;border:1px solid #ffe59d;border-radius:9px;font-weight:900;}
+        """)
+        layout=QVBoxLayout(root);layout.setContentsMargins(16,16,16,16);layout.setSpacing(10)
+        title=QLabel("UNO!  ·  COLOR CLASH");title.setObjectName("unoTitle")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter);layout.addWidget(title)
+        subtitle=QLabel("MATCH THE COLOR OR FACE  ·  WILDS PICK A NEW COLOR")
+        subtitle.setObjectName("unoInfo");subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter);layout.addWidget(subtitle)
+        header=QHBoxLayout();header.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        deck=QLabel(f"◆  DECK\n{data['deck_count']} cards")
+        deck.setAlignment(Qt.AlignmentFlag.AlignCenter);header.addWidget(deck)
+        top=data["top"]
+        discard=QLabel(top["face"])
+        discard.setObjectName("unoUpcard")
+        discard.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        bg,fg=colors[top["color"]]
+        discard.setStyleSheet(f"background:{bg};color:{fg};border:5px solid #fff9e3;"
+                              "border-radius:14px;font-size:28px;font-weight:900;"
+                              "min-width:78px;min-height:112px;")
+        header.addWidget(discard)
+        color_label=QLabel("ACTIVE COLOR\n"+data["color"].upper())
+        color_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        active_bg,active_fg=colors[data["color"]]
+        color_label.setStyleSheet(f"background:{active_bg};color:{active_fg};border-radius:9px;"
+                                  "padding:12px;font-weight:800;")
+        header.addWidget(color_label);layout.addLayout(header)
+        status=QLabel(("GAME OVER" if data["phase"]=="winner" else
+                       "YOUR TURN" if session["current_player"]==mine else
+                       f"WAITING FOR {session['current_player']}")
+                      +("  ·  ↻ CLOCKWISE" if data["direction"]==1 else "  ·  ↺ REVERSED"))
+        status.setStyleSheet("color:#ffe182;font-weight:800;");status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(status)
+        for seat in data["hands"]:
+            if seat["player"]==mine:continue
+            opponent=QFrame();opponent.setStyleSheet(
+                "background:#112b44;border:1px solid #406994;border-radius:10px;")
+            row=QVBoxLayout(opponent);row.setContentsMargins(8,6,8,6);row.setSpacing(4)
+            name=QLabel(f"{seat['player']}  ·  {seat['count']} cards"
+                        +("  ·  UNO!" if seat["uno"] else ""))
+            name.setAlignment(Qt.AlignmentFlag.AlignCenter);row.addWidget(name)
+            backs=QHBoxLayout();backs.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            for _ in range(min(seat["count"],12)):
+                back=QLabel("✦");back.setObjectName("unoBack")
+                back.setAlignment(Qt.AlignmentFlag.AlignCenter);backs.addWidget(back)
+            if seat["count"]>12:
+                backs.addWidget(QLabel(f"+{seat['count']-12}"))
+            row.addLayout(backs);layout.addWidget(opponent)
+        if own:
+            own_title=QLabel("YOUR HAND"+("  ·  UNO!" if own["uno"] else
+                                           f"  ·  {own['count']} CARDS"))
+            own_title.setStyleSheet("color:#ffe182;font-size:15px;font-weight:900;")
+            own_title.setAlignment(Qt.AlignmentFlag.AlignCenter);layout.addWidget(own_title)
+            grid=QGridLayout();grid.setSpacing(7)
+            for index,card in enumerate(own["cards"]):
+                button=QPushButton(card["face"]);button.setObjectName("unoCard")
+                bg,fg=colors[card["color"]]
+                button.setStyleSheet(f"background:{bg};color:{fg};"
+                                     "border:3px solid #fff9e3;border-radius:11px;"
+                                     "min-height:78px;min-width:57px;font-size:19px;font-weight:900;"
+                                     +("opacity:.5;" if not card["playable"] else ""))
+                button.setToolTip(card["label"]+
+                                  (" · playable" if card["playable"] else " · not playable"))
+                button.setEnabled(enabled and card["playable"])
+                if card["color"]=="wild":
+                    def pick_wild(checked=False,card_id=card["card_id"]):
+                        dialog=QDialog(self);dialog.setWindowTitle("Wild card · choose a color")
+                        box=QVBoxLayout(dialog);box.addWidget(QLabel("Choose your next color"))
+                        picks=QGridLayout()
+                        for i,color in enumerate(data["colors"]):
+                            choose=QPushButton(color.title());choose.setObjectName("unoPick")
+                            bg,fg=colors[color]
+                            choose.setStyleSheet(f"background:{bg};color:{fg};border-radius:8px;padding:12px;")
+                            choose.clicked.connect(lambda checked=False,c=card_id,j=i:
+                                                   (dialog.accept(),self._submit_action(bytes([c,j]))))
+                            picks.addWidget(choose,i//2,i%2)
+                        box.addLayout(picks);dialog.exec()
+                    button.clicked.connect(pick_wild)
+                else:
+                    button.clicked.connect(lambda checked=False,c=card["card_id"]:
+                                           self._submit_action(bytes([c])))
+                grid.addWidget(button,index//7,index%7)
+            layout.addLayout(grid)
+            draw=QPushButton("⬇  DRAW & PASS  📡");draw.setObjectName("unoDraw")
+            draw.setEnabled(enabled)
+            draw.clicked.connect(lambda:self._submit_action(bytes([255])))
+            layout.addWidget(draw)
+        else:
+            watch=QLabel("WATCHING · ALL HANDS FACE-DOWN")
+            watch.setAlignment(Qt.AlignmentFlag.AlignCenter);layout.addWidget(watch)
+        if data["phase"]=="winner":
+            champion=QLabel("🏆  "+str(view.get("winner"))+" WINS UNO!")
+            champion.setStyleSheet("color:#ffe182;font-size:22px;font-weight:900;")
+            champion.setAlignment(Qt.AlignmentFlag.AlignCenter);layout.addWidget(champion)
+        self.board_layout.addWidget(root)
+
     def _render_poker(self, session: dict, view: dict):
         """Playful five-card-draw table; only this station's hand is face-up."""
         from PySide6.QtWidgets import QFrame
@@ -3211,7 +3363,9 @@ class ArcadeWindow(QMainWindow):
         box=QVBoxLayout(table);box.setContentsMargins(20,18,20,18);box.setSpacing(12)
         eyebrow=QLabel("♠  THE CARD ROOM  ♥");eyebrow.setObjectName("pokerEyebrow")
         eyebrow.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(eyebrow)
-        title=QLabel("FIVE-CARD DRAW");title.setStyleSheet("font-size:23px;font-weight:900;color:#fff7e5;")
+        title=QLabel({"holdem":"TEXAS HOLD'EM","omaha":"OMAHA","draw":"FIVE-CARD DRAW"}.get(
+            poker.get("variant","draw")))
+        title.setStyleSheet("font-size:23px;font-weight:900;color:#fff7e5;")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(title)
         status=("SHOWDOWN" if poker["phase"]=="showdown" else
                 f"{session['current_player']} IS DRAWING" if session["current_player"] else "ROUND COMPLETE")
@@ -3250,6 +3404,22 @@ class ArcadeWindow(QMainWindow):
             seats.addWidget(seat)
         if seats.count():
             box.addLayout(seats)
+        if poker.get("variant"):
+            board_title=QLabel(("OMAHA · USE TWO HOLE CARDS" if poker["variant"]=="omaha" else "TEXAS HOLD'EM · BEST FIVE")
+                               +"  ·  "+poker["street"].upper())
+            board_title.setStyleSheet("color:#ffe4a5;font-size:12px;font-weight:800;")
+            board_title.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(board_title)
+            cards_row=QHBoxLayout();cards_row.setAlignment(Qt.AlignmentFlag.AlignCenter);cards_row.setSpacing(7)
+            for position in range(5):
+                card=poker["board"][position] if position<len(poker["board"]) else None
+                label=QLabel(card["value"]+card["suit"] if card else "◆")
+                label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                label.setStyleSheet("background:#fffaf0;color:"+
+                    ("#c73548" if card and card["color"]=="red" else "#172e32" if card else "#344f71")+
+                    ";border:2px solid #d8cdb6;border-radius:7px;"
+                    "font-size:20px;font-weight:900;min-width:46px;min-height:65px;")
+                cards_row.addWidget(label)
+            box.addLayout(cards_row)
         if own:
             own_label=QLabel("YOUR HAND  ·  "+own["hand_name"].upper()+"  ·  TAP UP TO THREE TO DISCARD")
             own_label.setStyleSheet("color:#ffe3a1;font-size:12px;font-weight:900;letter-spacing:1px;")
@@ -3324,6 +3494,8 @@ class ArcadeWindow(QMainWindow):
             self._render_world_conquest(session, view)
         elif view["kind"] == "table-game" and session["game_id"] == 18 and view.get("version") == 3:
             self._render_wayfarer_adventure(session, view)
+        elif view["kind"] == "table-game" and session["game_id"] == 15:
+            self._render_uno(session, view)
         elif view["kind"] == "table-game" and session["game_id"] == 16:
             self._render_poker(session, view)
         elif view["kind"] == "table-game":
@@ -4675,11 +4847,40 @@ class ArcadeWindow(QMainWindow):
         hosted = self.hosted_checkbox.isChecked() and self.settings.transport == "broadcast"
         self._create_table(game, None if hosted else peer, hosted)
 
-    def _create_table(self, game, peer, hosted):
+    def _create_table(self, game, peer, hosted, options=None):
         if not self.engine or game is None or self.settings.observer_mode or self._creating_table:
             return
         if self.settings.transport != "practice" and not self.settings.tx_enabled:
             return
+        if game == "poker" and options is None:
+            # The compact create button and practice library share the same
+            # table-creation choices as the full radio invitation dialog.
+            variant_dialog=QDialog(self)
+            variant_dialog.setWindowTitle("New Poker table · variant and match length")
+            controls=QVBoxLayout(variant_dialog)
+            controls.addWidget(QLabel("Variant"))
+            variant=QComboBox()
+            for label,key in (("Five-card Draw","draw"),("Texas Hold'em","holdem"),("Omaha","omaha")):
+                variant.addItem(label,key)
+            controls.addWidget(variant)
+            controls.addWidget(QLabel("Match length"))
+            length=QComboBox()
+            for label,count in (("5 hands",5),("10 hands",10),
+                                ("Unlimited",0),("Quick single hand · Draw only",1)):
+                length.addItem(label,count)
+            controls.addWidget(length)
+            def update():
+                quick=length.findData(1)
+                length.model().item(quick).setEnabled(variant.currentData()=="draw")
+                if length.currentData()==1 and variant.currentData()!="draw":
+                    length.setCurrentIndex(0)
+            variant.currentIndexChanged.connect(update)
+            buttons=QHBoxLayout()
+            ok=QPushButton("Create table");ok.clicked.connect(variant_dialog.accept)
+            cancel=QPushButton("Cancel");cancel.clicked.connect(variant_dialog.reject)
+            buttons.addWidget(cancel);buttons.addWidget(ok);controls.addLayout(buttons)
+            if variant_dialog.exec()!=QDialog.DialogCode.Accepted:return
+            options={"variant":variant.currentData(),"hands":length.currentData()}
         self._creating_table = True
         self.library_button.setEnabled(False)
         def created(sid):
@@ -4690,7 +4891,7 @@ class ArcadeWindow(QMainWindow):
             self._creating_table = False
             self.library_button.setEnabled(True)
             QMessageBox.warning(self, "Couldn't create table", error)
-        self._run(partial(self.engine.create_game, game, peer, hosted=hosted), created, failed)
+        self._run(partial(self.engine.create_game, game, peer, hosted=hosted, options=options), created, failed)
 
     def _join_game(self):
         if self.engine and self.selected_id: self._run(partial(self.engine.join_game, self.selected_id))

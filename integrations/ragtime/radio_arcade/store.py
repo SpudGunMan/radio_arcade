@@ -44,7 +44,8 @@ class SessionStore:
                     sync_at REAL NOT NULL DEFAULT 0,
                     sync_requested_at REAL NOT NULL DEFAULT 0,
                     updated REAL NOT NULL, error TEXT NOT NULL DEFAULT '',
-                    hosted INTEGER NOT NULL DEFAULT 0
+                    hosted INTEGER NOT NULL DEFAULT 0,
+                    game_options TEXT NOT NULL DEFAULT '{}'
                 );
                 CREATE TABLE IF NOT EXISTS outbox(
                     session TEXT NOT NULL, target TEXT NOT NULL, kind INTEGER NOT NULL,
@@ -113,6 +114,8 @@ class SessionStore:
                 self.db.execute("ALTER TABLE sessions ADD COLUMN last_action BLOB")
             if "hosted" not in columns:
                 self.db.execute("ALTER TABLE sessions ADD COLUMN hosted INTEGER NOT NULL DEFAULT 0")
+            if "game_options" not in columns:
+                self.db.execute("ALTER TABLE sessions ADD COLUMN game_options TEXT NOT NULL DEFAULT '{}'")
             if "sync_at" not in columns:
                 self.db.execute("ALTER TABLE sessions ADD COLUMN sync_at REAL NOT NULL DEFAULT 0")
             if "sync_requested_at" not in columns:
@@ -199,22 +202,24 @@ class SessionStore:
     def save_session(self, session: dict[str, Any]) -> None:
         with self._lock, self.db:
             self.db.execute("""INSERT INTO sessions
-                (id,game_id,coordinator,players,invited,status,revision,sequence,state,pending_action,chat_sequence,opaque_sequence,last_actor,last_action,sync_at,sync_requested_at,updated,error,hosted)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+                (id,game_id,coordinator,players,invited,status,revision,sequence,state,pending_action,chat_sequence,opaque_sequence,last_actor,last_action,sync_at,sync_requested_at,updated,error,hosted,game_options)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
                 game_id=excluded.game_id,coordinator=excluded.coordinator,players=excluded.players,
                 invited=excluded.invited,status=excluded.status,revision=excluded.revision,
                 sequence=excluded.sequence,state=excluded.state,pending_action=excluded.pending_action,
                 chat_sequence=excluded.chat_sequence,opaque_sequence=excluded.opaque_sequence,
                 last_actor=excluded.last_actor,last_action=excluded.last_action,sync_at=excluded.sync_at,
                 sync_requested_at=excluded.sync_requested_at,
-                updated=excluded.updated,error=excluded.error,hosted=excluded.hosted""",
+                updated=excluded.updated,error=excluded.error,hosted=excluded.hosted,
+                game_options=excluded.game_options""",
                 (session["id"], session["game_id"], session["coordinator"], json.dumps(session["players"]),
                  json.dumps(session["invited"]), session["status"], session["revision"], session["sequence"],
                  session["state"], session["pending_action"], session.get("chat_sequence", 0),
                  session.get("opaque_sequence", 0),
                  session.get("last_actor"), session.get("last_action"), session.get("sync_at", 0),
                  session.get("sync_requested_at", 0),
-                 time.time(), session.get("error", ""), int(session.get("hosted", False))))
+                 time.time(), session.get("error", ""), int(session.get("hosted", False)),
+                 json.dumps(session.get("game_options", {}), separators=(",", ":"))))
 
             if session.get("state") is not None:
                 self.db.execute("INSERT OR IGNORE INTO state_history VALUES(?,?,?)",
@@ -294,7 +299,8 @@ class SessionStore:
                 "last_action": bytes(row["last_action"]) if row["last_action"] is not None else None,
                 "sync_at": row["sync_at"],
                 "sync_requested_at": row["sync_requested_at"],
-                "updated": row["updated"], "error": row["error"], "hosted": bool(row["hosted"])}
+                "updated": row["updated"], "error": row["error"], "hosted": bool(row["hosted"]),
+                "game_options": json.loads(row["game_options"])}
 
     def load_sessions(self) -> list[dict[str, Any]]:
         with self._lock:

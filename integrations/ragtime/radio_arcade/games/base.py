@@ -110,7 +110,9 @@ class GameRegistry:
             raise ValueError(f"unknown game {key!r}") from exc
 
     def catalog(self) -> tuple[GameInfo, ...]:
-        return tuple(GameInfo(g.game_id, g.key, g.name, g.min_players, g.max_players,
+        return tuple(GameInfo(g.game_id, g.key,
+                             g.name + (" (Beta)" if g.game_id in (14,15,16,17,18) else ""),
+                             g.min_players, g.max_players,
                              clients=tuple(getattr(g, "ui_clients", ("desktop", "tui", "web"))))
                      for g in sorted(self._by_id.values(), key=lambda game: game.game_id))
 

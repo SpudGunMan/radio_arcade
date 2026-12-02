@@ -341,7 +341,7 @@ class WebController:
             "create_game": lambda: engine.create_game(
                 str(data.get("game", "")),
                 str(data["peer"]) if data.get("peer") else None,
-                hosted=bool(data.get("hosted", False))),
+                hosted=bool(data.get("hosted", False)), options=data.get("options")),
             "call_cq": lambda: engine.call_cq(str(data["game"]) if data.get("game") else None),
             "answer_cq": lambda: engine.answer_cq(str(data.get("callsign", "")), str(data.get("game", ""))),
             "invite_player": lambda: engine.invite_player(sid, str(data.get("peer", ""))),

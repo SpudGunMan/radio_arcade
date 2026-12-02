@@ -84,17 +84,45 @@ def choose(game, state, players, actor, rng=random, difficulty="standard"):
     if difficulty not in ("casual","standard","challenging"):
         raise ValueError("invalid AI difficulty")
     key = game.key
+    if key == "uno":
+        hand=state["hands"][state["turn"]]
+        playable=[card for card in hand if game.legal(state,card)]
+        if not playable:
+            return bytes([255])  # draw & pass
+        # Prefer ordinary playable cards, saving wilds until useful.
+        cards=sorted(playable,key=lambda card:(card>=52,card%13<10))
+        card=cards[0]
+        if card>=52:
+            from collections import Counter
+            remaining=[c//13 for c in hand if c<52 and c!=card]
+            chosen=Counter(remaining).most_common(1)[0][0] if remaining else rng.randrange(4)
+            return bytes([card,chosen])
+        return bytes([card])
     if key == "poker":
         if state.get("phase") in ("prebet","postbet"):
             from .games import poker_tournament as t
             options=t.choices(state)
-            category=game.rank(state["hands"][state["turn"]])[0]
+            if "variant" in state:
+                from .games.poker_holdem import best_rank
+                # Pre-flop uses a conservative approximation for betting; the
+                # public state still contains the full deal for both clients.
+                if state["visible"] < 3:
+                    hole = state["hands"][state["turn"]]
+                    category = 1 if len({card%13 for card in hole})<len(hole) else 0
+                else:
+                    category = best_rank(game,state["hands"][state["turn"]],
+                                         state["board"][:state["visible"]],state["variant"])[0] if (
+                                             state["variant"]=="holdem" or len(state["board"][:state["visible"]])>=3) else 0
+            else:
+                category=game.rank(state["hands"][state["turn"]])[0]
             owed=max(state["committed"])-state["committed"][state["turn"]]
             if owed and category==0 and owed>10:
                 return bytes([t.FOLD])
             if not owed and category>=2 and any(x["action"]==[t.BET10] for x in options):
                 return bytes([t.BET10])
             return bytes([t.CHECK_CALL])
+        if "variant" in state:
+            raise ValueError("Hold'em/Omaha does not use discard actions")
         return _poker_draw(game,state)
     if key == "open-word-tiles":
         from .word_ai import choose_word

@@ -11,7 +11,7 @@ GUIDES = {
         "Capture all 42 regions to win. This open-information edition does not use Risk cards or trade-ins.",
     ],
     "dots-and-boxes": ["Select a dashed edge. Complete a box to score and take another turn.", "Claim the most boxes to win."],
-    "uno": ["Match the discard color or rank, or play a wild and choose a color.", "This simplified open-hand edition uses 56 cards; drawing ends your turn."],
+    "uno": ["Your colored cards are face-up; opponents' cards are shown as backs. The on-wire game state is still public.", "Play a card that matches the active color or face on the discard pile. Skip, Reverse and +2 change the next turn; Wild lets you choose any color.", "You can draw and pass instead of playing. The first player to empty their hand wins. A single remaining card automatically displays UNO! on the table. No extra RF message is required."],
     "poker": ["Your cards are face-up; opponents are face-down. Radio state remains public.", "At a two-player table choose 5 hands, 10 hands, or Unlimited. Both players get 100 play chips; each hand antes 5. Check, bet, raise, call, or fold before and after the draw.", "Select up to three discards or stand pat. The match ends at the hand limit or when a player runs out of chips after a hand. Quick single-hand play remains available. No money or prizes."],
     "tic-tac-toe": ["Choose an empty square to place your mark.", "Make three in a row horizontally, vertically or diagonally to win. A full board without a winner is a draw."],
     "nim": ["Choose one pile and remove one or more stones from it.", "Take the last remaining stone to win. Plan ahead so your opponent must leave you a winning move."],

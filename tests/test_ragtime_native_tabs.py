@@ -240,6 +240,73 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(self.ab.engine.session(sid)["revision"],3)
         self.assertFalse(self.a.errors)
 
+    def test_uno_native_hidden_hand_page_draw_and_two_station_sync(self):
+        sid=self._invite("uno");self._accept(sid)
+        tab="game:"+sid
+        row=self.aa.engine.session(sid)
+        self.assertEqual(row["game_id"],15)
+        self.assertEqual(row["view"]["uno"]["hands"][0]["count"],7)
+        self.assertEqual(row["view"]["uno"]["hands"][1]["count"],7)
+        def click(fake, arcade, action, *, width=360,height=360):
+            fake.paint(tab,width=width,height=height)
+            rect=next(r for r in arcade.tabs.hitboxes[tab]["rects"] if r[4]==action)
+            x,y,w,h,_=rect
+            self.assertTrue(0<=x<x+w<=width and 0<=y<y+h<=height)
+            fake.pointer(tab,"down",x+w/2,y+h/2)
+            fake.pointer(tab,"up",x+w/2,y+h/2)
+            pump(self.a,self.b)
+            self.assertEqual(self.aa.engine.session(sid)["state"],
+                             self.ab.engine.session(sid)["state"])
+        ops=self.a.paint(tab,width=360,height=360)
+        self.assertEqual(self.aa.tabs.hitboxes[tab]["kind"],"uno")
+        text=[op[3] for op in ops if op[0]=="text"]
+        self.assertTrue(any("YOUR HAND" in entry for entry in text))
+        self.assertTrue(any("▧" in entry for entry in text))
+        self.assertEqual(len(row["state"]),64)
+        # Seven local cards are paged on the small canvas, without TX.
+        self.assertIn(("next",0),[r[4] for r in self.aa.tabs.hitboxes[tab]["rects"]])
+        before=self.aa.engine.session(sid)["revision"]
+        click(self.a,self.aa,("next",0))
+        self.assertEqual(self.aa.engine.session(sid)["revision"],before)
+        self.assertEqual(self.aa.tabs.uno_pages[tab],1)
+        click(self.a,self.aa,("draw",255))
+        self.assertEqual(self.aa.engine.session(sid)["revision"],before+1)
+        self.assertEqual(self.ab.engine.session(sid)["current_player"],"K7ABC")
+        guest_ops=self.b.paint(tab,width=360,height=360)
+        self.assertTrue(any("YOUR HAND" in op[3] for op in guest_ops if op[0]=="text"))
+
+    def test_holdem_omaha_native_public_board_and_private_hole_cards(self):
+        for variant, count in (("holdem",2),("omaha",4)):
+            with self.subTest(variant=variant):
+                self.aa.tabs._created({"game":"poker","peer":"K7ABC",
+                                      "poker_variant":variant,"poker_hands":"5"})
+                pump(self.a,self.b)
+                sid=self.ab.engine.sessions()[0]["id"]
+                self._accept(sid)
+                tab="game:"+sid
+                row=self.aa.engine.session(sid)
+                self.assertEqual(row["view"]["poker"]["variant"],variant)
+                self.assertEqual(len(row["state"]),77)
+                self.assertEqual(row["view"]["poker"]["board_count"],0)
+                def click(fake,arcade,action):
+                    fake.paint(tab,width=360,height=360)
+                    r=next(rect for rect in arcade.tabs.hitboxes[tab]["rects"] if rect[4]==action)
+                    x,y,w,h,_=r
+                    self.assertTrue(0<=x<x+w<=360 and 0<=y<y+h<=360)
+                    fake.pointer(tab,"down",x+w/2,y+h/2)
+                    fake.pointer(tab,"up",x+w/2,y+h/2)
+                    pump(self.a,self.b)
+                ops=self.a.paint(tab,width=360,height=360)
+                texts=[op[3] for op in ops if op[0]=="text"]
+                self.assertEqual(self.aa.tabs.hitboxes[tab]["kind"],"poker")
+                self.assertEqual(texts.count("✦"),count)
+                self.assertTrue(any("◆" in entry for entry in texts))
+                click(self.a,self.aa,("option",48))
+                click(self.b,self.ab,("option",48))
+                row=self.aa.engine.session(sid)
+                self.assertEqual(row["view"]["poker"]["board_count"],3)
+                self.assertEqual(row["state"],self.ab.engine.session(sid)["state"])
+
     def test_poker_tournament_native_bets_and_two_station_convergence(self):
         sid=self._invite("poker");self._accept(sid);tab="game:"+sid
         def click(fake,arcade,action,width=700,height=560):

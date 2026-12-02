@@ -85,7 +85,8 @@ def deck_order(players, size, tag):
 class UnoGame(TableGame):
     game_id=15
     key="uno"
-    name="UNO (open hands)"
+    name="UNO"
+    ui_clients=("desktop","tui","web")
     # 56 unique cards: each color 0..9, skip, reverse, draw two; four wilds.
     colors=("Red","Yellow","Green","Blue")
     @classmethod
@@ -147,22 +148,44 @@ class UnoGame(TableGame):
         if len(a)==2 and 52<=a[0]<56 and a[1]<4: return "wild: "+self.colors[a[1]]
         raise ValueError("invalid card action")
     def view_model(self,s,players):
-        lines=[f"Discard: {self.label(s['discard'][-1])} · {self.colors[s['color']]} · Deck {len(s['deck'])}",
-               "Open hands · simplified 56-card edition · draw ends turn"]
-        lines += [p+": "+", ".join(map(self.label,h)) for p,h in zip(players,s["hands"])]
+        # Presentation only: the on-wire inventory remains explicit and public.
+        # Each frontend chooses its local hand and renders other seats as backs.
+        top=s["discard"][-1]
+        seats=[]
+        for i,hand in enumerate(s["hands"]):
+            cards=[dict(card_id=c,label=self.label(c),
+                        face=(str(c%13) if c%13<10 else ("Skip","Reverse","+2")[c%13-10]) if c<52 else "WILD",
+                        color=self.colors[c//13].lower() if c<52 else "wild",
+                        playable=self.legal(s,c),
+                        action=[c] if c<52 else None) for c in hand]
+            seats.append(dict(player=players[i],cards=cards,count=len(hand),
+                              uno=len(hand)==1,done=len(hand)==0))
+        top_card=dict(label=self.label(top),
+                      face=(str(top%13) if top%13<10 else ("Skip","Reverse","+2")[top%13-10]) if top<52 else "WILD",
+                      color=self.colors[top//13].lower() if top<52 else "wild",
+                      card_id=top)
+        lines=[f"Discard: {top_card['label']} · Color {self.colors[s['color']]} · Deck {len(s['deck'])}",
+               "Your hand only · opponents' cards are face-down on screen"]
         choices=[]
         if not s["finished"]:
             for c in s["hands"][s["turn"]]:
                 if self.legal(s,c):
-                    choices.extend([dict(label=self.label(c)+" → "+color,action=[c,i]) for i,color in enumerate(self.colors)] if c>=52 else [dict(label=self.label(c),action=[c])])
+                    choices.extend([dict(label=self.label(c)+" → "+color,action=[c,j])
+                                    for j,color in enumerate(self.colors)] if c>=52 else
+                                   [dict(label=self.label(c),action=[c])])
             choices.append(dict(label="Draw & pass",action=[255]))
-        return self.view(s,players,self.name,lines,choices)
+        return self.view(s,players,self.name,lines,choices,
+                         uno=dict(hands=seats,top=top_card,color=self.colors[s["color"]].lower(),
+                                  colors=[c.lower() for c in self.colors],
+                                  direction=s["direction"],deck_count=len(s["deck"]),
+                                  discard_count=len(s["discard"]),turn_index=s["turn"],
+                                  phase="winner" if s["finished"] else "play"))
 
 class PokerGame(TableGame):
     game_id=16
     ui_clients=("desktop","tui","web")
     key="poker"
-    name="Five-card draw poker"
+    name="Poker"
     ranks=("2","3","4","5","6","7","8","9","10","J","Q","K","A")
     @classmethod
     def label(cls,c): return cls.ranks[c%13]+"♣♦♥♠"[c//13]
@@ -202,6 +225,9 @@ class PokerGame(TableGame):
         return s
     def apply_action(self,state,players,actor,a):
         from . import poker_tournament as tournament
+        if "variant" in state:
+            from . import poker_holdem
+            return poker_holdem.apply(self,state,players,actor,a)
         if "limit" in state:
             return tournament.apply(self,state,players,actor,a)
         self.check(state,players,actor)
@@ -215,11 +241,17 @@ class PokerGame(TableGame):
         s["finished"]=s["turn"]==s["n"]
         return self.result(s)
     def encode_state(self,s):
+        if "variant" in s:
+            from . import poker_holdem
+            return poker_holdem.encode(s)
         if "limit" in s:
             from . import poker_tournament
             return poker_tournament.encode(s)
         return bytes([s["n"],s["turn"],len(s["discard"]),*(c for h in s["hands"] for c in h),*s["discard"],*s["deck"]])
     def decode_state(self,b):
+        if b and b[0] in (0xA3,0xA4):
+            from . import poker_holdem
+            return poker_holdem.decode(b)
         if b and b[0]==0xA2:
             from . import poker_tournament
             return poker_tournament.decode(b)
@@ -236,9 +268,12 @@ class PokerGame(TableGame):
         if len(a)!=1 or a[0]>=32 or a[0].bit_count()>3: raise ValueError("invalid draw")
         return "stand pat" if not a[0] else "replace "+", ".join(str(i+1) for i in range(5) if a[0]&(1<<i))
     def view_model(self,s,players):
-        # The shared state intentionally contains every card in ordinary,
-        # readable protocol bytes. Each frontend decides which faces to draw:
-        # only the local player's own five cards are shown face-up.
+        # Every card remains an ordinary readable protocol byte. Only the
+        # screen presentation conceals opponents' private cards.
+        from . import poker_holdem
+        community = s.get("board", [])
+        is_shared = "variant" in s
+        visible = s.get("visible", 0)
         hands=[]
         for player, hand in zip(players,s["hands"]):
             cards=[]
@@ -248,18 +283,30 @@ class PokerGame(TableGame):
                                   color="red" if card//13 in (1,2) else "black",
                                   card_id=card))
             hands.append(dict(player=player,cards=cards,count=len(cards),
-                              hand_name=self.hand_name(hand)))
+                              hand_name=(self.HAND_NAMES[poker_holdem.best_rank(
+                                  self, hand, community[:visible], s["variant"])[0]]
+                                  if visible >= 3 else "Waiting for flop")
+                              if is_shared else self.hand_name(hand)))
         lines=["FIVE-CARD DRAW  ·  ONE DRAW EACH  ·  BEST HAND WINS",
                "Choose up to three cards to replace, or stand pat.",
                "Opponents' cards are face-down on screen."]
-        choices=[] if s["finished"] else [
+        choices=[] if is_shared or s["finished"] else [
             dict(label=self.describe_action(bytes([mask])),action=[mask])
             for mask in range(32) if mask.bit_count()<=3]
-        data=dict(hands=hands,deck_count=len(s["deck"]),discard_count=len(s["discard"]),
+        data=dict(hands=hands,deck_count=len(s["deck"]),discard_count=len(s.get("discard",[])),
                   phase="showdown" if s["finished"] else "draw",
                   turn_index=s["turn"],max_discards=3)
         from . import poker_tournament as tournament
         if "limit" in s:
+            if is_shared:
+                data["variant"] = s["variant"]
+                data["board"] = [dict(value=self.label(c)[:-1],suit=self.label(c)[-1],
+                                      color="red" if c//13 in (1,2) else "black",
+                                      card_id=c) for c in community[:visible]]
+                data["board_count"] = visible
+                data["phase"] = s["phase"]
+                data["street"] = ("Pre-flop","Flop","Turn","River","Showdown")[min(s["street"],4)]
+                data["max_discards"] = 0
             data.update(phase=s["phase"],hand=s["hand"],limit=s["limit"],pot=s["pot"],
                         stacks=s["stacks"],last_pot=s["last_pot"],
                         last_winner=players[s["last_winner"]] if s["last_winner"]>=0 else None,

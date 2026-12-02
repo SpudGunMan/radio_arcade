@@ -21,9 +21,10 @@ The discard action remains a five-bit mask in one byte: bit 0 selects card 1, bi
 
 ## Heads-up play-chip tournaments
 
-Before the first draw at a two-player table, the first player may choose
-**5 hands**, **10 hands**, or **Unlimited**. Drawing or standing pat instead
-keeps the original single-hand game (also retained for 3–4 players).
+At table creation, a two-player game can select **5 hands**, **10 hands**, or
+**Unlimited**, and the poker variant. Older quick-hand tables retain the
+first-draw duration selector for compatibility. Three- and four-player tables
+remain quick Five-card Draw only.
 
 Each tournament starts with 100 virtual chips per station. Both ante five
 chips (or the smaller remaining stack). Betting takes place before and

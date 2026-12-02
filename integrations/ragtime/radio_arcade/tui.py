@@ -318,6 +318,23 @@ class ArcadeTUI(App):
     .world-tui-actions { align:center middle; height:4; }
     .world-tui-actions Button { width:1fr; min-width:10; height:3; margin:0 1; text-style:bold; }
     .world-tui-actions Select,.world-tui-actions Input { width:1fr; min-width:10; margin:0 1; }
+    .uno-title { color:#ffdb75; text-style:bold; text-align:center; height:2; }
+    .uno-meta { color:#c1e5ff; text-align:center; height:auto; }
+    .uno-top { height:3; content-align:center middle; text-style:bold; border:round #527fb5; }
+    .uno-seat { color:#ffeaba; text-align:center; text-style:bold; height:1; }
+    .uno-backs { color:#bbadf8; text-align:center; height:2; }
+    .uno-cards { height:6; align:center middle; }
+    .uno-card { width:10; min-width:10; height:5; margin:0 1; text-style:bold; border:round #fff4d1; }
+    .uno-red { background:#b6273a; color:white; }
+    .uno-yellow { background:#f0cd44; color:#192436; }
+    .uno-green { background:#23754e; color:white; }
+    .uno-blue { background:#2862b5; color:white; }
+    .uno-wild { background:#493b7d; color:#ffe28b; }
+    .uno-unplayable { text-opacity:45%; }
+    .uno-draw { width:100%; background:#e8b954; color:#162d41; text-style:bold; }
+    .poker-board-card { width:10; min-width:10; height:4; border:round #d8cdb6;
+                        background:#fffaf0; color:#293945; text-style:bold;
+                        content-align:center middle; margin:0 1; }
     .poker-eyebrow { color:#f4d38e; text-style:bold; text-align:center; height:1; }
     .poker-title { color:#ffe7b0; text-style:bold; text-align:center; height:2; }
     .poker-seat { color:#fff0d0; text-style:bold; text-align:center; margin-top:1; }
@@ -473,6 +490,10 @@ class ArcadeTUI(App):
                     yield Label("NEW MATCH", classes="eyebrow")
                     yield Select((("Tic-tac-toe", "tic-tac-toe"), ("Nim · 2–4 players", "nim")),
                                  value="tic-tac-toe", allow_blank=False, id="game-select")
+                    yield Select((("Five-card Draw","draw"),("Texas Hold'em","holdem"),("Omaha","omaha")),
+                                 value="draw",allow_blank=False,id="poker-variant")
+                    yield Select((("5 hands",5),("10 hands",10),("Unlimited",0),("Quick Draw hand",1)),
+                                 value=5,allow_blank=False,id="poker-hands")
                     yield Select((("Direct invitation", "direct"), ("Hosted broadcast table", "hosted")),
                                  value="direct", allow_blank=False, id="table-mode")
                     yield Input(placeholder="Opponent callsign", id="peer-input")
@@ -594,6 +615,7 @@ class ArcadeTUI(App):
         self.query_one("#tx-toggle", Button).disabled = self.settings.transport == "practice"
         self.query_one("#tx-toggle", Button).label = "TX ENABLED" if self.settings.tx_enabled else "TX DISABLED"
         game_select = self.query_one("#game-select", Select)
+        self._update_poker_options()
         game_select.set_options((f"{game.name} · {game.min_players}–{game.max_players}", game.key)
                                 for game in self.engine.catalog() if "tui" in game.clients and self.settings.can_offer_game(game.key))
         cq_select = self.query_one("#cq-game", Select)
@@ -788,7 +810,52 @@ class ArcadeTUI(App):
         controls.display = bool(state and state.get("kind") == "word-tiles")
         await board.remove_children()
         if state:
-            if state["kind"] == "table-game" and session.get("game_id") == 16:
+            if state["kind"] == "table-game" and session.get("game_id") == 15:
+                uno=state["uno"]
+                me=self.settings.callsign
+                own=next((hand for hand in uno["hands"] if hand["player"]==me),None)
+                enabled=(own is not None and not self.settings.observer_mode
+                         and session["status"]=="active" and not session["pending_action"]
+                         and not session.get("resync_pending") and turn==me
+                         and (self.settings.transport=="practice" or self.settings.tx_enabled))
+                await board.mount(Static("UNO! · COLOR CLASH",classes="uno-title"))
+                await board.mount(Static("MATCH COLOR OR FACE · FIRST EMPTY HAND WINS",classes="uno-meta"))
+                await board.mount(Static(
+                    f"DISCARD: {uno['top']['label'].upper()}  ·  ACTIVE COLOR: {uno['color'].upper()}  "
+                    f"·  DECK: {uno['deck_count']}",classes="uno-top uno-"+uno["color"]))
+                await board.mount(Static(
+                    ("↻ CLOCKWISE" if uno["direction"]==1 else "↺ REVERSED")
+                    +("  ·  YOUR TURN" if turn==me else "  ·  WAITING FOR "+str(turn)),
+                    classes="uno-meta"))
+                for seat in uno["hands"]:
+                    if seat["player"]==me:continue
+                    await board.mount(Static(f"{seat['player']}  ·  {seat['count']} cards"
+                        +("  ·  UNO!" if seat["uno"] else ""),classes="uno-seat"))
+                    await board.mount(Static("▧ "*min(12,seat["count"]) +
+                        (f" +{seat['count']-12}" if seat["count"]>12 else ""),
+                        classes="uno-backs"))
+                if own:
+                    await board.mount(Static("YOUR HAND"+("  ·  UNO!" if own["uno"] else
+                        f"  ·  {own['count']} CARDS"),classes="uno-meta"))
+                    buttons=[
+                        Button(card["face"],id=f"uno-card-{card['card_id']}",
+                               classes="uno-card uno-"+card["color"]+(" uno-unplayable" if not card["playable"] else ""),
+                               disabled=not enabled or not card["playable"])
+                        for card in own["cards"]]
+                    for index in range(0,len(buttons),6):
+                        await board.mount(Horizontal(*buttons[index:index+6],classes="uno-cards"))
+                    if any(card["color"]=="wild" for card in own["cards"]):
+                        await board.mount(Static("WILD CARD COLOR",classes="uno-meta"))
+                        await board.mount(Select((
+                            ("Red","red"),("Yellow","yellow"),("Green","green"),("Blue","blue")),
+                            value="red",allow_blank=False,id="uno-wild-color",disabled=not enabled))
+                    await board.mount(Button("⬇ DRAW & PASS · RF",id="uno-draw",
+                                             classes="uno-draw",disabled=not enabled))
+                else:
+                    await board.mount(Static("WATCHING · ALL HANDS FACE-DOWN",classes="uno-meta"))
+                if uno["phase"]=="winner":
+                    await board.mount(Static("🏆 "+str(state.get("winner"))+" WINS UNO!",classes="uno-title"))
+            elif state["kind"] == "table-game" and session.get("game_id") == 16:
                 poker=state["poker"]
                 mine=self.settings.callsign
                 own=next((hand for hand in poker["hands"] if hand["player"]==mine),None)
@@ -802,7 +869,9 @@ class ArcadeTUI(App):
                          and (self.settings.transport=="practice" or self.settings.tx_enabled))
                 can_draw=enabled and poker["phase"]=="draw"
                 await board.mount(Static("♠  ♥  THE CARD ROOM  ♦  ♣",classes="poker-eyebrow"))
-                await board.mount(Static("FIVE-CARD DRAW",classes="poker-title"))
+                await board.mount(Static(
+                    {"holdem":"TEXAS HOLD'EM","omaha":"OMAHA","draw":"FIVE-CARD DRAW"}.get(
+                        poker.get("variant","draw")),classes="poker-title"))
                 await board.mount(Static(
                     ("SHOWDOWN" if poker["phase"]=="showdown" else
                      "YOUR DRAW" if turn==mine else f"{turn} IS DRAWING")
@@ -811,6 +880,15 @@ class ArcadeTUI(App):
                     await board.mount(Static(poker["phase"].upper()+" · "+poker["match_status"],classes="poker-meta"))
                     await board.mount(Static(poker["stack_status"],classes="poker-meta"))
                     if poker["hand_result"]:await board.mount(Static(poker["hand_result"],classes="poker-result"))
+                if poker.get("variant"):
+                    await board.mount(Static(poker["street"].upper()+"  ·  COMMUNITY CARDS",classes="poker-meta"))
+                    await board.mount(Horizontal(*(
+                        Static(card["value"]+card["suit"] if card else "◆",
+                               classes="poker-board-card")
+                        for card in [*poker.get("board",[]),*[None]*(5-len(poker.get("board",[])))]),
+                        classes="poker-cards"))
+                    if poker["variant"]=="omaha":
+                        await board.mount(Static("USE EXACTLY TWO OF YOUR FOUR CARDS",classes="poker-meta"))
                 if poker.get("controls"):
                     if "hand" not in poker:await board.mount(Static("Tournament · 100 play chips each",classes="poker-meta"))
                     await board.mount(Vertical(*(Button(c["label"],id=f"poker-option-{c['action'][0]}",classes="poker-option",disabled=not enabled) for c in poker["controls"])))
@@ -821,23 +899,26 @@ class ArcadeTUI(App):
                     await board.mount(Static(f"{hand['player']}  ·  {progress}",classes="poker-seat"))
                     await board.mount(Static("▧  "*hand["count"]+"  ·  HAND HIDDEN",classes="poker-backs"))
                 if own:
-                    await board.mount(Static("YOUR HAND  ·  "+own["hand_name"].upper()+"  ·  SELECT UP TO THREE TO DISCARD",classes="poker-hand-label"))
+                    await board.mount(Static("YOUR HAND  ·  "+own["hand_name"].upper()+
+                        ("  ·  SELECT UP TO THREE TO DISCARD" if poker["phase"]=="draw" else ""),
+                        classes="poker-hand-label"))
                     await board.mount(Horizontal(*(
                         Button(card["value"]+card["suit"]+("  ↘" if i in selected else ""),
                                id=f"poker-card-{i}",classes="poker-card"+(" poker-discard" if i in selected else ""),
                                variant="warning" if card["color"]=="red" else "default",
                                disabled=not can_draw)
                         for i,card in enumerate(own["cards"])),classes="poker-cards"))
-                    await board.mount(Static(
-                        f"{len(selected)} selected · {5-len(selected)} staying in your hand",
-                        id="poker-selection",classes="poker-meta"))
-                    await board.mount(Horizontal(
-                        Button(f"Draw {len(selected)} card"+("s" if len(selected)!=1 else ""),
-                               id="poker-draw",variant="success",
-                               disabled=not can_draw or not selected),
-                        Button("Stand pat ✓",id="poker-stand",
-                               disabled=not can_draw),
-                        classes="poker-actions"))
+                    if poker["phase"]=="draw":
+                        await board.mount(Static(
+                            f"{len(selected)} selected · {5-len(selected)} staying in your hand",
+                            id="poker-selection",classes="poker-meta"))
+                        await board.mount(Horizontal(
+                            Button(f"Draw {len(selected)} card"+("s" if len(selected)!=1 else ""),
+                                   id="poker-draw",variant="success",
+                                   disabled=not can_draw or not selected),
+                            Button("Stand pat ✓",id="poker-stand",
+                                   disabled=not can_draw),
+                            classes="poker-actions"))
                 else:
                     await board.mount(Static("You're watching this hand. Every player's cards stay face-down.",classes="poker-meta"))
                 if poker["phase"]=="showdown":
@@ -845,9 +926,7 @@ class ArcadeTUI(App):
                         f"🏆 {state['winner']} takes the hand!" if state.get("winner") else "🤝 A split hand — it's a tie.",
                         classes="poker-result"))
                     if own:
-                        rank=self.engine.registry.by_id(16).hand_name(
-                            [card["card_id"] for card in own["cards"]])
-                        await board.mount(Static("Your hand: "+rank,classes="poker-meta"))
+                        await board.mount(Static("Your hand: "+own["hand_name"],classes="poker-meta"))
                 else:
                     await board.mount(Static("Play chips only · no cash or prizes" if "hand" in poker else "Quick hand · or choose a tournament above",classes="poker-meta"))
             elif state["kind"] == "world-conquest":
@@ -1203,13 +1282,29 @@ class ArcadeTUI(App):
             self._list_signature = None
         self.call_later(self._refresh_sessions)
 
+    def _update_poker_options(self):
+        game = self.query_one("#game-select",Select).value
+        visible=game=="poker"
+        self.query_one("#poker-variant",Select).display=visible
+        self.query_one("#poker-hands",Select).display=visible
+
+    @on(Select.Changed, "#game-select")
+    def _poker_game_selected(self, event):
+        self._update_poker_options()
+
     @on(Button.Pressed, "#new-game")
     def _new_game(self):
         if not self.engine: return
         peer = self.query_one("#peer-input", Input).value.strip().upper() or None
         game = self.query_one("#game-select", Select).value
         hosted = self.query_one("#table-mode", Select).value == "hosted"
-        self._run_action(partial(self.engine.create_game, str(game), None if hosted else peer, hosted=hosted), select_session=True)
+        options=({"variant":self.query_one("#poker-variant",Select).value,
+                  "hands":self.query_one("#poker-hands",Select).value}
+                 if game=="poker" else None)
+        if options and options["variant"]!="draw" and options["hands"]==1:
+            self.notify("Quick hands are only available for Draw",severity="warning");return
+        self._run_action(partial(self.engine.create_game, str(game), None if hosted else peer,
+                                 hosted=hosted,options=options), select_session=True)
 
     @on(Button.Pressed, "#join-game")
     def _join_game(self):
@@ -1726,6 +1821,24 @@ class ArcadeTUI(App):
             # As in every other frontend, selection and drafting are local.
             # Only the actual action passes through the normal game queue.
             self._run_action(partial(self.engine.legal_action,sid,action))
+
+    @on(Button.Pressed, ".uno-card")
+    def _uno_card(self,event):
+        if not self.engine or not self.selected_id:return
+        card=int(event.button.id.rsplit("-",1)[1])
+        if card>=52:
+            selector=self.query("#uno-wild-color")
+            color=selector.first().value if selector else "red"
+            from .games.table_games import UnoGame
+            action=bytes([card,UnoGame.colors.index(color.title())])
+        else:
+            action=bytes([card])
+        self._run_action(partial(self.engine.legal_action,self.selected_id,action))
+
+    @on(Button.Pressed, "#uno-draw")
+    def _uno_draw(self):
+        if self.engine and self.selected_id:
+            self._run_action(partial(self.engine.legal_action,self.selected_id,bytes([255])))
 
     @on(Button.Pressed, ".poker-option")
     def _poker_option(self,event):

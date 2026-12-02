@@ -1069,3 +1069,51 @@ body { min-width: 320px; min-height: 100svh; overflow-x: hidden; font-size: 14px
   .world-map-wrap{border-radius:9px}
   .world-score{font-size:10px}
 }
+
+/* UNO: colorful hand-first table. Opponent card backs never display faces. */
+.uno-table{width:min(100%,840px);margin:14px auto;padding:clamp(12px,3vw,24px);
+ background:radial-gradient(ellipse at 50% 25%,#204e70,#102941 75%,#0a2038);
+ border:2px solid #537eaa;border-radius:24px;box-shadow:0 12px 28px rgba(0,0,0,.25);color:#f1f7ff}
+.uno-heading{margin:3px 0;text-align:center;color:#ffdc65;letter-spacing:.12em;font-size:clamp(22px,4vw,30px)}
+.uno-rule{text-align:center;color:#becbdc;font-size:12px;margin:5px 0 18px}
+.uno-top{display:flex;justify-content:center;align-items:center;gap:clamp(9px,4vw,38px)}
+.uno-deck,.uno-active-color{display:grid;place-items:center;min-width:80px;min-height:60px;padding:10px;
+ border:1px solid #557aa3;border-radius:12px;background:#122c47;color:#e5edff;font-size:12px;font-weight:800;text-align:center}
+.uno-upcard{display:grid;place-items:center;width:clamp(77px,14vw,108px);height:clamp(109px,19vw,148px);
+ border:5px solid #fff8e4;border-radius:14px;box-shadow:0 6px 15px #031526;
+ font-size:clamp(24px,5vw,35px);font-weight:1000}
+.uno-status{display:flex;justify-content:space-between;gap:8px;padding:9px 12px;
+ background:#091c31;border-radius:10px;margin:14px 0;color:#ffe18e;font-size:11px;font-weight:800}
+.uno-opponents{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin:10px 0 20px}
+.uno-seat{flex:1 1 160px;max-width:280px;min-width:120px;padding:9px 12px;
+ border-radius:10px;border:1px solid #446992;background:#09263a;text-align:center}
+.uno-seat strong{color:#fff1cc}.uno-seat-count{display:block;font-size:11px;color:#bdd3ea}
+.uno-backs{display:flex;justify-content:center;flex-wrap:wrap;gap:3px;margin-top:8px}
+.uno-card-back{display:grid;place-items:center;width:22px;height:32px;background:linear-gradient(35deg,#3e4b9d,#162b61);
+ border:1px solid #d2bf78;border-radius:4px;color:#ffde76}
+.uno-more{color:#c8ddff;font-weight:800}.uno-my-hand h3{text-align:center;color:#ffe08f;font-size:14px}
+.uno-cards{display:flex;justify-content:center;flex-wrap:wrap;gap:clamp(4px,1vw,9px);margin-top:10px}
+.uno-card{display:flex;flex-direction:column;justify-content:space-between;align-items:center;
+ width:clamp(55px,10vw,83px);height:clamp(85px,14vw,115px);padding:8px 5px;
+ border:3px solid #fff8e7;border-radius:12px;box-shadow:0 4px 10px #04142a;
+ font-weight:1000;cursor:pointer;transition:transform .12s,filter .12s}
+.uno-card:not(:disabled):hover,.uno-card.is-picked{transform:translateY(-8px);outline:3px solid #ffe08f}
+.uno-card.is-unplayable{opacity:.54;filter:saturate(.65);cursor:not-allowed}
+.uno-corner{align-self:flex-start;font-size:13px}.uno-corner.bottom{align-self:flex-end;transform:rotate(180deg)}
+.uno-face{font-size:clamp(14px,2.5vw,24px)}.uno-actions{display:flex;justify-content:center;margin:16px auto 0}
+.uno-draw{background:#e5ba65!important;color:#1d2a36!important;font-weight:900}
+.uno-color-picker{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;
+ margin:16px auto;padding:12px;border-radius:10px;background:#0a2034}
+.uno-color-picker strong{width:100%;text-align:center;color:#ffe5a2}
+.uno-pick{padding:10px;border:2px solid #fffae3;border-radius:8px;font-weight:900;cursor:pointer}
+.uno-winner{text-align:center;font-size:22px;font-weight:900;color:#ffdb73;margin-top:18px}
+.uno-observer{text-align:center;color:#bbd0ec}
+.uno-color-red{background:#ce344a;color:white}.uno-color-yellow{background:#f2cd3d;color:#1a293c}
+.uno-color-green{background:#218962;color:white}.uno-color-blue{background:#296ec9;color:white}
+.uno-color-wild{background:conic-gradient(#ce344a 0 25%,#f2cd3d 25% 50%,#218962 50% 75%,#296ec9 75%);color:white;text-shadow:0 1px 3px #122035}
+.poker-community{text-align:center;margin:10px auto;color:#ffe3a1}
+.poker-community strong,.poker-community>span{display:block;margin:5px 0}
+.poker-community>span{font-size:11px;color:#d5e9d9}
+.poker-community-cards .poker-card{display:grid;place-items:center;cursor:default}
+.poker-community-cards .poker-card.is-unknown{background:#102c4c;color:#e6cb81;border-color:#af9c6f}
+@media(max-width:450px){.uno-top{gap:7px}.uno-deck,.uno-active-color{min-width:60px;font-size:10px;padding:6px}.uno-table{padding:10px}.uno-card{min-width:50px}}

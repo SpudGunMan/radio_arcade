@@ -618,7 +618,8 @@ class ArcadeService:
                    "players": players, "invited": invited, "status": status,
                    "revision": 0, "sequence": 0, "state": None, "pending_action": None,
                    "chat_sequence": 0, "opaque_sequence": 0, "last_actor": None, "last_action": None,
-                   "sync_at": 0, "sync_requested_at": 0, "updated": time.time(), "error": "", "hosted": hosted}
+                   "sync_at": 0, "sync_requested_at": 0, "updated": time.time(), "error": "", "hosted": hosted,
+                   "game_options": {}}
         self._sessions[session["id"]] = session
         self._save(session)
         return session
@@ -783,9 +784,24 @@ class ArcadeService:
                      self.callsign, packet.source, b"")
         self._transmit(encode(ack))
 
-    def create_game(self, game: str | int, peer: str | None = None, *, hosted: bool = False) -> str:
+    @staticmethod
+    def _validate_game_options(game_key: str, options: dict | None) -> dict:
+        if options is None or options == {}:
+            return {}
+        if game_key != "poker" or not isinstance(options, dict) or set(options) != {"variant", "hands"}:
+            raise ValueError("game options are only supported for Poker")
+        variant, hands = options["variant"], options["hands"]
+        if variant not in ("draw", "holdem", "omaha") or type(hands) is not int or hands not in (0, 1, 5, 10):
+            raise ValueError("choose Five-card Draw, Texas Hold'em or Omaha, and a valid match length")
+        if variant in ("holdem", "omaha") and hands == 1:
+            raise ValueError("Hold'em and Omaha require a 5, 10, or unlimited-hand match")
+        return {"variant": variant, "hands": hands}
+
+    def create_game(self, game: str | int, peer: str | None = None, *, hosted: bool = False,
+                    options: dict | None = None) -> str:
         self._require_player()
         definition = self.registry.by_id(game) if isinstance(game, int) else self.registry.by_key(game)
+        options = self._validate_game_options(definition.key, options)
         if hosted and (peer or hasattr(self.transport, "connect_peer")):
             raise ValueError("hosted tables require broadcast mode and no direct invitation")
         if peer:
@@ -795,6 +811,8 @@ class ArcadeService:
         if definition.max_players < 2:
             raise ValueError("radio games need at least two players")
         row = self._new_session(definition.game_id, self.callsign, [self.callsign], [], "lobby", hosted)
+        row["game_options"] = options
+        self._save(row)
         self._emit("session_updated", row["id"], session=self.session(row["id"]))
         if hosted:
             self.announce_game(row["id"])
@@ -1099,6 +1117,16 @@ class ArcadeService:
                                       payload=encode_roster(tuple(names))))
             self._emit("session_updated", row["id"], session=self.session(row["id"]))
 
+    def _session_player_cap(self, row: dict[str, Any]) -> int:
+        game = self.registry.by_id(row["game_id"])
+        # The catalog remains 2–4 for legacy quick Draw, UNO and Dots.
+        # Only the host knows lobby options before START; the START snapshot
+        # is authoritative for every peer.
+        options = row.get("game_options") or {}
+        if row["game_id"] == 16 and options.get("hands", 1) != 1:
+            return 2
+        return game.max_players
+
     def join_game(self, session_id: str | int) -> None:
         """Ask to occupy a seat in an advertised public table."""
         self._require_player()
@@ -1130,8 +1158,8 @@ class ArcadeService:
                 raise ValueError("this invitation was cancelled; create a new game to invite that station again")
             if peer in row["players"] or peer in row["invited"]:
                 return
-            if len(row["players"]) + len(row["invited"]) >= definition.max_players:
-                raise ValueError("game is full")
+            if len(row["players"]) + len(row["invited"]) >= self._session_player_cap(row):
+                raise ValueError("this table is full")
             if hasattr(self.transport, "connect_peer") and len(row["players"]) + len(row["invited"]) >= 2:
                 raise ValueError("connected mode supports two players until a relay is available")
             if hasattr(self.transport, "connect_peer"):
@@ -1165,15 +1193,28 @@ class ArcadeService:
                 raise ValueError("wait for pending invitations or cancel them before starting")
             if len(row["players"]) < game.min_players:
                 raise ValueError(f"need at least {game.min_players} players")
+            if len(row["players"]) > self._session_player_cap(row):
+                raise ValueError("the selected Poker tournament is heads-up only")
             if hasattr(self.transport, "connect_peer") and len(row["players"]) > 2:
                 raise ValueError("connected mode supports two players until a relay is available")
             players = tuple(row["players"])
             state = (game.new_seeded_state(players, int(sid, 16))
                      if callable(getattr(game, "new_seeded_state", None)) else game.new_state(players))
-            # Poker's public session-specific deal is encoded in the existing
-            # v1 card snapshot. Unlike seeded-world games, v1 has no seed field.
+            # Poker table options are stored in the local lobby, then encoded
+            # into the START snapshot so all peers learn the rules. Never rely
+            # on an untransmitted local preference when applying an action.
             if game.key == "poker":
-                state = game.new_session_deal(players, int(sid, 16))
+                options = row.get("game_options") or {}
+                variant = options.get("variant", "draw")
+                hands = options.get("hands", 1)
+                if variant in ("holdem", "omaha"):
+                    from .games import poker_holdem
+                    state = poker_holdem.initial(players, int(sid, 16), hands, variant)
+                else:
+                    state = game.new_session_deal(players, int(sid, 16))
+                    if hands != 1:
+                        from .games import poker_tournament
+                        state = poker_tournament.initial(game, state, players, hands)
             encoded_state = game.encode_state(state)
             snapshot = encode_roster_state(players, encoded_state)
             if row.get("hosted"):
@@ -1867,7 +1908,7 @@ class ArcadeService:
         players = row["players"]
         if packet.source not in players:
             game = self.registry.by_id(row["game_id"])
-            if len(players) >= game.max_players:
+            if len(players) >= self._session_player_cap(row):
                 return
             players.append(packet.source)
             self._save(row)
@@ -1978,7 +2019,7 @@ class ArcadeService:
         row["players"].append(peer)
         self._save(row)
         game = self.registry.by_id(row["game_id"])
-        if len(row["players"]) >= game.max_players or (
+        if len(row["players"]) >= self._session_player_cap(row) or (
                 len(row["players"]) >= game.min_players == game.max_players):
             self.start_game(row["id"])
         else:
