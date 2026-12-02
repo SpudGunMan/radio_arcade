@@ -1,0 +1,81 @@
+# Isolated, no-RF UI bench. The Ragtime image has Debian-native wxGTK build
+# dependencies already installed; CMake builds Ragtime against those libraries.
+# Runs beside (without altering) the existing Radio Arcade desktop on :6082.
+name: arcade-ragtime-test
+services:
+  # Named Docker volumes start root-owned. Do this setup once per compose up,
+  # then run the long-lived desktop and web services as unprivileged `dev`.
+  init-volumes:
+    image: ragtime-pixelqso-ux:local
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "chown -R 1000:1000 /vol/build /vol/ragtime /vol/web"
+    restart: "no"
+    volumes:
+      - ragtime-build:/vol/build
+      - ragtime-data:/vol/ragtime
+      - web-data:/vol/web
+  ragtime:
+    depends_on:
+      init-volumes:
+        condition: service_completed_successfully
+    image: ragtime-pixelqso-ux:local
+    init: true
+    shm_size: 256m
+    ports:
+      - "${RAGTIME_TEST_BIND:-10.168.1.109}:${RAGTIME_TEST_VNC_PORT:-6092}:6080"
+    environment:
+      APP_DIR: /workspace
+      APP_COMMAND: bash /workspace/scripts/launch-ragtime-test.sh
+      PYTHONPATH: /workspace/integrations/ragtime
+      RAGTIME_ARCADE_NATIVE_FOCUS: "1"
+      RAGTIME_ARCADE_AUTO_SHOW: "0"
+      SCREEN_WIDTH: "1440"
+      SCREEN_HEIGHT: "900"
+      PYTHONDONTWRITEBYTECODE: "1"
+      PATH: /opt/app-venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    volumes:
+      - .:/workspace:ro
+      - /home/tyler/dev/ragtime:/ragtime:ro
+      - ragtime-build:/opt/ragtime-build
+      - ragtime-data:/home/dev/.local/share/ragtime
+  web:
+    depends_on:
+      init-volumes:
+        condition: service_completed_successfully
+    image: arcade-world:desktop-dev
+    init: true
+    working_dir: /workspace
+    command:
+      - /opt/arcade-venv/bin/python
+      - -u
+      - -m
+      - radio_arcade.web
+      - --callsign
+      - PLAYER
+      - --transport
+      - practice
+      - --bind
+      - 0.0.0.0
+      - --port
+      - "8766"
+    ports:
+      - "${RAGTIME_TEST_BIND:-10.168.1.109}:${RAGTIME_TEST_WEB_PORT:-8766}:8766"
+    environment:
+      PYTHONPATH: /workspace
+      RADIO_ARCADE_HOME: /home/dev/.local/share/radio-arcade-web-test
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - .:/workspace:ro
+      - web-data:/home/dev/.local/share/radio-arcade-web-test
+    healthcheck:
+      test: ["CMD", "/opt/arcade-venv/bin/python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8766/',timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+volumes:
+  ragtime-build:
+  ragtime-data:
+  web-data:
