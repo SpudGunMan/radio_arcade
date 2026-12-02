@@ -8,14 +8,11 @@ services:
     init: true
     shm_size: 256m
     ports:
-      - "${DESKTOP_BIND:-0.0.0.0}:${DESKTOP_PORT:-6082}:6080"
+      - "${DESKTOP_BIND:-10.168.1.109}:${DESKTOP_PORT:-6082}:6080"
     volumes:
       - .:/workspace:ro
-      # Same existing password file used by the November 20 Radio Arcade desktop.
-      - /home/tyler/dev/docker_stream/config/vnc.pass:/config/vnc.pass:ro
       - world-practice-data:/home/dev/.local/share/radio-world-demo
     environment:
-      VNC_PASSWORD_FILE: /config/vnc.pass
       PYTHONPATH: /workspace
       RADIO_ARCADE_HOME: /home/dev/.local/share/radio-world-demo
       APP_COMMAND: /opt/arcade-venv/bin/python -u -m radio_arcade.desktop --callsign PLAYER --transport practice

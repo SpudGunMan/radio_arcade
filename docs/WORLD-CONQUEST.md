@@ -51,12 +51,14 @@ separate from existing Radio Arcade/Ragtime desktops:
 The test profile runs the *real* desktop UI as station PLAYER in local
 practice mode, with no access to a rig, KISS host, or physical radio. Its
 game data lives in a dedicated Compose named volume and persists between
-restarts. The Compose host port defaults to **6082** with the same host bind and VNC
-password file as the November 20 Radio Arcade desktop. This preserves the
-existing NetBird reverse proxy to radio-arcade.ag7su.com. The VNC handshake
-requires the original password, even though noVNC itself serves its HTML
-without a login. TLS is provided by the existing NetBird proxy; do not
-publish port 6082 directly to the public Internet.
+restarts. The Compose host port defaults to **6082** on the **LAN interface
+10.168.1.109** (override with DESKTOP_BIND). The noVNC session is **passwordless**
+to match the established desktop-dev-novnc agent-test workflow; no password
+file is mounted, and native VNC stays on container loopback. Restrict access
+at the LAN/firewall or reverse proxy: do not publish the unauthenticated VNC
+session to the public Internet. The existing NetBird reverse proxy may still
+have its *own*, separate access controls. Use the direct LAN URL for
+passwordless testing: http://10.168.1.109:6082/vnc.html?autoconnect=1&resize=scale.
 
 To access the demo, open
 https://radio-arcade.ag7su.com/vnc.html?autoconnect=1&resize=scale

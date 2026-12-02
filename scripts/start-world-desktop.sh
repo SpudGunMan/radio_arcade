@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Radio Arcade VNC authentication uses the original protected noVNC password file.
+# Practice-mode preview: passwordless noVNC, matching desktop-dev-novnc.
 set -euo pipefail
 
 # x11vnc can stall in its select loop with Docker's huge default NOFILE limit.
@@ -37,8 +37,7 @@ done
 
 openbox --sm-disable & wmpid=$!; pids+=("$wmpid")
 # Native VNC stays on container loopback. Only the browser gateway is published.
-[[ -r "${VNC_PASSWORD_FILE:-}" ]] || { echo "Missing readable VNC password file" >&2; exit 3; }
-x11vnc -display "$DISPLAY" -forever -shared -rfbauth "$VNC_PASSWORD_FILE" -listen 127.0.0.1 -rfbport 5900 -noxdamage -quiet &
+x11vnc -display "$DISPLAY" -forever -shared -nopw -listen 127.0.0.1 -rfbport 5900 -noxdamage -quiet &
 vpid=$!; pids+=("$vpid")
 ready=0
 for _ in {1..100}; do
@@ -50,7 +49,7 @@ done
 
 websockify --web /usr/share/novnc 0.0.0.0:6080 127.0.0.1:5900 &
 webpid=$!; pids+=("$webpid")
-echo "Desktop available on container port 6080 (VNC password authentication enabled)"
+echo "Desktop available on container port 6080 (no VNC password; restrict access at host bind/firewall)"
 if [[ -n "${APP_COMMAND:-}" ]]; then
     (
         cd "$APP_DIR" || exit 1
