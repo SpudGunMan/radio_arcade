@@ -1597,6 +1597,16 @@ class NativeArcadeTabs:
                 ui.button("sync", "↻ Resync", enabled=state in ("active", "finished", "joining")),
                 ui.button("replay", "▶ Replay", enabled=row.get("revision", 0) > 0),
             ]
+        # Opt-in, local-only second map. The native canvas below remains
+        # unchanged, even while Globus is enabled. PR #250 is docs-only today.
+        if info.key == "world-conquest":
+            globe = self.bridge.world_globus
+            on = globe.enabled_for(sid)
+            ready = globe.available() and bool((row.get("view") or {}).get("regions"))
+            toolbar.insert(1, ui.button("globus", "✓ Globus on" if on else "🌍 Play on Globus",
+                                        enabled=ready and not replay,
+                                        tip="Draw this same game on Ragtime Globus; existing map stays usable"
+                                        if ready else "Requires the new Ragtime Globus plugin API (PR #250)"))
         table_actions = []
         if can_accept:
             table_actions.append(ui.item("accept", "Accept invitation"))
@@ -1607,6 +1617,11 @@ class NativeArcadeTabs:
         if info.key not in NATIVE_GAMES:
             table_actions.append(ui.item("full", "Open full game"))
         table_actions.append(ui.item("web", "Open this game in browser"))
+        if info.key == "world-conquest":
+            on = self.bridge.world_globus.enabled_for(sid)
+            table_actions.append(ui.item("globus", "Stop playing on Globus" if on else "Play on Globus",
+                                         enabled=self.bridge.world_globus.available()
+                                         and bool((row.get("view") or {}).get("regions")) and not replay))
         if row.get("pending_action"):
             table_actions.append(ui.item("resend", "Resend pending move"))
         if table_actions:
@@ -1790,6 +1805,16 @@ class NativeArcadeTabs:
             if control == "lobby":
                 self.show_lobby()
             return
+        if control == "globus" and tab.startswith("game:"):
+            sid = tab[5:]
+            row = self._session(sid)
+            if not row or row.get("game_id") != 17 or tab in self.replays:
+                return
+            if not self.bridge.world_globus.toggle(sid):
+                self._error("Globus gameplay needs Ragtime's new Globus plugin API (PR #250)")
+            self._layout(tab, self._game_layout(row, tab))
+            self.plugin.refresh(tab)
+            return
         if control in ("full", "web"):
             selected = tab[5:] if tab.startswith("game:") else None
             if control == "full":
@@ -1907,7 +1932,7 @@ class NativeArcadeTabs:
             self._layout(tab, self._game_layout(row, tab))
             self.plugin.refresh(tab)
         elif control == "more":
-            if value in ("accept", "start", "invite", "resend", "full", "web", "sync",
+            if value in ("accept", "start", "invite", "resend", "full", "web", "globus", "sync",
                          "replay", "replay-prev", "replay-next", "replay-play", "replay-exit"):
                 self._activate_canvas_action(tab, {"id": value, "sid": sid})
             elif value == "guide":
@@ -2084,6 +2109,8 @@ class NativeArcadeTabs:
             return self._replay_command(tab, command)
         if command == "sync":
             return self._resync(tab, sid)
+        if command == "globus":
+            return self.control(tab, "globus", None, "")
         if tab in self.replays:
             return  # A replay is never allowed to make real moves.
         if command == "accept" and not (row["status"] == "invited" and
@@ -3110,6 +3137,7 @@ class NativeArcadeTabs:
         elif action=="turn-end":
             self._perform(self._engine().legal_action,hit["sid"],b"\x41")
         self.plugin.refresh(tab)
+        self.bridge.world_globus.refresh_focus()
 
     def _paint_wayfarer(self, canvas, row, tab):
         """Compact adventure canvas: local travel and visibly marked RF play."""
@@ -4007,6 +4035,53 @@ class NativeArcadeTabs:
             return None
         return row
 
+    def select_world_region(self, tab, region):
+        """Select an existing World Conquest territory, with NO radio traffic."""
+        if not tab.startswith("game:") or tab not in self.opened or tab in self.replays:
+            return False
+        row = self._session(tab[5:])
+        if (not row or row.get("game_id") != 17 or row.get("status") != "active"
+                or row.get("current_player") != self.plugin.call
+                or row.get("pending_action") or row.get("resync_pending")):
+            return False
+        view = row.get("view") or {}
+        if type(region) is not int or not 0 <= region < len(view.get("regions", ())):
+            return False
+        key = (row["id"], row.get("revision"))
+        plan = self.world_plan.get(tab)
+        if not plan or plan.get("key") != key:
+            plan = {"key": key, "selected": None, "source": None, "target": None, "alloc": {}}
+            self.world_plan[tab] = plan
+        r = view["regions"][region]
+        if plan["selected"] == region:
+            plan["selected"] = None
+            if plan["source"] == region:
+                plan["source"] = None
+                plan["target"] = None
+            elif plan["target"] == region:
+                plan["target"] = None
+        else:
+            plan["selected"] = region
+            seat = view["turn_seat"]
+            if view["phase"] == "attack":
+                if r["owner"] == seat and r["armies"] > 1:
+                    plan["source"] = region
+                    plan["target"] = None
+                elif (plan["source"] is not None
+                      and region in view["regions"][plan["source"]]["neighbors"]
+                      and r["owner"] != seat):
+                    plan["target"] = region
+            elif view["phase"] == "fortify" and r["owner"] == seat:
+                if (plan["source"] is None or
+                        view["regions"][plan["source"]]["armies"] < 2):
+                    plan["source"] = region
+                    plan["target"] = None
+                elif plan["source"] != region:
+                    plan["target"] = region
+        self.plugin.refresh(tab)
+        self.bridge.world_globus.refresh_focus()
+        return True
+
     def pointer(self, e):
         if e.tab not in self.opened or e.tab.startswith("watch:"):
             return
@@ -4060,36 +4135,10 @@ class NativeArcadeTabs:
                 if x <= e.x < x+w and y <= e.y < y+h:
                     self._world_action(e.tab,hit,row,action)
                     return
-            # Click the drawn territory polygon, not only the tiny army marker.
-            for region,pts in reversed(hit["polygons"]):
-                if _world_inside(pts,e.x,e.y):
-                    plan=self.world_plan[e.tab]
-                    view=row["view"]
-                    r=view["regions"][region]
-                    if plan["selected"]==region:
-                        plan["selected"]=None
-                        if plan["source"]==region:
-                            plan["source"]=None
-                            plan["target"]=None
-                        elif plan["target"]==region:
-                            plan["target"]=None
-                        self.plugin.refresh(e.tab)
-                        return
-                    plan["selected"]=region
-                    seat=view["turn_seat"]
-                    if view["phase"]=="attack":
-                        if r["owner"]==seat and r["armies"]>1:
-                            plan["source"]=region;plan["target"]=None
-                        elif (plan["source"] is not None and
-                              region in view["regions"][plan["source"]]["neighbors"] and
-                              r["owner"]!=seat):
-                            plan["target"]=region
-                    elif view["phase"]=="fortify" and r["owner"]==seat:
-                        if plan["source"] is None or view["regions"][plan["source"]]["armies"]<2:
-                            plan["source"]=region;plan["target"]=None
-                        elif plan["source"]!=region:
-                            plan["target"]=region
-                    self.plugin.refresh(e.tab)
+            # The native canvas and Globus feed the SAME local selection path.
+            for region, pts in reversed(hit["polygons"]):
+                if _world_inside(pts, e.x, e.y):
+                    self.select_world_region(e.tab, region)
                     return
         elif hit["kind"] == "wayfarer":
             for x,y,w,h,command in hit["rects"]:

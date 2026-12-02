@@ -139,6 +139,71 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(self.aa.engine.session(sid)["status"], "active")
         self.assertEqual(self.ab.engine.session(sid)["status"], "active")
 
+    def test_world_conquest_globus_button_is_optional_and_reuses_native_moves(self):
+        from radio_arcade.world_globus import WorldGlobus, REGIONS_LAYER, ARMIES_LAYER
+        sid=self._invite("world-conquest")
+        self._accept(sid)
+        tab="game:"+sid
+        button=self.a.find_control(tab,"globus")
+        self.assertIsNotNone(button)  # Discoverable even before PR #250 ships.
+        self.assertFalse(button["enabled"])
+        self.assertIn("world-conquest",self.aa.engine.registry.by_key("world-conquest").key)
+        before=(len(self.a.sent),len(self.b.sent))
+        self.assertIsNone(self.aa.world_globus.session_id)
+        # Mock only the documented PR #250 extension, not the game engine,
+        # Ragtime transport, or existing native controls.
+        layers={}
+        callback={}
+        self.pa.globus=True
+        self.pa.globus_layer=lambda layer,title,marks,**kwargs: layers.__setitem__(
+            layer,{"title":title,"marks":list(marks),"kwargs":kwargs})
+        self.pa.globus_remove=lambda layer: layers.pop(layer,None)
+        self.pa.on_globus_click=lambda fn: callback.__setitem__("click",fn)
+        self.aa.world_globus=WorldGlobus(self.pa,self.aa)
+        self.aa.tabs.changed(sid)
+        pump(self.a,self.b)
+        self.assertTrue(self.a.find_control(tab,"globus").get("enabled",True))
+        self.a.control(tab,"globus")
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.world_globus.session_id,sid)
+        self.assertIn(REGIONS_LAYER,layers)
+        self.assertIn(ARMIES_LAYER,layers)
+        self.assertIn("✓ Globus on",self.a.find_control(tab,"globus")["label"])
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+        # Selecting an owned region via Globus is the same action as clicking
+        # the canvas polygon; it does not stage an extra on-air transmission.
+        row=self.aa.engine.session(sid)
+        view=row["view"]
+        i=next(r["id"] for r in view["regions"] if r["owner"]==view["turn_seat"])
+        callback["click"]({"mark":{"layer":REGIONS_LAYER,"id":f"wc:r:{i}:0"}})
+        self.assertEqual(self.aa.tabs.world_plan[tab]["selected"],i)
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+        # Native commands still work with Globus enabled. Only Commit sends
+        # the game action; both stations advance their canonical revision.
+        def world_command(command):
+            self.a.paint(tab,width=700,height=600)
+            rect=next(r for r in self.aa.tabs.hitboxes[tab]["controls"] if r[4]==command)
+            x,y,w,h,_=rect
+            self.a.pointer(tab,"down",x+w/2,y+h/2)
+            self.a.pointer(tab,"up",x+w/2,y+h/2)
+            pump(self.a,self.b)
+        world_command("add-rest")
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+        world_command("commit")
+        self.assertEqual(self.aa.engine.session(sid)["revision"],1)
+        self.assertEqual(self.ab.engine.session(sid)["revision"],1)
+        self.assertEqual(self.aa.engine.session(sid)["view"]["phase"],"attack")
+        self.assertIn(ARMIES_LAYER,layers)
+        self.assertNotEqual((len(self.a.sent),len(self.b.sent)),before)
+        self.a.control(tab,"more","globus")
+        pump(self.a,self.b)
+        self.assertIsNone(self.aa.world_globus.session_id)
+        self.assertFalse(layers)
+        self.assertEqual(self.aa.tabs.hitboxes[tab]["kind"],"world-conquest")
+        # Unmodified canvas remains accessible after opting out.
+        self.a.paint(tab,width=700,height=600)
+        self.assertEqual(self.aa.tabs.hitboxes[tab]["kind"],"world-conquest")
+
     def test_world_conquest_commands_stay_onscreen_at_small_sizes(self):
         sid=self._invite("world-conquest")
         self._accept(sid)

@@ -736,6 +736,8 @@ class RagtimeArcade:
         self._station_menus = {}
         from .ragtime_tabs import NativeArcadeTabs
         self.tabs = NativeArcadeTabs(plugin, self)
+        from .world_globus import WorldGlobus
+        self.world_globus = WorldGlobus(plugin, self)
         plugin.on_ready(self._ready)
         plugin.on_message(lambda message: self.transport.received(message))
         plugin.on_transport(self._transport)
@@ -751,6 +753,7 @@ class RagtimeArcade:
         plugin.on_shutdown(self.shutdown)
 
     def _ready(self):
+        self.world_globus.bind()  # Host capability may be negotiated at hello.
         self._create_engine()
         # Ragtime permits at most 12 submenu entries. The full catalog lives
         # in the native Arcade lobby; the station menu is a quick-access list.
@@ -813,6 +816,8 @@ class RagtimeArcade:
             self.plugin.log("Cannot persist Radio Arcade compatibility mode:", exc)
 
     def _create_engine(self):
+        if self.world_globus.session_id:
+            self.world_globus.disable()  # New station/engine must not reuse prior game overlay.
         if not self.plugin.call:
             self.plugin.log("Radio Arcade waits for a station callsign in Ragtime.")
             return
@@ -959,6 +964,9 @@ class RagtimeArcade:
         if event.name in ("invitation", "session_updated"):
             self.plugin.call_soon(self._refresh_station_menus)
         self.plugin.call_soon(self.tabs.changed, event.session, event.name, event.data)
+        if event.name in ("session_updated", "invitation", "session_deleted"):
+            # Repaint only the opt-in overlay, after the normal tab updates.
+            self.plugin.call_soon(self.world_globus.changed, event.session)
         if event.name == "score_gossip_countdown":
             self.plugin.call_soon(self.tabs.gossip_started)
             return
@@ -1633,6 +1641,7 @@ class RagtimeArcade:
         self.transport.close()
 
     def shutdown(self):
+        self.world_globus.disable()
         self._close_engine()
         if self.qt_app:
             self.qt_app.quit()
