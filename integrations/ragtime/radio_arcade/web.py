@@ -107,7 +107,7 @@ class WebController:
         result["scoreboard"] = scoreboard(session)
         result.pop("state", None)
         result.pop("last_action", None)
-        result["has_pending_action"] = result.pop("pending_action", None) is not None
+        result["has_pending_action"] = bool(result.get("has_pending_action") or result.pop("pending_action", None) is not None)
         return result
 
     def _notification_snapshot(self):
@@ -140,6 +140,7 @@ class WebController:
             "identification_warning": getattr(engine, "identification_warning", None),
             "transmitting": self.transmitting,
             "last_transmission": self.last_transmission,
+            "leaderboard": engine.arcade_leaderboard(64) if engine else [],
             "ready": engine is not None,
             "connected": bool(engine and (
                 self.settings.transport == "practice"
@@ -558,6 +559,13 @@ class WebController:
                     return 200, self._state()
                 if method == "POST" and route == "/api/command":
                     return 200, self._command(data)
+                if method == "GET" and route == "/api/leaderboard":
+                    return 200, {"scores": self.engine.arcade_leaderboard() if self.engine else [],
+                                 "unverified": True}
+                if method == "POST" and route == "/api/leaderboard/gossip":
+                    if not self.engine or self.settings.transport == "practice":
+                        raise ValueError("Score gossip requires an active broadcast radio")
+                    return 200, {"sent": self.engine.send_score_gossip()}
                 if method == "GET" and route == "/api/history":
                     from .match_history import match_history
                     return 200, match_history(self.engine.sessions() if self.engine else [],self.settings.callsign,

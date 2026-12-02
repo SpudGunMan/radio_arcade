@@ -40,6 +40,7 @@ Callsign fields are 1–15 ASCII bytes; the full header uses **one byte total fo
 | STATION_ID | 18 | ASCII `ID ` followed by the station's full callsign; always full envelope |
 | CQ_REQUEST | 19 | empty; broadcast game request, game ID 255 means any game |
 | ROLL_CALL | 20 | 3-byte versioned Hand discovery request; no session, sequence is a nonzero round ID |
+| SCORE_GOSSIP | 21 | Standalone, optional 1–4 cumulative Arcade Point claims; game 255, session/sequence/revision zero, broadcast only |
 
 ## CQ game requests
 
@@ -156,6 +157,25 @@ that have not upgraded. The older CQ format has a separate Legacy CQ
 control. No duplicate transmission occurs by default.
 
 See [slow-FSK wire optimization and budget](docs/RAGTIME-SLOW-MODE.md).
+
+## Deterministic Ragtime START (FB 04)
+
+Modern Ragtime plugins use an additional `FB 04 START game session:u64 option:u8 [seed-details]` variant for deterministic starts, including directed **two-player** and broadcast **hosted multiplayer** games. It is selected only when the source can *independently regenerate the exact starting serialized state* using the established roster, session ID, option and explicitly supplied seed information; otherwise it falls back to the previous FB 02 full-state START. Canonical saved frames and normal recovery snapshots retain their full original state.
+
+- Fixed/reproducible initial states, UNO, seeded Wayfarer and Poker variants: **13 bytes** (`12` header + `1` option).
+- Scorched Earth: **14 bytes** (map-ID option and one map byte).
+- World Conquest: **17 bytes** (map-seed option and four RNG bytes).
+- Hosted games append `seed-len:u8`, optional seed bytes, and a compact roster of the other participating callsigns. A four-player UNO START with 5-character callsigns takes around **32 bytes**, down from roughly 109 bytes. The roster is explicit and validated rather than inferred from broadcast attribution.
+- Initial game rules and RNG versions must remain stable to keep reconstruction compatible. A v4 START must never be sent to an older plugin unless the operator has upgraded that plugin; the existing **Legacy game packets** setting restores the original full envelope for compatibility.
+- The v4 state is completely public: seeded cards are not cryptographically hidden. UI face-down cards are a presentation choice, not private radio data.
+
+## Community Arcade Points gossip (v1)
+
+A finished, visible public game contributes **+1,000 Arcade Points for a winner, +400 to each player on a draw, and +100 for participation by a nonwinner**. Cooperative victories award each participant 1,000; cooperative losses award 100. These are cumulative *game-specific* totals, so `AG7SU / Game 1 / 12345` and `AG7SU / Game 3 / 12344` can coexist. A per-session/per-player persistent key prevents duplicate awards after retries or restarts. Scores are local, not global authoritative records, and score gossip cannot prove identity or game outcomes.
+
+`SCORE_GOSSIP` is a standalone `Packet(game=255,kind=21,session=sequence=revision=0,destination="*")` with a versioned payload. It uses **no session setup and requires no ACK**. The RF payload is `[version=1:u8][origin-length:u8][origin ASCII, if relayed][count:u8][game:u8 score:u24] * count`. An origin-length of zero identifies the packet sender as the score subject. The sender's best four scores cost 19 payload bytes (35 bytes with FB 01 Ragtime envelope); forwarding up to three scores for a different origin with a five-byte callsign costs 20 payload bytes. Game IDs must be unique, nonzero and not 255; scores fit `1..16,777,215`. Claimed higher totals merge monotonically, lower or duplicate claims are ignored, and source provenance is preserved as `heard claim` vs `witnessed`.
+
+Broadcast gossip is deliberately subordinate to play: no more than once every **45 minutes**, at least **5 minutes** without another game transmission, never in receive-only mode, and never with an active/pending game or reliable queued packet. A manual share also refuses to interrupt an ongoing game. Both gossip delivery and score trust are best-effort; no radio ACK, rebroadcast flood, source authentication, or synchronized authoritative leaderboard is implied. A station can learn scores without tracking the games themselves. All clients passively witness public third-party START/SNAPSHOT and contiguous authoritative COMMITs (bounded to 32 live traces / 2-hour TTL); only complete, validated endings produce local witnessed scores. Missed or mid-game-only traffic is not scored without a future full snapshot. Passive witnessing never creates a game table in the lobby, never sends ACK/recovery traffic, and needs no radio transmissions of its own. In low-rate Data2G modes, Ragtime may add additional framing, Hello and FEC, so a 35-byte App payload is *not* proof of single-codeword RF transmission.
 
 ## Compact established-session turns (v6)
 

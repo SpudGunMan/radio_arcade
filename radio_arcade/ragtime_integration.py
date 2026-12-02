@@ -938,11 +938,14 @@ class RagtimeArcade:
             "cq_request",
             "rollcall_started", "rollcall_queued", "rollcall_waiting", "rollcall_on_air", "rollcall_response", "rollcall_finished", "rollcall_plain", "match_availability",
             "chat_message",
+            "arcade_scores_updated",
         ):
             return
         if event.name in ("invitation", "session_updated"):
             self.plugin.call_soon(self._refresh_station_menus)
         self.plugin.call_soon(self.tabs.changed, event.session, event.name, event.data)
+        if event.name == "arcade_scores_updated":
+            return  # repaint native board; do not inject a chat notification
         if event.name == "match_availability":
             try:
                 target = self._match_prefs_path

@@ -21,6 +21,11 @@
         <div id="connection-status" class="connection-status" role="status"><span class="status-dot"></span><span>Starting…</span></div>
         <button id="tx-toggle" class="button tx-toggle" type="button" aria-pressed="true">TX ENABLED</button>
         <span id="tx-activity" class="tx-activity" role="status" aria-live="polite"></span>
+        <div id="global-tx" class="global-tx" role="group" aria-label="Radio transmission status">
+          <span id="global-tx-label" class="global-tx-label" role="status" aria-live="polite">RF idle</span>
+          <div id="global-tx-progress" class="global-tx-progress" role="progressbar" aria-label="Transmission phase" aria-valuetext="Idle"><span></span></div>
+        </div>
+        <button id="leaderboard-open" class="button secondary" type="button">🏆 Scores</button>
         <button id="chat-toggle" class="button secondary" type="button" aria-pressed="true">Chat</button>
         <button id="focus-toggle" class="button secondary" type="button" aria-pressed="false">Focus</button>
         <button id="settings-open" class="icon-button" type="button" title="Station settings" aria-label="Station settings">⚙</button>
@@ -125,6 +130,12 @@
 
     <div id="toast" class="toast" role="alert" aria-live="assertive"></div>
 
+    <dialog id="leaderboard-dialog" class="settings-dialog"><div class="settings-card">
+      <div class="settings-top"><h2>🏆 Heard-on-air high scores</h2><button type="button" class="icon-button" data-close-dialog="leaderboard-dialog" aria-label="Close leaderboard">×</button></div>
+      <p class="settings-intro">Arcade Points · Win +1,000 · Draw +400 · Participation +100. Heard claims are not authenticated. Scores travel only in occasional idle gossip bursts.</p>
+      <div id="leaderboard-body" class="leaderboard-body"></div>
+      <button type="button" class="button secondary" data-close-dialog="leaderboard-dialog">Close</button>
+    </div></dialog>
     <dialog id="info-dialog" class="settings-dialog"><div class="settings-card">
       <div class="settings-top"><h2 id="info-heading"></h2><button type="button" class="icon-button" data-close-dialog="info-dialog" aria-label="Close information">×</button></div>
       <div id="info-content" class="info-content"></div>

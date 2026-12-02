@@ -37,6 +37,12 @@ const GAME_PREVIEWS = {
   "tic-tac-toe": ["✕", "A quick classic for a friendly on-air rivalry."],
   nim: ["◇", "Take turns removing pieces. Plan the final move."],
   poker: ["♠", "Pick Draw, Texas Holdem or Omaha · play-chip betting · opponents face-down."],
+  "dots-and-boxes": ["▦", "Connect dots, claim boxes and earn extra turns."],
+  uno: ["🃏", "Play cards by color or number, including wilds and skips."],
+  "world-conquest": ["🌍", "Conquer territories with compact step-by-step decisions."],
+  wayfarer: ["🧭", "Explore a shared seeded world locally and sync discoveries."],
+  "pico8-cartridge": ["👾", "Launch a compatible cartridge in the full game window."],
+  "external-game": ["🕹", "Play an external game through the desktop client."],
 };
 
 function node(tag, className, text) {
@@ -197,7 +203,44 @@ function updateTableSetup() {
     : "Direct table · Enter a callsign for an invitation, or invite a station after creating the table.";
 }
 
+function renderGlobalTx(snapshot) {
+  const label=$("#global-tx-label"), progress=$("#global-tx-progress");
+  if(!label||!progress)return;
+  const last=snapshot.last_transmission;
+  const awaiting=(snapshot.sessions||[]).find(s=>s.has_pending_action);
+  const recent=last && Date.now()/1000-(last.completed||last.started)<7;
+  let mode="idle",message="RF idle";
+  if(snapshot.transport==="practice")message="Local · no RF";
+  else if(!snapshot.tx_enabled)message="TX paused";
+  else if(snapshot.transmitting&&last){mode="busy";message="Submitting · "+last.kind;}
+  else if(awaiting){mode="awaiting";message="Awaiting confirmation · "+awaiting.game;}
+  else if(recent&&last){mode="sent";message="Submitted · "+last.kind;}
+  label.textContent=message;
+  progress.dataset.mode=mode;
+  progress.setAttribute("aria-valuetext",message);
+  if(mode==="sent")progress.setAttribute("aria-valuenow","100");
+  else progress.removeAttribute("aria-valuenow");
+}
+
+function renderLeaderboard(scores=[]) {
+  const root=$("#leaderboard-body");if(!root)return;
+  root.replaceChildren();
+  if(!scores.length){root.append(node("p","","No witnessed or heard scores yet. Complete a game or hear a score postcard."));return;}
+  const names=new Map((state.snapshot?.catalog||[]).map(g=>[g.game_id,g]));
+  for(const [index,score] of scores.entries()){
+    const game=names.get(score.game_id)||{name:"Game #"+score.game_id,key:""};
+    const row=node("div","leaderboard-row");
+    const icon=(GAME_PREVIEWS[game.key]||["✦"])[0];
+    row.append(node("span","leaderboard-rank",String(index+1)),node("span","leaderboard-icon",icon),
+               node("span","leaderboard-owner",score.player),node("span","leaderboard-game",game.name),
+               node("strong","leaderboard-score",Number(score.score).toLocaleString()),
+               node("span","leaderboard-source",score.source==="witnessed"?"Witnessed":"Heard claim"));
+    root.append(row);
+  }
+}
+
 function setConnection(snapshot) {
+  renderGlobalTx(snapshot);
   const status = $("#connection-status");
   status.classList.toggle("offline", !snapshot.ready || !snapshot.connected);
   const label = status.lastElementChild;
@@ -223,8 +266,8 @@ function setConnection(snapshot) {
   const recentTx = lastTx && Date.now() / 1000 - (lastTx.completed || lastTx.started) < 6;
   activity.classList.toggle("active", Boolean(snapshot.transmitting));
   activity.textContent = snapshot.transmitting && lastTx
-    ? `SENDING · ${lastTx.kind} to ${lastTx.destination} · ${lastTx.reason}`
-    : recentTx && lastTx ? `TX SENT · ${lastTx.kind} to ${lastTx.destination} · ${lastTx.reason}` : "";
+    ? `SUBMITTING · ${lastTx.kind} to ${lastTx.destination} · ${lastTx.reason}`
+    : recentTx && lastTx ? `SUBMITTED · ${lastTx.kind} to ${lastTx.destination} · ${lastTx.reason}` : "";
   activity.title = activity.textContent;
 }
 
@@ -471,7 +514,7 @@ function renderSessionActions(session) {
   if(definition)addButton(more,"How to play",()=>showGuide(definition));
   addButton(more,"Move history",()=>showMoveHistory(session));
   addButton(more,"Visual replay",()=>showReplay(session));
-  if(session.last_opponent_cue && session.view?.kind!=="scorched-earth")
+  if(session.last_action_cue && session.view?.kind!=="scorched-earth")
     addButton(more,"Replay last move",()=>animateLastOpponentMove(session));
   if (session.status === "active" && !isObserver() && (isPractice() || session.players.includes(state.snapshot.callsign))) {
     const forfeit = addButton(more, "Forfeit game…", () => {
@@ -1995,7 +2038,7 @@ function renderWorldConquest(session, view, host) {
       const adjacent=plan.source!==null&&view.regions[plan.source].neighbors.includes(region.id);
       const group=svgElement("g", {
         class:"world-territory"+(selected?" is-selected":"")+(adjacent?" is-adjacent":""),
-        role:"button",tabindex:"0","aria-label":region.name+", "+region.armies+" armies"
+        "data-world-region":region.id,role:"button",tabindex:"0","aria-label":region.name+", "+region.armies+" armies"
       });
       for(const ring of (region.polygons||[region.polygon])){
         group.append(svgElement("polygon",{
@@ -2014,7 +2057,7 @@ function renderWorldConquest(session, view, host) {
     for (const region of view.regions) {
       const [x,y]=project([region.lon,region.lat]);
       const highlight=region.id===plan.source||region.id===plan.target||region.id===plan.selected;
-      const group=svgElement("g",{class:"world-army-badge",role:"button",tabindex:"0"});
+      const group=svgElement("g",{class:"world-army-badge","data-world-badge":region.id,role:"button",tabindex:"0"});
       const select=()=>chooseRegion(region);
       group.addEventListener("click",select);
       group.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();select();}});
@@ -2756,7 +2799,7 @@ function renderChat(messages) {
 }
 
 function animateLastOpponentMove(session, {automatic=false}={}){
-  const cue=session.last_opponent_cue;
+  const cue=session.last_action_cue;
   if(!cue||session.id!==state.selectedId||cue.kind==="scorched-earth")return;
   const key=session.id+":"+cue.revision;
   if(automatic && state.moveCueSeen.get(session.id)===key)return;
@@ -2764,6 +2807,7 @@ function animateLastOpponentMove(session, {automatic=false}={}){
   const root=$("#arena-body");
   if(!root||!root.isConnected)return;
   root.querySelectorAll(".move-wave,.move-popover").forEach(el=>el.remove());
+  root.querySelectorAll(".move-cue-target,.world-move-changed").forEach(el=>el.classList.remove("move-cue-target","world-move-changed"));
   const index=cue.indices?.[Math.floor(cue.indices.length/2)];
   const board=cue.board;
   let target;
@@ -2772,6 +2816,8 @@ function animateLastOpponentMove(session, {automatic=false}={}){
     target=root.querySelector(`[data-move-board="${board}"] [data-move-cell="${index}"]`);
   else target=root.querySelector(`[data-move-cell="${index}"]`);
   const fallback=root.querySelector(".game-block")||root;
+  const changed=cue.kind==="world-conquest" ? (cue.indices||[]).map(i=>root.querySelector(`[data-world-region="${i}"]`)).filter(Boolean) : [];
+  changed.forEach(el=>el.classList.add("world-move-changed"));
   target=target||fallback;
   target.classList.add("move-cue-target");
   const wave=node("span","move-wave"+(cue.outcome==="hit"||cue.outcome==="sunk"?" move-wave-hit":cue.outcome==="miss"?" move-wave-miss":""));
@@ -2780,17 +2826,47 @@ function animateLastOpponentMove(session, {automatic=false}={}){
   const label=cue.kind==="battleship-classic"||cue.kind==="sea-warfare"?
     cue.actor+" · "+({"miss":"MISS · white splash","hit":"HIT · red splash","sunk":"SUNK · red splash","incoming":"Incoming shot"}[cue.outcome]||cue.description):
     cue.actor+" · "+cue.description;
-  const pop=node("div","move-popover",label);
+  const effect=cue.effect||{};
+  const extras=[];
+  function mark(el,cls){if(el){el.classList.add(cls);extras.push(()=>el.classList.remove(cls));}}
+  if(cue.kind==="poker"){
+    const cards=root.querySelectorAll(".poker-community-cards .poker-card");
+    (effect.reveal||[]).forEach(i=>mark(cards[i],"action-card-reveal"));
+    if(effect.chips||effect.award)mark(root.querySelector(".poker-status"),"action-chip-pulse");
+    if(effect.award)mark(root.querySelector(".poker-result"),"action-celebrate");
+  }else if(cue.kind==="uno"){
+    if(effect.discard)mark(root.querySelector(".uno-upcard"),"action-card-reveal");
+    if(effect.draw)mark(root.querySelector(".uno-deck"),"action-chip-pulse");
+    if(effect.color)mark(root.querySelector(".uno-active-color"),"action-celebrate");
+  }else if(cue.kind==="world-conquest"){
+    for(const change of effect.changes||[]){
+      const badge=root.querySelector(`[data-world-badge="${change.region}"]`);
+      if(!badge)continue;
+      const circle=badge.querySelector("circle");
+      if(!circle)continue;
+      const delta=svgElement("text",{x:Number(circle.getAttribute("cx"))+12,y:Number(circle.getAttribute("cy"))-12,class:"world-army-delta","pointer-events":"none"});
+      delta.textContent=change.captured?"CAPTURE":(change.delta>0?"+":"")+change.delta;
+      badge.append(delta);extras.push(()=>delta.remove());
+    }
+    if(effect.route){
+      const points=effect.route.map(i=>root.querySelector(`[data-world-badge="${i}"] circle`));
+      if(points.every(Boolean)){
+        const line=svgElement("line",{x1:points[0].getAttribute("cx"),y1:points[0].getAttribute("cy"),x2:points[1].getAttribute("cx"),y2:points[1].getAttribute("cy"),class:"world-action-route","pointer-events":"none"});
+        points[0].closest("svg").append(line);extras.push(()=>line.remove());
+      }
+    }
+  }
+  const pop=node("div","move-popover"+(["award","uno","captured","discovery"].includes(cue.outcome)?" action-celebrate":""),label);
+  if(cue.details?.length)pop.append(node("div","move-cue-detail",cue.details.join(" · ")));
   pop.setAttribute("role","status");
   fallback.prepend(pop);
   // Prompt stays visible briefly after the board ripple, but never captures input.
-  const stop=()=>{wave.remove();pop.remove();target.classList.remove("move-cue-target");};
-  if(state.moveCueTimer)clearTimeout(state.moveCueTimer);
-  state.moveCueTimer=setTimeout(stop,1800);
+  const stop=()=>{wave.remove();pop.remove();target.classList.remove("move-cue-target");changed.forEach(el=>el.classList.remove("world-move-changed"));extras.forEach(clean=>clean());};
+  state.moveCueTimer=setTimeout(stop,2600);
 }
 function syncReplayMoveButton(session){
   const old=$("#replay-move-button");
-  const cue=session?.last_opponent_cue;
+  const cue=session?.last_action_cue;
   if(!cue||session.view?.kind==="scorched-earth"){old?.remove();return;}
   let button=old;
   if(!button){button=node("button","button secondary","↻ Replay last move");button.id="replay-move-button";button.type="button";
@@ -2805,7 +2881,7 @@ function renderSession(session, messages) {
   observeCompletion(session);
   state.session = session;
   const signature = JSON.stringify([session.id, session.status, session.revision, session.sequence,
-    session.current_player, session.view, session.has_pending_action, session.invited, session.error, session.last_move,
+    session.current_player, session.view, session.has_pending_action, session.invited, session.error, session.last_move, session.last_action_cue,
     session.sync_at, session.sync_requested_at, syncPending(session)]);
   $("#arena-title").textContent = session.game;
   const localPractice = state.snapshot?.transport === "practice";
@@ -2839,7 +2915,7 @@ function renderSession(session, messages) {
   if (gameSignature !== state.sessionSignature) {
     state.sessionSignature = gameSignature;
     renderGame(session);
-    if(session.last_opponent_cue && session.view?.kind!=="scorched-earth")
+    if(session.last_action_cue && session.view?.kind!=="scorched-earth")
       animateLastOpponentMove(session,{automatic:true});
   }
 }
@@ -2851,6 +2927,7 @@ async function refresh() {
     const snapshot = await request("/api/state");
     state.snapshot = snapshot;
     renderActivity(snapshot.notifications || []);
+    renderLeaderboard(snapshot.leaderboard || []);
     setConnection(snapshot);
     populateGames(snapshot.catalog || []);
     $("#match-open").hidden = snapshot.transport !== "broadcast" || snapshot.observer_mode;
@@ -3304,3 +3381,9 @@ function updateChatCount() {
 
 refresh();
 setInterval(refresh, 1250);
+
+// The score board is informational and never broadcasts when merely opened.
+document.querySelector("#leaderboard-open")?.addEventListener("click",()=>{
+  renderLeaderboard(state.snapshot?.leaderboard||[]);
+  document.querySelector("#leaderboard-dialog")?.showModal();
+});

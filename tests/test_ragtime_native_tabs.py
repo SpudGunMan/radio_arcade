@@ -969,6 +969,44 @@ class NativeTabTests(unittest.TestCase):
         self.assertIn("signal-siege", [r["id"] for r in game_table["rows"]])
         self.assertIn("hexxagon", [r["id"] for r in game_table["rows"]])
 
+    def test_actions_anchor_and_library_callout_reach_every_new_game(self):
+        # The old toolbar placed Actions after a stretch on the right, but
+        # the native popup opened to the left across the full toolbar.
+        layout=self.a.tabs["arcade"]
+        self.assertEqual(layout["toolbar"][0]["id"],"actions")
+        self.assertEqual(layout["toolbar"][1]["id"],"filter")
+        self.assertEqual(self.aa.tabs.lobby_view,"tables")
+        before=len(self.a.sent)
+        self._canvas_click(self.a,self.aa.tabs,"arcade","library",width=900,height=620)
+        self.assertEqual(self.aa.tabs.lobby_view,"games")
+        games=self.a.find_control("arcade","games")
+        self.assertIsNotNone(games)
+        names={r["id"] for r in games["rows"]}
+        self.assertTrue({"dots-and-boxes","uno","poker","world-conquest","wayfarer"} <= names)
+        self.assertEqual(names,{game.key for game in self.aa.tabs._catalog()})
+        self.assertEqual(len(self.a.sent),before)  # browsing is local UI
+        # On-screen paging exposes the games absent from the original six cards.
+        self.a.paint("arcade",width=900,height=620)
+        self.assertIn("library-next",[r["id"] for r in self.aa.tabs.action_hitboxes["arcade"]])
+        self._canvas_click(self.a,self.aa.tabs,"arcade","library-next",width=900,height=620)
+        self.assertGreater(self.aa.tabs.library_page,0)
+        self.a.paint("arcade",width=900,height=620)
+        visible={r[4] for r in self.aa.tabs.home_hitboxes["arcade"]}
+        self.assertIn("wayfarer",visible)
+        self.assertEqual(len(self.a.sent),before)
+        x,y,w,h,_=next(r for r in self.aa.tabs.home_hitboxes["arcade"] if r[4]=="wayfarer")
+        self.a.pointer("arcade","down",x+w/2,y+h/2)
+        pump(self.a,self.b)
+        self.assertEqual(len(self.a.asks),1)  # Wayfarer invite can be configured
+        self.assertEqual(len(self.a.sent),before)
+        self.a.answer_ask(None)
+        self._canvas_click(self.a,self.aa.tabs,"arcade","library-back",width=900,height=620)
+        self.assertEqual(self.aa.tabs.lobby_view,"tables")
+        self.a.control("arcade","actions","games")
+        pump(self.a,self.b)
+        self.assertEqual(self.aa.tabs.lobby_view,"games")
+        self.assertEqual(len(self.a.sent),before)
+
     def test_lobby_counters_open_matching_game_lists_without_transmitting(self):
         first = self._invite()
         # An outgoing invitation is waiting for the other station, while the

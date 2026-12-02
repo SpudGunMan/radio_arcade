@@ -62,6 +62,9 @@ GAME_GLYPHS = {
     "external-game": "🕹",
     "wayfarer": "⌁",
     "poker": "♠",
+    "dots-and-boxes": "▦",
+    "uno": "🃏",
+    "world-conquest": "🌍",
 }
 
 
@@ -1083,6 +1086,23 @@ class ArcadeWindow(QMainWindow):
         self.settings_button.clicked.connect(self._edit_settings)
         top_layout.addWidget(self.settings_button)
         layout.addWidget(top_frame)
+        # Always visible across lobby/game/focus views. Never show a fictional
+        # RF percentage: Data2G may queue the handed-off packet for later TX.
+        self.tx_phase_label = QLabel("RF idle")
+        self.tx_phase_label.setMinimumWidth(130)
+        self.tx_phase_label.setObjectName("muted")
+        self.tx_phase_progress = QProgressBar()
+        self.tx_phase_progress.setTextVisible(False)
+        self.tx_phase_progress.setRange(0,100)
+        self.tx_phase_progress.setValue(0)
+        self.tx_phase_progress.setAccessibleName("Radio transmit and confirmation state")
+        self.tx_phase_progress.setMaximumHeight(7)
+        self.tx_phase_progress.setMinimumWidth(80)
+        tx_strip = QHBoxLayout()
+        tx_strip.setContentsMargins(4,0,4,0)
+        tx_strip.addWidget(self.tx_phase_label)
+        tx_strip.addWidget(self.tx_phase_progress,1)
+        layout.addLayout(tx_strip)
 
         splitter = QSplitter(Qt.Orientation.Horizontal); splitter.setChildrenCollapsible(False)
         self.desktop_splitter = splitter
@@ -1098,6 +1118,9 @@ class ArcadeWindow(QMainWindow):
         left_layout.addWidget(self.library_button)
         self.history_button=QPushButton("Match history");self.history_button.setObjectName("historyButton")
         self.history_button.clicked.connect(self._show_history);left_layout.addWidget(self.history_button)
+        self.high_scores_button=QPushButton("🏆 Heard high scores")
+        self.high_scores_button.clicked.connect(self._show_arcade_scores)
+        left_layout.addWidget(self.high_scores_button)
         self.session_list = QListWidget(); self.session_list.setObjectName("sessionList")
         self.session_list.currentItemChanged.connect(self._select_item)
         self.session_list.setMinimumHeight(70)
@@ -1551,6 +1574,57 @@ class ArcadeWindow(QMainWindow):
             game=self.engine.registry.by_id(session["game_id"])
             show_guide(self,game.key,game.name)
 
+    def _show_arcade_scores(self):
+        dialog,_,body=themed_scroll_dialog(self,"Heard high scores",690,640)
+        body.addWidget(info_label("🏆  ARCADE POINTS · COMMUNITY SCORES","gameTitle"))
+        body.addWidget(info_label("Win +1,000 · Draw +400 · Participation +100. "
+                                  "These are hearsay scores, not authenticated records.","muted"))
+        scores=self.engine.arcade_leaderboard() if self.engine else []
+        if not scores:
+            body.addWidget(info_label("No scores yet · finish a match or hear a score postcard.","muted"))
+        for pos,score in enumerate(scores,1):
+            try:
+                game=self.engine.registry.by_id(score["game_id"])
+                title=game.name
+                glyph=GAME_GLYPHS.get(game.key,"✦")
+            except (KeyError,ValueError):
+                title=f"Game #{score['game_id']}"
+                glyph="✦"
+            body.addWidget(info_label(f"{pos:02d}  {glyph}  {score['player']} · {title}  "
+                                      f"{score['score']:,} pts · "
+                                      +("Witnessed" if score["source"]=="witnessed" else "Heard claim")))
+        if (self.engine and not self.settings.observer_mode and
+                self.settings.transport=="broadcast" and self.settings.tx_enabled):
+            gossip=QPushButton("📡 Share one score postcard (RF)")
+            gossip.clicked.connect(lambda: (
+                self._run(self.engine.send_score_gossip,lambda sent: self.footer_label.setText(
+                    "One score postcard submitted to Data2G" if sent else "Nothing to share")),dialog.accept()))
+            body.addWidget(gossip)
+        body.addStretch(1)
+        dialog.exec()
+
+    def _refresh_tx_phase(self):
+        if not hasattr(self,"tx_phase_progress"):
+            return
+        if self.settings.transport=="practice":
+            label="Local · no RF";mode="idle"
+        elif not self.settings.tx_enabled and not getattr(self,"ragtime_managed_tx",False):
+            label="TX paused";mode="idle"
+        elif getattr(self,"_tx_in_handoff",False):
+            label="Submitting to modem";mode="busy"
+        elif self.engine and any(row.get("has_pending_action") for row in self.engine.sessions()):
+            label="Awaiting move confirmation";mode="busy"
+        elif time.monotonic()-getattr(self,"_tx_last_handoff",-1e6)<3:
+            label="Submitted to modem";mode="sent"
+        else:
+            label="RF idle";mode="idle"
+        self.tx_phase_label.setText(label)
+        if mode=="busy":self.tx_phase_progress.setRange(0,0)
+        else:
+            self.tx_phase_progress.setRange(0,100)
+            self.tx_phase_progress.setValue(100 if mode=="sent" else 0)
+        self.tx_phase_progress.setToolTip(label+" · Not a measured on-air percentage")
+
     def _show_history(self):
         dialog,_,body=themed_scroll_dialog(self,"Match history",680,650)
         history=match_history(self.engine.sessions() if self.engine else [],self.settings.callsign,
@@ -1590,7 +1664,7 @@ class ArcadeWindow(QMainWindow):
         if not self.engine or not self.selected_id:
             return
         if cue is None:
-            cue=self.engine.session(self.selected_id).get("last_opponent_cue")
+            cue=self.engine.session(self.selected_id).get("last_action_cue")
         if not cue:
             return
         key=(self.selected_id,cue["revision"])
@@ -1607,13 +1681,19 @@ class ArcadeWindow(QMainWindow):
         elif kind=="open-word-tiles":name=f"wordCell{index}"
         elif kind=="hexxagon":name=f"hexCell{index}"
         elif kind=="nim":name=f"pileRow{index}"
+        elif kind=="uno":name="unoUpcard"
+        elif kind=="poker":name="pokerTable"
+        elif kind=="world-conquest":name="worldMapView"
         else:name=""
         target=self.board_host.findChild(QWidget,name) if name else None
         if target and target.isVisible():
             self.board_scroll.ensureWidgetVisible(target,60,60)
         else:target=None
         if self._last_move_ripple is not None:
-            self._last_move_ripple.close()
+            from shiboken6 import isValid
+            if isValid(self._last_move_ripple):
+                self._last_move_ripple.close()
+                self._last_move_ripple.deleteLater()
         actor=cue["actor"]
         outcome=cue["outcome"]
         if kind in ("battleship-classic","sea-warfare"):
@@ -1622,6 +1702,8 @@ class ArcadeWindow(QMainWindow):
                  "SUNK · red splash" if outcome=="sunk" else "Incoming shot")
         else:
             text=f"{actor}: {cue['description']}"
+        if cue.get("details"):
+            text += " · " + " · ".join(cue["details"])
         self._last_move_ripple=MoveRipple(self.board_scroll.viewport(),target,text,outcome)
 
     def _show_replay(self):
@@ -2487,10 +2569,16 @@ class ArcadeWindow(QMainWindow):
             if self.settings.sound_enabled:
                 QApplication.beep()
         if event.name == "transmitting":
+            self._tx_in_handoff=True
+            self._refresh_tx_phase()
             self.tx_activity.setText(f"TX · {event.data.get('kind')} → {event.data.get('destination')} · {event.data.get('reason')}")
             message = self.tx_activity.text()
             QTimer.singleShot(6000, lambda: self.tx_activity.clear() if self.tx_activity.text() == message else None)
         elif event.name == "transmission_complete":
+            self._tx_in_handoff=False
+            self._tx_last_handoff=time.monotonic()
+            self._refresh_tx_phase()
+            QTimer.singleShot(3100,self._refresh_tx_phase)
             if self.tx_activity.text() == f"TX · {event.data.get('kind')} → {event.data.get('destination')} · {event.data.get('reason')}":
                 self.tx_activity.clear()
         elif event.name == "tx_state":
@@ -2527,6 +2615,7 @@ class ArcadeWindow(QMainWindow):
             self.footer_label.setText(f"Unsupported game ID {event.data['game_id']} from {event.data['sender']}")
         if event.name == "session_updated" and event.data.get("committed"):
             self._action_errors.pop(event.session, None)
+        self._refresh_tx_phase()
         if event.name in ("session_updated", "invitation", "delivery", "session_deleted", "chat_message", "transport_send_error"):
             self._refresh_sessions()
             if event.session and event.session == self.selected_id:
@@ -2701,7 +2790,7 @@ class ArcadeWindow(QMainWindow):
         self.archive_menu_action.setVisible(bool(session and session["status"] in ("finished","cancelled") and not session.get("archived")))
         self.again_menu_action.setVisible(bool(session and session["status"]=="finished" and not self.settings.observer_mode))
         self.again_menu_action.setEnabled(self.settings.transport=="practice" or self.settings.tx_enabled)
-        cue = session.get("last_opponent_cue") if session else None
+        cue = session.get("last_action_cue") if session else None
         can_replay=bool(cue and session["view"] and session["view"].get("kind")!="scorched-earth")
         self.replay_move_button.setVisible(can_replay)
         self.animate_menu_action.setVisible(can_replay)
@@ -2815,7 +2904,7 @@ class ArcadeWindow(QMainWindow):
         self.players_label.setText("\n".join(player_lines) if player_lines else "No stations yet")
         if state:
             self._render_state(session)
-            cue=session.get("last_opponent_cue")
+            cue=session.get("last_action_cue")
             if cue and state.get("kind")!="scorched-earth":
                 QTimer.singleShot(0, lambda sid=sid, cue=cue: self._animate_last_move(cue=cue,force=False)
                                   if self.selected_id == sid else None)
@@ -5160,9 +5249,10 @@ class ArcadeWindow(QMainWindow):
                 selected=r["id"] in (plan["selected"],plan["source"],plan["target"])
                 adjacent=(plan["source"] is not None and
                           r["id"] in regions[plan["source"]]["neighbors"])
-                stroke=QPen(QColor("#fbe9bd" if selected else
+                changed=r["id"] in (session.get("last_action_cue") or {}).get("indices",[])
+                stroke=QPen(QColor("#ffe29b" if changed else "#fbe9bd" if selected else
                                    "#8ce0e5" if adjacent else "#102b40"),
-                            2.3 if selected else 1.65 if adjacent else 1.2)
+                            3.5 if changed else 2.3 if selected else 1.65 if adjacent else 1.2)
                 for ring in r.get("polygons",[r["polygon"]]):
                     points=QPolygonF([project(point) for point in ring])
                     item=scene.addPolygon(points,stroke,QBrush(QColor(palette[r["owner"]])))

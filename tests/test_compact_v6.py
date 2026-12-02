@@ -81,7 +81,7 @@ class CompactServiceScenarios(unittest.TestCase):
         self.air.pump()
         return sid
 
-    def test_two_player_guest_turn_is_34_bytes_in_four_frames(self):
+    def test_two_player_guest_turn_is_26_bytes_in_three_frames(self):
         sid = self.directed()
         host, guest = self.engines[:2]
         host.legal_action(sid, b"\x00")
@@ -91,10 +91,10 @@ class CompactServiceScenarios(unittest.TestCase):
         self.air.pump()
         compact = [decode(raw) for _, raw in self.air.frames if isinstance(decode(raw), CompactFrame)]
         self.assertEqual([frame.kind for frame in compact],
-                         [Kind.ACTION, Kind.COMMIT, Kind.ACK, Kind.ACK])
-        self.assertEqual([len(raw) for _, raw in self.air.frames], [9, 9, 8, 8])
+                         [Kind.ACTION, Kind.COMMIT, Kind.ACK])
+        self.assertEqual([len(raw) for _, raw in self.air.frames], [9, 9, 8])
         self.assertEqual([frame.acknowledged_kind for frame in compact[2:]],
-                         [Kind.ACTION, Kind.COMMIT])
+                         [Kind.COMMIT])
         self.assertEqual(host.session(sid)["state"], guest.session(sid)["state"])
         self.assertEqual(host.session(sid)["revision"], 2)
         self.assertFalse(host.store.due_outgoing(time.time() + 1000))

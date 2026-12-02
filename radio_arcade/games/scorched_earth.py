@@ -232,7 +232,14 @@ class ScorchedEarthGame:
     def new_state(self, players: tuple[str, ...]) -> dict[str, Any]:
         if len(players) != 2 or len(set(players)) != 2:
             raise ValueError("Scorched Earth requires two different players")
-        map_id = randbelow(len(MAPS))
+        return self.initial_from_map(players, randbelow(len(MAPS)))
+
+    def initial_from_map(self, players, map_id):
+        """Use the same terrain and starting resources with no random call."""
+        if len(players) != 2 or len(set(players)) != 2:
+            raise ValueError("Scorched Earth requires two different players")
+        if type(map_id) is not int or not 0 <= map_id < len(MAPS):
+            raise ValueError("unknown Scorched Earth map")
         terrain = list(MAPS[map_id][1])
         # Spawn on an early ridge so the expanded arena doesn't put an
         # impassable mountain directly in front of either cannon.

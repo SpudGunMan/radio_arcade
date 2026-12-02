@@ -778,7 +778,9 @@ class ArcadeTUI(App):
         if session.get("error"): line = f"MOVE REJECTED · {session['error']}"
         if session.get("last_move"):
             last = session["last_move"]
-            self.query_one("#last-move", Static).update(f"LAST MOVE  ·  {last['actor']}\n{last['description']}")
+            cue = session.get("last_action_cue") or {}
+            details = " · ".join(cue.get("details", [])) if cue.get("revision") == session["revision"] else ""
+            self.query_one("#last-move", Static).update(f"LAST MOVE  ·  {last['actor']}\n{last['description']}" + ("\n"+details if details else ""))
         else:
             self.query_one("#last-move", Static).update("NO RECENT MOVE")
         self.query_one("#turn-line", Static).update(line)

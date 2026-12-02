@@ -59,7 +59,7 @@ class ShortCodecTests(unittest.TestCase):
             self.assertEqual(expand_game_packet(short, sender=packet.source,
                                                recipient=packet.destination), packet)
         self.assertEqual(len(compact_game_packet(packets[0])), 12)
-        self.assertEqual(len(compact_game_packet(packets[4])), 17)
+        self.assertEqual(len(compact_game_packet(packets[4])), 13)
         self.assertEqual(len(compact_game_packet(packets[5])), 23)
 
     def test_single_codeword_turn_actions_and_responses(self):
@@ -180,7 +180,7 @@ class ShortTwoStationTests(unittest.TestCase):
         self.assertTrue(any(x.data[0] == MAGIC and x.data[2] == Kind.ACCEPT
                             and len(x.data) == 12 for x in self.b.sent))
         self.assertTrue(any(x.data[0] == MAGIC and x.data[2] == Kind.START
-                            and len(x.data) == 17 for x in self.a.sent))
+                            and len(x.data) == 13 for x in self.a.sent))
         self.assertEqual(self.ra.engine.session(sid)["status"], "active")
         self.assertEqual(self.rb.engine.session(sid)["status"], "active")
         self.ra.engine.legal_action(sid, b"\x04")

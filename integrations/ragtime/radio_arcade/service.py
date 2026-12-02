@@ -83,7 +83,20 @@ class ArcadeService:
                 # their rules, we cannot safely decode or resume their state.
                 continue
             self._sessions[saved["id"]] = saved
+        self._gossip_last_sent = time.monotonic()
+        self._gossip_next_index = 0
+        self._last_tx_activity = time.monotonic()
+        from .score_gossip import PassiveScoreWitness
+        self._score_witness = (PassiveScoreWitness(
+            self.callsign,self.registry,self.store,
+            on_change=lambda sid: self._emit("arcade_scores_updated", source="witnessed", game_session=sid)
+        ) if not observer_mode else None)
         self._id_finished = {sid for sid, row in self._sessions.items() if row["status"] == "finished"}
+        # Existing local results count too, not only games finished after an
+        # upgrade. Idempotent SQLite awards mean repeated startup is harmless.
+        for finished_row in self._sessions.values():
+            if finished_row["status"] == "finished":
+                self._record_game_score(finished_row)
         self._reported_failed: set[tuple[str, str, int, int]] = set()
         self._cq_requests: dict[tuple[str, int], float] = {}
         self.discovery_auto_reply = bool(discovery_auto_reply)
@@ -358,6 +371,7 @@ class ArcadeService:
             min_revision=max(0,history[0]["revision"]-1) if history else row["revision"]
             snapshots = {frame["revision"]:frame["state"] for frame in self.store.state_history(sid,since=min_revision)}
             result["last_opponent_cue"] = cue_for(game,row,history,snapshots,self.callsign)
+            result["last_action_cue"] = cue_for(game,row,history,snapshots,self.callsign,include_own=True)
             if game.key == "open-word-tiles":
                 own_word = next((move for move in reversed(history)
                                  if move["actor"] == self.callsign and move["body"]
@@ -598,11 +612,30 @@ class ArcadeService:
             raise RuntimeError("the selected transport has no connected session to close")
         self.transport.disconnect()
 
+    def _record_game_score(self, session: dict[str, Any]) -> None:
+        if session["status"] == "finished" and session.get("state"):
+            from .score_gossip import arcade_awards
+            try:
+                game = self.registry.by_id(session["game_id"])
+                state = game.decode_state(session["state"])
+                view = game.view_model(state, tuple(session["players"]))
+                # The score is a witnessed game result, not an RF claim.
+                self.store.record_arcade_result(session["id"], session["game_id"],
+                                                arcade_awards({**session, "view": view,
+                                                    "forfeited_by": session.get("forfeited_by") or
+                                                       (session.get("last_actor") if session.get("last_action")==FORFEIT_ACTION else None)}))
+            except Exception as exc:
+                # Optional leaderboard accounting must never invalidate or
+                # delay a valid committed game move when a plugin lacks a view.
+                self._emit("score_error", session["id"], error=str(exc))
+
     def _save(self, session: dict[str, Any]) -> None:
         session.setdefault("sync_at", 0)
         session.setdefault("sync_requested_at", 0)
         session["updated"] = time.time()
         self.store.save_session(session)
+        if session["status"] == "finished":
+            self._record_game_score(session)
         if (self.station_id_enabled and session["status"] == "finished"
                 and session["id"] not in self._id_finished and self.callsign in session["players"]):
             self._id_finished.add(session["id"])
@@ -721,6 +754,7 @@ class ArcadeService:
             return True
 
     def _transmit(self, frame: bytes) -> None:
+        self._last_tx_activity = time.monotonic()
         if not self.tx_enabled:
             self._emit("transmission_blocked", reason="TX is disabled")
             return
@@ -738,6 +772,7 @@ class ArcadeService:
                 Kind.HOST_ANNOUNCE: "announcing an open table", Kind.JOIN_REQUEST: "requesting to join a table",
                 Kind.HOST_ROSTER: "updating the hosted table roster", Kind.HOST_CHAT: "relaying table chat",
                 Kind.STATION_ID: "identifying this station on the air",
+                Kind.SCORE_GOSSIP: "sharing a tiny score postcard",
                 Kind.CQ_REQUEST: "calling CQ for a game",
             }
             details = {"kind": packet.kind.name, "destination": packet.destination,
@@ -1655,6 +1690,8 @@ class ArcadeService:
             packet = decode(frame)
             if isinstance(packet, CompactFrame):
                 packet = self._expand_compact(packet)
+            if self._score_witness is not None:
+                self._score_witness.receive(packet)  # observe public packets only; no RF side effects
             self._handle(packet,ref=ref)
         except (ValueError, KeyError, IndexError, UnicodeDecodeError) as exc:
             self._emit("protocol_error", error=str(exc))
@@ -1735,7 +1772,55 @@ class ArcadeService:
             elif packet.kind == Kind.HOST_CHAT and row.get("hosted"):
                 self._receive_host_chat(row, packet)
 
+    def arcade_leaderboard(self, limit: int = 100) -> list[dict]:
+        return self.store.arcade_leaderboard(limit)
+
+    def send_score_gossip(self) -> bool:
+        """One bounded broadcast, never sent by receive-only observers."""
+        if self.observer_mode or not self.tx_enabled or not getattr(self.transport, "supports_broadcast", not hasattr(self.transport,"connect_peer")):
+            return False
+        from .score_gossip import encode_gossip
+        with self._lock:
+            # Explicit score sharing is still low-priority. Never interrupt
+            # active sessions or a reliable pending retry to publish rumors.
+            if any(row["status"] in ("active","lobby","joining","invited") for row in self._sessions.values()):
+                return False
+            if self.store.has_arcade_outgoing():
+                return False
+            origins=self.store.arcade_gossip_origins()
+            if not origins:
+                return False
+            # Prefer our own four-game postcard, then rotate neighbor rumors.
+            origins=([self.callsign] if self.callsign in origins else []) + [p for p in origins if p!=self.callsign]
+            origin=origins[self._gossip_next_index % len(origins)]
+            entries=self.store.arcade_top_for(origin,4 if origin==self.callsign else 3)
+            if not entries:
+                return False
+            payload=encode_gossip(origin,self.callsign,entries)
+            packet=Packet(255,Kind.SCORE_GOSSIP,0,0,0,self.callsign,"*",payload)
+            self._transmit(encode(packet))
+            self._gossip_next_index+=1
+            self._gossip_last_sent=time.monotonic()
+            return True
+
+    def _handle_score_gossip(self, packet: Packet) -> None:
+        if packet.destination!="*" or packet.session or packet.sequence or packet.revision or packet.game!=255:
+            return
+        from .score_gossip import decode_gossip
+        try:
+            origin,entries=decode_gossip(packet.payload,packet.source)
+            # Ignore own echoes; over-the-air claims remain unverified.
+            if origin == self.callsign:
+                return
+            if self.store.hear_arcade_scores(origin,entries):
+                self._emit("arcade_scores_updated", origin=origin, heard_from=packet.source)
+        except ValueError:
+            return
+
     def _handle(self, packet: Packet, ref: dict | None = None) -> None:
+        if packet.kind == Kind.SCORE_GOSSIP:
+            self._handle_score_gossip(packet)
+            return
         if packet.kind == Kind.STATION_ID:
             if (packet.session == 0 and packet.sequence == packet.revision == 0
                     and packet.destination == "*" and packet.payload == b"ID " + packet.source.encode("ascii")):
@@ -2299,6 +2384,24 @@ class ArcadeService:
                            state=decoded, hidden_from_ui=True)
         return True
 
+    def _maybe_gossip(self) -> None:
+        """Very low priority; never steal the channel from an active match."""
+        if (self.observer_mode or not self.tx_enabled or
+                not getattr(self.transport,"supports_broadcast",not hasattr(self.transport,"connect_peer"))):
+            return
+        now=time.monotonic()
+        if now-self._gossip_last_sent<45*60 or now-self._last_tx_activity<5*60:
+            return
+        with self._lock:
+            if any(row["status"] in ("active","lobby","invited","joining") for row in self._sessions.values()):
+                return
+            if self.store.has_arcade_outgoing():
+                return
+            if not self.store.arcade_gossip_origins():
+                self._gossip_last_sent=now  # avoid half-second polling on an empty board
+                return
+        self.send_score_gossip()
+
     def _retry_loop(self) -> None:
         while not self._stop.wait(0.5):
             if not self.tx_enabled:
@@ -2328,6 +2431,7 @@ class ArcadeService:
                 self._emit("delivery", item["session"], target=item["target"],
                            kind=Kind(item["kind"]).name, sequence=item["sequence"],
                            state="retry", attempt=item["attempts"])
+            self._maybe_gossip()
             for item in self.store.failed_outgoing():
                 if item["session"] not in self._sessions:
                     continue

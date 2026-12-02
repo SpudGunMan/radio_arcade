@@ -42,7 +42,7 @@ LOBBY_METRICS = (
     ("history", "HISTORY", "#7d9dbd"),
 )
 LOBBY_VIEWS = (("tables", "Tables"), ("games", "Game library"),
-               ("match", "Find players"))
+               ("match", "Find players"), ("scores", "High scores"))
 GAME_PANELS = (
     ("overview", "Overview"),
     ("moves", "Moves"),
@@ -59,7 +59,13 @@ GAME_COPY = {
     "hexxagon": "Clone, jump and convert the board.",
     "signal-siege": "Cooperative card combat against interference.",
     "sea-warfare": "A tactical naval battle with special abilities.",
-    "poker": "A friendly five-card draw showdown. Your hand stays yours on-screen.",
+    "poker": "Draw, Hold'em or Omaha · tournament chips, private-looking hands.",
+    "dots-and-boxes": "Connect dots, claim boxes, and earn extra turns.",
+    "uno": "Match a color or number, play special cards, and go out first.",
+    "world-conquest": "Build armies and conquer a shared map one action at a time.",
+    "wayfarer": "Explore a seed-built world locally, then sync discoveries.",
+    "pico8-cartridge": "Play a compatible cartridge from the full game window.",
+    "external-game": "Use a linked external game from the full client.",
 }
 # Exact visual family of Radio Arcade's web/Qt clients (web_assets/style.css).
 # These are canvas colours only; the surrounding menus, fields and tabs remain
@@ -91,6 +97,12 @@ GAME_GLYPHS = {
     "hexxagon": "⬡",
     "signal-siege": "▤",
     "poker": "♠",
+    "dots-and-boxes": "▦",
+    "uno": "🃏",
+    "world-conquest": "🌍",
+    "wayfarer": "🧭",
+    "pico8-cartridge": "👾",
+    "external-game": "🕹",
 }
 GAME_ACCENTS = {
     "tic-tac-toe": ARCADE["mint"],
@@ -103,6 +115,12 @@ GAME_ACCENTS = {
     "signal-siege": ARCADE["mint"],
     "sea-warfare": ARCADE["blue"],
     "poker": ARCADE["amber"],
+    "dots-and-boxes": ARCADE["violet"],
+    "uno": "#fb7185",
+    "world-conquest": "#fb923c",
+    "wayfarer": ARCADE["mint"],
+    "pico8-cartridge": ARCADE["blue"],
+    "external-game": ARCADE["violet"],
 }
 
 
@@ -354,6 +372,7 @@ class NativeArcadeTabs:
         self.send_feedback = ""
         self.filter = "all"
         self.lobby_view = "tables"
+        self.library_page = 0
         self.panels = {}
         # Unread chat is keyed by session, so it survives closing/reopening a
         # native tab. Opening the Chat panel clears that session's count.
@@ -502,6 +521,12 @@ class NativeArcadeTabs:
         if self.selected_cq not in options:
             self.selected_cq = self._cq_id(requests[0])
         return options[self.selected_cq]
+
+    def _open_game_library(self):
+        self.library_page = 0
+        self.lobby_view = "games"
+        self._layout(LOBBY, self._lobby_layout())
+        self.plugin.refresh(LOBBY)
 
     def _find_players(self):
         self.lobby_view = "match"
@@ -891,6 +916,20 @@ class NativeArcadeTabs:
                     for category, _, _ in LOBBY_METRICS}
 
         toolbar = [
+            ui.menu(
+                "actions", "Actions",
+                [
+                    ui.item("new", "New game…"),
+                    ui.item("find", "Find players (CQ)…"),
+                    ui.item("games", "Game library"),
+                    ui.item("scores", "Heard high scores"),
+                    ui.item("hidden", "Tables set aside"),
+                    ui.item("refresh", "Refresh tables"),
+                    ui.separator(),
+                    ui.item("full", "Open full Radio Arcade"),
+                ],
+                tip="Game and table actions; anchored at the left of the toolbar",
+            ),
             ui.choice(
                 "filter",
                 [ui.option(value, label) for value, label in LOBBY_FILTERS],
@@ -898,18 +937,6 @@ class NativeArcadeTabs:
                 tip="Filter your local game tables",
             ),
             ui.stretch(),
-            ui.menu(
-                "actions", "Actions",
-                [
-                    ui.item("new", "New game…"),
-                    ui.item("find", "Find players (CQ)…"),
-                    ui.item("hidden", "Tables set aside"),
-                    ui.item("refresh", "Refresh tables"),
-                    ui.separator(),
-                    ui.item("full", "Open full Radio Arcade"),
-                ],
-                tip="Keyboard-friendly alternatives to Radio Arcade's canvas actions",
-            ),
         ]
         side = [
             ui.choice(
@@ -920,7 +947,9 @@ class NativeArcadeTabs:
         ]
         if self.send_feedback:
             side.append(ui.label("RADIO · " + self.send_feedback))
-        if self.lobby_view == "match":
+        if self.lobby_view == "scores":
+            side.append(ui.label("ARCADE POINTS · HEARD CLAIMS ARE UNVERIFIED"))
+        elif self.lobby_view == "match":
             heard = self._heard_cqs()
             chosen = self._selected_cq()
             current = next((g.name for g in catalog if g.key == self.match_game),
@@ -1700,7 +1729,7 @@ class NativeArcadeTabs:
             )
             return
         if tab == LOBBY and control in ("actions", "table-actions"):
-            if value in ("new", "find", "hidden", "refresh", "full") and control == "actions":
+            if value in ("new", "find", "games", "scores", "hidden", "refresh", "full") and control == "actions":
                 self.control(tab, value, None, "")
             elif value in ("open", "accept", "archive", "restore", "hide", "unhide") and control == "table-actions":
                 self.control(tab, value, None, "")
@@ -1710,6 +1739,12 @@ class NativeArcadeTabs:
                 self._create()
             elif control == "find":
                 self._find_players()
+            elif control == "games":
+                self._open_game_library()
+            elif control == "scores":
+                self.lobby_view = "scores"
+                self._layout(LOBBY, self._lobby_layout())
+                self.plugin.refresh(LOBBY)
             elif control == "hidden":
                 self._select_lobby_filter("hidden")
             elif control == "match-scope":
@@ -1929,6 +1964,19 @@ class NativeArcadeTabs:
                 self._create()
             elif command == "find":
                 self._find_players()
+            elif command == "library":
+                self._open_game_library()
+            elif command == "library-back":
+                self.lobby_view = "tables"
+                self._layout(LOBBY, self._lobby_layout())
+                self.plugin.refresh(LOBBY)
+            elif command in ("library-prev", "library-next"):
+                self.library_page = max(0, self.library_page + (1 if command.endswith("next") else -1))
+                self._layout(LOBBY, self._lobby_layout())
+                self.plugin.refresh(LOBBY)
+            elif command == "scores":
+                self.lobby_view = "tables" if self.lobby_view=="scores" else "scores"
+                self.plugin.refresh(LOBBY)
             elif command == "call-cq":
                 self._call_cq()
             elif command.startswith("answer-cq:"):
@@ -2089,6 +2137,10 @@ class NativeArcadeTabs:
                 canvas, LOBBY, "find", "FIND PLAYERS",
                 24, 59, min(152, w - 203), 31, variant="secondary",
             )
+        if w >= 490 or 285 <= w < 355:
+            self._canvas_button(canvas, LOBBY, "scores", "🏆 SCORES",
+                                185 if w >= 490 else 24, 59,
+                                116 if w >= 490 else 112, 31, variant="secondary")
 
         stats = [
             (category, label, len(self._category_rows(category)), accent)
@@ -2121,7 +2173,20 @@ class NativeArcadeTabs:
                 "id": "filter:" + category, "sid": None,
                 "rect": (x, y, stat_w, 66),
             })
+        # Preserve legacy canvas tab order: New, Find, filter counters.
+        # Scores is also keyboard-accessible via the native lobby-view choice.
+        actions=self.action_hitboxes.get(LOBBY,[])
+        for pos,entry in enumerate(actions):
+            if entry["id"]=="scores":
+                actions.append(actions.pop(pos))
+                break
         section_y = 94 + ((len(stats) + cols - 1) // cols) * 76 + 10
+        if self.lobby_view == "scores":
+            self._paint_scores_lobby(canvas, section_y)
+            return
+        if self.lobby_view == "games":
+            self._paint_game_library(canvas, section_y)
+            return
         if self.lobby_view == "match":
             self._paint_match_lobby(canvas, section_y)
             return
@@ -2228,13 +2293,13 @@ class NativeArcadeTabs:
 
         used_rows = (len(visible) + game_cols - 1) // game_cols
         note_y = top + used_rows * (card_h + gap_y) + 2
-        if len(catalog) > len(visible) and note_y + 13 < h:
-            _arcade_eyebrow(
-                canvas,
-                24,
-                note_y,
-                "%d MORE GAMES IN THE LIBRARY →" % (len(catalog) - len(visible)),
-                ARCADE["violet"],
+        if len(catalog) > len(visible) and note_y + 32 < h:
+            # This is a button, not an unclickable eyebrow. The library also
+            # has a native table and choice control for keyboard users.
+            self._canvas_button(
+                canvas, LOBBY, "library",
+                "BROWSE ALL %d GAMES  ·  %d MORE →" % (len(catalog), len(catalog)-len(visible)),
+                24, note_y, min(310, max(100, w-48)), 30, variant="secondary",
             )
         if not catalog and top + 28 < h:
             _arcade_eyebrow(canvas, 24, top, "NO GAMES AVAILABLE IN THIS INSTALLATION")
@@ -2249,7 +2314,7 @@ class NativeArcadeTabs:
             ),
             None,
         )
-        preview_y = note_y + (24 if len(catalog) > len(visible) else 4)
+        preview_y = note_y + (42 if len(catalog) > len(visible) else 4)
         if next_table and h - preview_y >= 91:
             _arcade_panel(
                 canvas,
@@ -2432,6 +2497,83 @@ class NativeArcadeTabs:
                             "%d MORE · SEE ALL IN THE TABLE LIST →" % (len(rows) - len(visible)),
                             ARCADE["violet"])
 
+    def _paint_game_library(self, canvas, y):
+        """Every installed game is discoverable in the canvas and native list.
+
+        Paging is local UI only; it cannot enqueue a radio transmission.
+        Choosing a game opens the same invite form as the original six tiles.
+        """
+        catalog=self._catalog()
+        w,h=canvas.width,canvas.height
+        self.home_hitboxes[LOBBY]=[]
+        self.home_session_hitboxes=[]
+        cols=3 if w>=700 else 2 if w>=440 else 1
+        left,gap=24,11
+        card_h=88
+        top=y+78
+        rows=max(1,int((max(0,h-top-54)+gap)//(card_h+gap)))
+        count=max(1,cols*rows)
+        page_count=max(1,(len(catalog)+count-1)//count)
+        self.library_page=min(max(0,self.library_page),page_count-1)
+        page=self.library_page
+        canvas.font(20,bold=True);canvas.text_colour(ARCADE["text"])
+        canvas.text(left,y,"ALL GAMES  ·  %d AVAILABLE"%len(catalog))
+        _arcade_eyebrow(canvas,left,y+30,"SELECT A CARD TO INVITE · FULL APP GAMES OPEN OUTSIDE RAGTIME",
+                        ARCADE["violet"],width=w-48)
+        self._canvas_button(canvas,LOBBY,"library-back","← ARCADE",left,y+43,110,30,variant="secondary")
+        card_w=max(90,(w-left*2-(cols-1)*gap)/cols)
+        for i,game in enumerate(catalog[page*count:(page+1)*count]):
+            col,row=i%cols,i//cols
+            x=left+col*(card_w+gap)
+            yy=top+row*(card_h+gap)
+            accent=GAME_ACCENTS.get(game.key,ARCADE["mint"])
+            _arcade_panel(canvas,x,yy,card_w,card_h,accent=accent,
+                          selected=game.key==self.selected_game)
+            canvas.text_colour(accent);canvas.font(18,bold=True)
+            canvas.text(x+12,yy+9,GAME_GLYPHS.get(game.key,"◈"))
+            canvas.text_colour(ARCADE["text"]);canvas.font(15,bold=True)
+            canvas.text(x+42,yy+9,_arcade_fit(game.name,card_w-54,15,bold=True))
+            _arcade_eyebrow(canvas,x+12,yy+44,
+                            "PLAY IN RAGTIME" if game.key in NATIVE_GAMES else "FULL GAME UI",
+                            accent,width=card_w-24)
+            _arcade_eyebrow(canvas,x+12,yy+63,"%d–%d PLAYERS · INVITE"%(game.min_players,game.max_players),
+                            width=card_w-24)
+            self.home_hitboxes[LOBBY].append((x,yy,card_w,card_h,game.key))
+        if page_count>1:
+            nav_y=h-39
+            if page>0:
+                self._canvas_button(canvas,LOBBY,"library-prev","‹ PREV",left,nav_y,92,30,variant="secondary")
+            if page+1<page_count:
+                self._canvas_button(canvas,LOBBY,"library-next","NEXT ›",w-116,nav_y,92,30,variant="secondary")
+            _arcade_eyebrow(canvas,w/2-26,nav_y+7,"%d/%d"%(page+1,page_count),
+                            ARCADE["muted"])
+
+    def _paint_scores_lobby(self, canvas, y):
+        engine=self._engine()
+        scores=engine.arcade_leaderboard(20) if engine else []
+        canvas.font(20,bold=True);canvas.text_colour(ARCADE["amber"])
+        canvas.text(24,y,"🏆  HEARD-ON-AIR HIGH SCORES")
+        _arcade_eyebrow(canvas,24,y+31,"WIN +1,000 · DRAW +400 · PLAY +100 · CLAIMS UNVERIFIED",width=canvas.width-48)
+        if not scores:
+            canvas.font(14);canvas.text_colour(ARCADE["muted"])
+            canvas.text(24,y+70,"Complete or overhear a match to see scores.")
+            return
+        for i,row in enumerate(scores[:min(len(scores),max(0,(canvas.height-y-60)//36))]):
+            try:
+                game=engine.registry.by_id(row["game_id"])
+                label="%s  %s · %s" % (GAME_GLYPHS.get(game.key,"◈"),row["player"],game.name)
+            except ValueError:
+                label="✦  %s · Game #%s"%(row["player"],row["game_id"])
+            top=y+57+i*36
+            _arcade_panel(canvas,24,top,max(120,canvas.width-48),32,accent=ARCADE["violet"])
+            canvas.text_colour(ARCADE["text"]);canvas.font(13,bold=True)
+            canvas.text(35,top+8,_arcade_fit(label,max(85,canvas.width-180),13,bold=True))
+            canvas.text_colour(ARCADE["amber"])
+            canvas.text(canvas.width-35,top+8,f"{row['score']:,}",anchor="ne")
+            if canvas.width>=560:
+                _arcade_eyebrow(canvas,canvas.width-166,top+23,
+                                "HEARD" if row["source"]=="gossip" else "WITNESSED")
+
     def _paint_game(self, canvas, row, tab):
         """Authoritative board, or a local replay; never mix them."""
         info = self._engine().registry.by_id(row["game_id"])
@@ -2495,6 +2637,20 @@ class NativeArcadeTabs:
             canvas.font(13, bold=True)
             canvas.text(width - 34, 98,
                         "REV %s" % row.get("revision", 0), anchor="ne")
+        cue = row.get("last_action_cue")
+        if cue and not replay:
+            canvas.text_colour(ARCADE["mint"])
+            canvas.font(12, bold=True)
+            label = "%s · %s" % (cue["actor"], " · ".join(cue.get("details") or [cue["description"]]))
+            canvas.text(24, 128, _arcade_fit(label, width - 48, 12, bold=True))
+        # Persistent turn-status strip, including pending radio commitment.
+        tx_phase=("WAITING FOR COMMIT" if row.get("pending_action") or row.get("has_pending_action")
+                  else "TX READY" if row.get("status")=="active" else "RX / IDLE")
+        canvas.pen(None)
+        canvas.brush(ARCADE["amber"] if tx_phase=="WAITING FOR COMMIT" else ARCADE["mint"])
+        canvas.rect(24,120,max(20,width-48),3,radius=1)
+        canvas.text_colour(ARCADE["muted"]);canvas.font(10,bold=True)
+        if not cue: canvas.text(width-24,127,tx_phase,anchor="ne")
         self.hitboxes.pop(tab, None)
         if not tab.startswith("watch:") and not replay and row["status"] in ("active", "finished", "joining") and width >= 535:
             self._canvas_button(canvas, tab, "sync", "↻ RESYNC",
@@ -2766,8 +2922,9 @@ class NativeArcadeTabs:
                 marked=region["id"] in (selected,plan["source"],plan["target"])
                 adjacent=(plan["source"] is not None
                           and region["id"] in view["regions"][plan["source"]]["neighbors"])
-                canvas.pen("#f8e9bb" if marked else "#86c5d1" if adjacent else "#11354a",
-                           2 if marked else 1)
+                changed=region["id"] in (row.get("last_action_cue") or {}).get("indices",[])
+                canvas.pen("#ffe29b" if changed else "#f8e9bb" if marked else "#86c5d1" if adjacent else "#11354a",
+                           3 if changed else 2 if marked else 1)
                 canvas.brush(colors[region["owner"]])
                 for ring in region.get("polygons",[region["polygon"]]):
                     pts=[project(point) for point in ring]

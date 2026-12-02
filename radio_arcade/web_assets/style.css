@@ -1117,3 +1117,39 @@ body { min-width: 320px; min-height: 100svh; overflow-x: hidden; font-size: 14px
 .poker-community-cards .poker-card{display:grid;place-items:center;cursor:default}
 .poker-community-cards .poker-card.is-unknown{background:#102c4c;color:#e6cb81;border-color:#af9c6f}
 @media(max-width:450px){.uno-top{gap:7px}.uno-deck,.uno-active-color{min-width:60px;font-size:10px;padding:6px}.uno-table{padding:10px}.uno-card{min-width:50px}}
+
+.world-move-changed polygon{stroke:#ffe59a!important;stroke-width:4!important;animation:world-action-flash .65s ease-in-out 2 alternate}
+@keyframes world-action-flash{from{fill-opacity:.45}to{fill-opacity:1}}
+@media(prefers-reduced-motion:reduce){.world-move-changed polygon{animation:none}}
+
+.move-cue-detail{font-size:12px;font-weight:800;color:#ffe29b;margin-top:4px}
+.move-popover{animation-duration:2.6s}
+.action-card-reveal{animation:action-card-in .55s cubic-bezier(.2,.8,.2,1) both}
+.action-chip-pulse{animation:action-chip .5s ease-in-out 3 alternate}
+.action-celebrate{outline:2px solid #f6cd71;outline-offset:2px}
+.world-army-delta{fill:#ffe29b;stroke:#102030;stroke-width:2px;paint-order:stroke;font-size:13px;font-weight:900;animation:action-delta 2.6s ease-out both}
+.world-action-route{stroke:#ffe29b;stroke-width:3;stroke-dasharray:7 4;animation:action-chip .5s ease-in-out 3 alternate}
+@keyframes action-card-in{from{transform:translateY(-16px) scale(.82);opacity:.35}to{transform:none;opacity:1}}
+@keyframes action-chip{from{filter:brightness(1)}to{filter:brightness(1.55)}}
+@keyframes action-delta{0%{opacity:0;transform:translateY(5px)}15%,75%{opacity:1}100%{opacity:0;transform:translateY(-12px)}}
+@media(prefers-reduced-motion:reduce){.action-card-reveal,.action-chip-pulse,.world-army-delta,.world-action-route{animation:none}}
+
+/* Always-visible RF phase indicator. An indeterminate bar is intentional:
+   handing a KISS/App record to Data2G does not prove that RF has finished. */
+.topbar{position:sticky;top:0;z-index:85}
+.global-tx{display:flex;flex-direction:column;gap:4px;min-width:108px;width:128px;max-width:160px}
+.global-tx-label{color:var(--viz-text,#e7edf4);font-size:11px;font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.global-tx-progress{height:5px;border-radius:99px;background:#314758;overflow:hidden}
+.global-tx-progress span{display:block;height:100%;width:0;background:#60d6b5;transition:width .25s}
+.global-tx-progress[data-mode="sent"] span{width:100%}
+.global-tx-progress[data-mode="busy"] span,.global-tx-progress[data-mode="awaiting"] span{width:36%;animation:arcade-tx-indeterminate 1.4s ease-in-out infinite}
+.global-tx-progress[data-mode="awaiting"] span{background:#efc779}
+@keyframes arcade-tx-indeterminate{0%{transform:translateX(-110%)}100%{transform:translateX(290%)}}
+@media(prefers-reduced-motion:reduce){.global-tx-progress[data-mode="busy"] span,.global-tx-progress[data-mode="awaiting"] span{animation:none;width:100%}}
+.leaderboard-body{display:grid;gap:6px;max-height:420px;overflow:auto;margin:12px 0}
+.leaderboard-row{display:grid;grid-template-columns:2ch 26px minmax(70px,1fr) minmax(65px,1fr) auto;align-items:center;gap:8px;padding:9px;border:1px solid #52647a;border-radius:8px}
+.leaderboard-source{grid-column:3/-1;color:#bdcbd4;font-size:11px}
+.leaderboard-score{font-variant-numeric:tabular-nums;color:#ffe19d;text-align:right}
+.leaderboard-owner{font-weight:900;min-width:0;overflow-wrap:anywhere}
+.leaderboard-game{font-size:12px;min-width:0;overflow-wrap:anywhere}
+@media(max-width:780px){.global-tx{width:98px;min-width:80px}.global-tx-label{font-size:10px}.leaderboard-row{gap:5px}}

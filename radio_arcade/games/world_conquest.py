@@ -93,7 +93,13 @@ class WorldConquestGame:
 
     def new_state(self, players):
         self._check_roster(players)
-        seed = randbits(32) or 1
+        return self.initial_from_rng(players, randbits(32) or 1)
+
+    def initial_from_rng(self, players, seed):
+        """Reconstruct the original initial map from its public 32-bit RNG seed."""
+        self._check_roster(players)
+        if type(seed) is not int or not 1 <= seed < (1 << 32):
+            raise ValueError("invalid World Conquest initial map seed")
         rng = Random(seed)
         order = list(range(42)); rng.shuffle(order)
         n = len(players)
