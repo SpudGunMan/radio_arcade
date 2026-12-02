@@ -190,6 +190,11 @@
         <select id="cq-game" aria-label="Game to match" class="field"><option value="">Any game</option></select>
         <button id="cq-send" class="button primary" type="button">Call CQ</button>
       </div>
+      <details class="match-legacy">
+        <summary>Compatibility with older Radio Arcade plugins</summary>
+        <p class="micro-copy">Legacy CQ uses the larger, 26-byte format. Use only when an older station cannot see compact CQs.</p>
+        <button id="cq-send-legacy" class="button secondary" type="button">Send legacy CQ</button>
+      </details>
       <label class="discovery-choice"><input type="checkbox" id="discovery-auto-reply"> Available to play · answer matching CQs</label>
       <details id="match-reply-games"><summary>Answer CQs for…</summary><div id="match-reply-options" class="discovery-games"></div><button id="match-reply-save" class="button secondary" type="button">Save reply games</button></details>
       <p id="cq-explainer" class="micro-copy" role="status"></p>

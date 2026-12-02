@@ -20,8 +20,9 @@ import webbrowser
 from .service import ArcadeService, station_name
 from .settings import Settings
 from .store import SessionStore
-from .wire import Kind, Packet, decode
-from .discovery import decode_request, ragtime_hand_value
+from .wire import Kind, Packet, decode, encode
+from .discovery import decode_request, encode_request, ragtime_hand_value
+from .compact_cq import CQ_MAGIC, encode_compact_cq, decode_compact_cq
 
 APP_ID = 1
 # Invalid as a v6 compact frame: its second byte is always <= 15.
@@ -150,6 +151,7 @@ class RagtimeTransport:
         self._stopped = False
         self._pending_cq = None
         self._pending_cq_started = None
+        self._pending_cq_legacy = False
         self._cq_retry_timer = None
         self._debug_file = None
         if os.environ.get("RAGTIME_ARCADE_DEBUG") == "1":
@@ -185,26 +187,35 @@ class RagtimeTransport:
     def set_hand_handler(self, callback):
         self._hand_handler = callback
 
-    def send_roll_call(self, frame, tag, channels, delay_s=3.0):
+    def send_roll_call(self, frame, tag, channels, delay_s=3.0, *, legacy=False):
         if not self.supports_hands:
             raise ValueError("Ragtime Hands are not enabled")
+        packet = decode(bytes(frame))
+        if (not isinstance(packet, Packet) or packet.kind != Kind.ROLL_CALL
+                or packet.destination != "*" or packet.session != 0
+                or packet.sequence == 0 or packet.revision != 0
+                or packet.payload != encode_request(int(round(delay_s*10)), channels)):
+            raise ValueError("invalid Ragtime CQ envelope")
         with self._lock:
             if self._pending_cq is not None:
                 raise ValueError("A CQ is already waiting for Ragtime")
             self._pending_cq = bytes(frame)
             self._pending_cq_started = time.monotonic()
+            self._pending_cq_legacy = bool(legacy)
         try:
             self.send(frame)
         except Exception:
             with self._lock:
                 self._pending_cq = None
                 self._pending_cq_started = None
+                self._pending_cq_legacy = False
             raise
 
     def _end_pending_cq(self, reason):
         frame = self._pending_cq
         self._pending_cq = None
         self._pending_cq_started = None
+        self._pending_cq_legacy = False
         if self._cq_retry_timer is not None:
             self._cq_retry_timer.cancel()
             self._cq_retry_timer = None
@@ -313,9 +324,15 @@ class RagtimeTransport:
             )
             packet = decode(self._active)
             if isinstance(packet, Packet) and packet.kind == Kind.ROLL_CALL:
-                if not self.supports_hands or len(self._active) > self.plugin.room("broadcast", hands=True):
+                if not self.supports_hands or (
+                        len(self._active) if self._pending_cq_legacy else 3
+                ) > self.plugin.room("broadcast", hands=True):
                     raise ValueError("Hand CQ unavailable in Ragtime")
-                self._parts = [self._active]
+                # Compact only the *on-air* App data. _active remains a v6
+                # packet so queued/started/end callbacks, retries, round IDs,
+                # and the sender-side engine retain their existing semantics.
+                self._parts = [self._active if self._pending_cq_legacy
+                               else encode_compact_cq(packet.game)]
             else:
                 self._parts = fragment(self._active, self.plugin.room(self._path, self._notice))
             self._part_index = 0
@@ -347,6 +364,7 @@ class RagtimeTransport:
                     if token is self._part_token:
                         self._pending_cq = None
                         self._pending_cq_started = None
+                        self._pending_cq_legacy = False
                         self._hand_handler("end", {"round": pkt.sequence, "outcome": out.hands_outcome})
                         self._finish()
                 self.plugin.send(part, path="broadcast", hands={"delay_s": delay / 10, "channels": channels},
@@ -420,6 +438,29 @@ class RagtimeTransport:
             frame = self._reassembler.receive(sender, message.data, message.path)
             if frame is None:
                 return
+            compact_received = frame.startswith(CQ_MAGIC)
+            if compact_received:
+                # The v1 inner CQ is three bytes. Its identity, round, delay,
+                # channels and purpose are authenticated/validated by Ragtime.
+                # Do not accept compact CQs on private/sealed or fragmented
+                # transports, nor ones lacking a real Hands window.
+                game = decode_compact_cq(frame)
+                window = getattr(message, "hands", None)
+                if (message.path != "broadcast" or message.to or message.sealed
+                        or window is None or not 1 <= window.round <= 65535):
+                    return
+                delay_s = window.delay_s
+                channels = window.channels
+                if (not isinstance(delay_s, (float, int))
+                        or not isinstance(channels, int)
+                        or isinstance(channels, bool) or channels not in (8, 20, 40)):
+                    return
+                delay = int(round(delay_s * 10))
+                if abs(delay_s * 10 - delay) > 0.01:
+                    return
+                payload = encode_request(delay, channels)
+                frame = encode(Packet(game, Kind.ROLL_CALL, 0, window.round, 0,
+                                      sender, "*", payload))
             packet = decode(frame)
             # The outer App sender is authenticated by Ragtime's record header;
             # never accept a contradictory Radio Arcade sender claim.
@@ -435,7 +476,8 @@ class RagtimeTransport:
             window = getattr(message, "hands", None)
             ref = ({"id": message, "snr": message.snr}
                    if window and window.can_raise and packet.kind == Kind.ROLL_CALL
-                   and frame == message.data and message.path == "broadcast" else None)
+                   and (frame == message.data or compact_received)
+                   and message.path == "broadcast" else None)
             if self._cq_retry_timer is not None and self._pending_cq is not None:
                 self._cq_retry_timer.cancel()
                 self._cq_retry_timer = None
@@ -470,6 +512,7 @@ class RagtimeTransport:
             self._known.clear()
         self._pending_cq = None
         self._pending_cq_started = None
+        self._pending_cq_legacy = False
         if self._cq_retry_timer is not None:
             self._cq_retry_timer.cancel()
             self._cq_retry_timer = None

@@ -1145,8 +1145,13 @@ class ArcadeWindow(QMainWindow):
         self.cq_choice.currentIndexChanged.connect(self._matching_scope_changed)
         self.cq_send = QPushButton("Call CQ"); self.cq_send.setObjectName("primaryButton")
         self.cq_send.clicked.connect(self._call_cq)
+        self.cq_legacy = QPushButton("Legacy")
+        self.cq_legacy.setToolTip("26-byte CQ for older Radio Arcade plugins; slower on narrow FSK.")
+        self.cq_legacy.clicked.connect(lambda: self._call_cq(legacy=True))
         search_row = QHBoxLayout()
-        search_row.addWidget(self.cq_choice, 1); search_row.addWidget(self.cq_send)
+        search_row.addWidget(self.cq_choice, 1)
+        search_row.addWidget(self.cq_send)
+        search_row.addWidget(self.cq_legacy)
         cq_layout.addLayout(search_row)
         self.cq_available = QCheckBox("Available to play · answer matching CQs")
         self.cq_available.clicked.connect(self._set_matching_availability)
@@ -2151,7 +2156,7 @@ class ArcadeWindow(QMainWindow):
         self.mode_label.setText(f"{self.settings.callsign}  ·  {'OBSERVER · RX' if self.settings.observer_mode else self.settings.transport.title()}")
         can_transmit = not self.settings.observer_mode and (self.settings.transport == "practice" or self.settings.tx_enabled)
         for control in (self.game_choice, self.hosted_checkbox, self.peer_input, self.new_button,
-                        self.cq_choice, self.cq_send, self.cq_answer, self.cq_reply_games,
+                        self.cq_choice, self.cq_send, self.cq_legacy, self.cq_answer, self.cq_reply_games,
                         self.invite_button, self.cancel_invite_button, self.start_button, self.chat_input,
                         self.chat_send, self.join_button, self.announce_button, self.order_input,
                         self.order_button, self.retry_button, self.connect_button,
@@ -2159,7 +2164,7 @@ class ArcadeWindow(QMainWindow):
             control.setEnabled(can_transmit)
         self.hosted_checkbox.setEnabled(can_transmit and self.settings.transport == "broadcast")
         self._update_cq_visibility()
-        for control in (self.cq_choice, self.cq_send, self.cq_answer, self.cq_reply_games):
+        for control in (self.cq_choice, self.cq_send, self.cq_legacy, self.cq_answer, self.cq_reply_games):
             control.setEnabled(can_transmit and self.settings.transport == "broadcast")
         if self.settings.transport != "broadcast":
             self.hosted_checkbox.setChecked(False)
@@ -2191,7 +2196,7 @@ class ArcadeWindow(QMainWindow):
         self.tx_toggle.setText("NO RF" if self.settings.transport == "practice" else "TX ENABLED" if enabled else "TX DISABLED")
         can_transmit = not self.settings.observer_mode and (self.settings.transport == "practice" or enabled)
         for control in (self.game_choice, self.hosted_checkbox, self.peer_input, self.new_button,
-                        self.cq_choice, self.cq_send, self.cq_answer, self.cq_reply_games,
+                        self.cq_choice, self.cq_send, self.cq_legacy, self.cq_answer, self.cq_reply_games,
                         self.invite_button, self.cancel_invite_button, self.start_button, self.chat_input,
                         self.chat_send, self.join_button, self.announce_button, self.order_input,
                         self.order_button, self.retry_button, self.connect_button, self.disconnect_button):
@@ -2333,6 +2338,8 @@ class ArcadeWindow(QMainWindow):
         chosen = self.engine.registry.by_key(game) if game else None
         hands = capable and (chosen is None or 1 <= chosen.game_id <= 16)
         self.cq_send.setEnabled(self.engine.tx_enabled)
+        self.cq_legacy.setVisible(bool(getattr(self.engine.transport, "host_managed_hands", False)))
+        self.cq_legacy.setEnabled(hands and self.engine.tx_enabled)
         self.cq_available.setEnabled(capable and self.engine.tx_enabled)
         self.cq_reply_games.setText("Answer CQs for… (%d)" % len(self.engine.discovery_games))
         self.cq_available.setChecked(bool(self.engine.discovery_auto_reply))
@@ -2341,11 +2348,11 @@ class ArcadeWindow(QMainWindow):
         self.cq_status.setText(f"{mode} · {count}" + (f" · {self._match_feedback}" if self._match_feedback else ""))
         self._matching_selection_changed()
 
-    def _call_cq(self):
+    def _call_cq(self, *, legacy=False):
         if self.engine:
             self.engine.discovery_legacy_cq = False
-            self._match_feedback = "CQ requested; listening for replies."
-            self._run(partial(self.engine.call_cq, self.cq_choice.currentData()))
+            self._match_feedback = "Legacy CQ requested." if legacy else "Compact CQ requested."
+            self._run(partial(self.engine.call_cq, self.cq_choice.currentData(), legacy=legacy))
             self._refresh_cq()
 
     def _answer_cq(self):

@@ -2423,7 +2423,11 @@ $("#match-open").addEventListener("click",openMatching);
 $("#match-close").addEventListener("click",()=>$("#cq-panel").close());
 $("#cq-send").addEventListener("click",async()=>{
   const result=await sendCommand("call_cq",{game:$("#cq-game").value,matching:true});
-  if(result)notify("CQ requested. Listening for players.");
+  if(result)notify("Compact CQ requested. Waiting for Ragtime to transmit.");
+});
+$("#cq-send-legacy").addEventListener("click",async()=>{
+  const result=await sendCommand("call_cq",{game:$("#cq-game").value,matching:true,legacy:true});
+  if(result)notify("Legacy CQ requested for older Radio Arcade plugins.");
 });
 $("#discovery-auto-reply").addEventListener("change",async event=>{
   const enabled=event.target.checked;

@@ -735,7 +735,7 @@ class ArcadeService:
                                  games=list(self.discovery_games), legacy_cq=False)
         self._emit("match_availability", enabled=enabled)
 
-    def call_cq(self, game: str | int | None = None) -> None:
+    def call_cq(self, game: str | int | None = None, *, legacy: bool = False) -> None:
         """Request players. Open one parallel Hand window on capable Data2G hosts."""
         self._require_player()
         if hasattr(self.transport,"connect_peer") or not getattr(self.transport,"supports_broadcast",True):
@@ -768,8 +768,12 @@ class ArcadeService:
                         if self._last_id_at is None or time.monotonic()-self._last_id_at >= ID_INTERVAL_SECONDS:
                             if not self._send_station_id():
                                 raise RuntimeError("Station ID required before calling roll")
-                self.transport.send_roll_call(packet,round_tag(self.callsign,round_id),
-                                              channels,delay_s=3.0)
+                if getattr(self.transport, "host_managed_hands", False):
+                    self.transport.send_roll_call(packet,round_tag(self.callsign,round_id),
+                                                  channels,delay_s=3.0,legacy=legacy)
+                else:
+                    self.transport.send_roll_call(packet,round_tag(self.callsign,round_id),
+                                                  channels,delay_s=3.0)
                 if self.station_id_enabled:
                     self._sent_since_id = True
             except (OSError,ValueError,RuntimeError) as exc:

@@ -105,6 +105,26 @@ serialization and command ordering, but actual Data2G version support,
 bandwidth/window timing, and RF reception remain to be tested with radios.
 No automated test should key a transmitter.
 
+## Ragtime-only compact Hands CQ
+
+Ragtime App 1 sends a versioned **3-byte** short CQ by default:
+`FC 01 gg`, where `gg` is the requested game ID (255 = any game).
+This is **not** a v6 envelope. It is accepted only from an attributed
+Ragtime broadcast App record with a valid outer Hands window. The sender
+callsign, Hands round, delay and channel count all come from Ragtime's
+App header/window and are validated before an ordinary in-memory v6
+`ROLL_CALL` is passed to the existing discovery service. The sender
+continues to track its local v6 round for outgoing Hand callbacks.
+
+Older Radio Arcade Ragtime plugins do **not** decode `FC 01 gg`.
+For mixed installations use the explicitly selected **Legacy CQ**
+action, which sends the conventional v6 `ROLL_CALL` (26 bytes for
+AG7SU). Modern receivers accept both types. Automatic dual broadcast
+is intentionally disabled to conserve airtime. Standalone KISS and
+other transports retain the original versioned request format.
+
+See [Ragtime Hands protocol and airtime measurements](docs/ragtime-plugin-hand-support.md).
+
 ## Compact established-session turns (v6)
 
 After the full `START` frame establishes the 64-bit session ID and player

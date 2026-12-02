@@ -486,7 +486,7 @@ class NativeArcadeTabs:
         self._layout(LOBBY, self._lobby_layout(), focus=True)
         self.plugin.refresh(LOBBY)
 
-    def _call_cq(self):
+    def _call_cq(self, *, legacy=False):
         """Explicit broadcast request, never automatic on viewing the lobby."""
         if not self._engine():
             return
@@ -497,7 +497,7 @@ class NativeArcadeTabs:
         # Set the initial queue state *before* the transport can emit a more
         # specific rejection. Local acceptance does not mean RF transmission.
         self.cq_feedback = "CQ for %s requested · not yet on air." % title
-        if self._perform(self._engine().call_cq, None if key == "any" else key):
+        if self._perform(lambda: self._engine().call_cq(None if key == "any" else key, legacy=legacy)):
             self._layout(LOBBY, self._lobby_layout())
             self.plugin.refresh(LOBBY)
         else:
@@ -909,7 +909,8 @@ class NativeArcadeTabs:
                 ui.button("match-availability", "Stop answering CQs" if engine and engine.discovery_auto_reply
                           else "Available to play · answer CQs",
                           enabled=bool(engine and engine.transport.supports_hands)),
-                                ui.button("call-cq", "Call CQ"),
+                ui.button("call-cq", "Call CQ · compact"),
+                ui.button("legacy-cq", "Legacy CQ · older Radio Arcade clients"),
                 ui.label(self.cq_feedback or "No request transmitted by opening this view."),
                 ui.label("PLAYERS · %s" % len(heard)),
                 ui.button("answer-cq", "Invite selected station",
@@ -1680,6 +1681,8 @@ class NativeArcadeTabs:
                 self._toggle_match_availability(not self._engine().discovery_auto_reply)
             elif control == "call-cq":
                 self._call_cq()
+            elif control == "legacy-cq":
+                self._call_cq(legacy=True)
             elif control == "heard-cqs":
                 if str(value) in {self._cq_id(r) for r in self._heard_cqs()}:
                     self.selected_cq = str(value)
