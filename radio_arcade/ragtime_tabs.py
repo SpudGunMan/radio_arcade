@@ -1626,17 +1626,17 @@ class NativeArcadeTabs:
                 ui.button("sync", "↻ Resync", enabled=state in ("active", "finished", "joining")),
                 ui.button("replay", "▶ Replay", enabled=row.get("revision", 0) > 0),
             ]
-        # Opt-in, local-only second map. The native canvas below remains
-        # unchanged, even while Globus is enabled (SDK 1.8.0+).
+        # Opt-in Globus is the map; native pane becomes a compact command
+        # desk with no second, competing territory map (SDK 1.8.0+).
         if info.key == "world-conquest":
             globe = self.bridge.world_globus
             on = globe.enabled_for(sid)
             blocked = globe.blocked_by_geography() and not on
             ready = globe.available() and bool((row.get("view") or {}).get("regions")) and not blocked
             tip = ("Finish or close Globus Geography before switching maps" if blocked
-                   else "Draw this same game on Ragtime Globus; existing map stays usable" if ready
+                   else "Use Globus as the map; native tab becomes a compact action panel" if ready
                    else "Requires Ragtime Globus support and Python SDK 1.8.0+")
-            toolbar.insert(1, ui.button("globus", "✓ Globus on" if on else "🌍 Play on Globus",
+            toolbar.insert(1, ui.button("globus", "↩ Back to map" if on else "🌍 Play on Globus",
                                         enabled=ready and not replay, tip=tip))
         table_actions = []
         if can_accept:
@@ -3020,6 +3020,8 @@ class NativeArcadeTabs:
         seat=view["turn_seat"]
         own=reg is not None and reg["owner"]==seat
         spent=sum(plan["alloc"].values())
+        globus_on=(not row.get("_replay") and
+                   self.bridge.world_globus.enabled_for(row["id"]))
         compact_pick=h<425 or w<420
         # The command row is prioritized over the map: no below-fold RF buttons.
         # When there is too little room to draw a clickable map, territory
@@ -3106,6 +3108,36 @@ class NativeArcadeTabs:
             canvas.font(10,bold=True);canvas.text_colour("#f6e8c1")
             canvas.text(22,summary_y,_arcade_fit(detail,max(110,w-46),10,bold=True))
         map_top=131+max(48,rows*39+34)+25
+        if globus_on:
+            # The same action strip controls the game; Globus now owns the
+            # large map. Keep the selected territory and staged action in a
+            # compact confirmation pane, not another distorted world image.
+            if map_top + 30 < h:
+                space=h-map_top-15
+                canvas.brush("#122e3d");canvas.pen("#537d86",1)
+                canvas.rect(12,map_top-8,max(90,w-24),min(126,space),radius=9)
+                canvas.text_colour("#a8f3db");canvas.font(13,bold=True)
+                canvas.text(24,map_top+7,"🌍  WORLD MAP ON GLOBUS")
+                canvas.text_colour("#b7cadb");canvas.font(11)
+                canvas.text(24,map_top+30,_arcade_fit(
+                    "Click a territory on Globus · right-click for actions",
+                    max(90,w-49),11))
+                source_id,target_id=plan["source"],plan["target"]
+                if phase=="reinforce":
+                    selection=(reg["name"] if reg else "Choose your territory on Globus")
+                    selected_info=(f" · {reg['armies']} armies" if reg else "")
+                    detail=selection+selected_info+f" · {spent}/{view['remaining']} planned"
+                else:
+                    start=(view["regions"][source_id]["name"] if source_id is not None else "Choose source")
+                    end=(view["regions"][target_id]["name"] if target_id is not None else "Choose target")
+                    detail=start+"  →  "+end
+                if map_top+59<h:
+                    canvas.text_colour("#ffdf95");canvas.font(12,bold=True)
+                    canvas.text(24,map_top+51,_arcade_fit(detail,max(90,w-49),12,bold=True))
+            self.hitboxes[tab]={"kind":"world-conquest","sid":row["id"],
+                                "revision":row.get("revision"),"polygons":[],
+                                "controls":controls}
+            return
         # Short tabs still get the same action strip; the map shrinks first.
         available=max(0,h-map_top-43)
         scale=min(max(0,w-28)/900,available/355)
@@ -4260,6 +4292,70 @@ class NativeArcadeTabs:
         ):
             return None
         return row
+
+    def stage_world_region(self, tab, region, role):
+        """Explicit Globus right-click selection; no RF until a commit action.
+
+        Unlike tap-to-toggle, right-clicking the same mark must never erase
+        the selection. Role checks mirror the existing native-map selection.
+        """
+        if (role not in ("selected", "source", "target") or not tab.startswith("game:")
+                or tab not in self.opened or tab in self.replays):
+            return False
+        row = self._session(tab[5:])
+        if (not row or row.get("game_id") != 17 or row.get("status") != "active"
+                or row.get("current_player") != self.plugin.call
+                or row.get("pending_action") or row.get("resync_pending")):
+            return False
+        view = row.get("view") or {}
+        regions = view.get("regions") or ()
+        if type(region) is not int or not 0 <= region < len(regions):
+            return False
+        key = (row["id"], row.get("revision"))
+        plan = self.world_plan.get(tab)
+        if not plan or plan.get("key") != key:
+            plan = {"key": key, "selected": None, "source": None, "target": None, "alloc": {}}
+            self.world_plan[tab] = plan
+        current = regions[region]
+        seat = view["turn_seat"]
+        phase = view["phase"]
+        if role == "source":
+            if (phase not in ("attack", "fortify") or current["owner"] != seat
+                    or current["armies"] <= 1):
+                return False
+            plan["source"] = region
+            plan["target"] = None
+        elif role == "target":
+            source = plan.get("source")
+            if source is None or source == region:
+                return False
+            if phase == "attack":
+                if current["owner"] == seat or region not in regions[source]["neighbors"]:
+                    return False
+            elif phase == "fortify":
+                if current["owner"] != seat:
+                    return False
+                if view.get("rules") == "classic":
+                    if region not in regions[source]["neighbors"]:
+                        return False
+                else:
+                    reachable = {source}
+                    queue = [source]
+                    while queue:
+                        from_region = queue.pop()
+                        for neighbor in regions[from_region]["neighbors"]:
+                            if neighbor not in reachable and regions[neighbor]["owner"] == seat:
+                                reachable.add(neighbor)
+                                queue.append(neighbor)
+                    if region not in reachable:
+                        return False
+            else:
+                return False
+            plan["target"] = region
+        plan["selected"] = region
+        self.plugin.refresh(tab)
+        self.bridge.world_globus.refresh_focus()
+        return True
 
     def select_world_region(self, tab, region):
         """Select an existing World Conquest territory, with NO radio traffic."""

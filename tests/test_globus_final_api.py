@@ -89,6 +89,115 @@ class FinalGlobusApiTests(unittest.TestCase):
         pump(self.a, self.b)
         self.assertEqual(fake.globus_layers, {})
 
+    def test_context_menu_controls_compact_globus_only_map_and_committed_moves(self):
+        sid=self.start_world_match()
+        active=self.aa if self.aa.engine.session(sid)['current_player']=='AG7SU' else self.ab
+        fake=self.a if active is self.aa else self.b
+        opponent=self.ab if active is self.aa else self.aa
+        tab='game:'+sid
+        active.tabs.show_game(sid)
+        pump(self.a,self.b)
+        fake.paint(tab,width=760,height=650)
+        self.assertTrue(active.tabs.hitboxes[tab]['polygons'])
+        # Turn on Globus through the *actual native button*, not just the
+        # adapter. The second map must disappear while the commands remain.
+        fake.control(tab,'globus')
+        pump(self.a,self.b)
+        self.assertTrue(active.world_globus.enabled_for(sid))
+        self.assertEqual(set(fake.globus_layers),{REGIONS_LAYER,ARMIES_LAYER,FOCUS_LAYER})
+        self.assertEqual(fake.errors,[])
+        fake.paint(tab,width=760,height=650)
+        self.assertEqual(active.tabs.hitboxes[tab]['polygons'],[])
+        labels=[op[3] for op in fake.paint(tab,width=760,height=650) if op[0]=='text']
+        self.assertTrue(any('WORLD MAP ON GLOBUS' in label for label in labels))
+        self.assertTrue(any('right-click' in label for label in labels))
+        self.assertEqual(fake.find_control(tab,'globus')['label'],'↩ Back to map')
+        self.assertEqual(len(fake.globus_menu_items),6)
+        self.assertIn('wc:add-rest',[i['id'] for i in fake.globus_menu_items])
+        self.assertIn('wc:commit',[i['id'] for i in fake.globus_menu_items])
+        territory=next(r for r in active.engine.session(sid)['view']['regions']
+                       if r['owner']==active.engine.session(sid)['view']['turn_seat'])
+        mark=(REGIONS_LAYER,'wc:r:%d:0' % territory['id'])
+        first=(len(self.a.sent),len(self.b.sent))
+        fake.globus_menu('wc:add-rest',territory['lat'],territory['lon'],mark=mark)
+        pump(self.a,self.b)
+        plan=active.tabs.world_plan[tab]
+        self.assertEqual(plan['selected'],territory['id'])
+        self.assertGreater(plan['alloc'][territory['id']],0)
+        fake.paint(tab,width=760,height=650)
+        self.assertTrue(active.tabs.hitboxes[tab]['controls'])
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),first)
+        # Other plugin marks and empty globe must not mutate the plan.
+        active.world_globus.menu_selected('wc:add-one',
+            {'mark':{'layer':'unrelated-plugin','id':'wc:r:%d:0'%territory['id']}})
+        fake.globus_menu('wc:add-one',territory['lat'],territory['lon'])
+        pump(self.a,self.b)
+        self.assertEqual(plan['alloc'][territory['id']],
+                         active.engine.session(sid)['view']['remaining'])
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),first)
+        # A deliberate RF-marked menu action advances both stations once.
+        fake.globus_menu('wc:commit',territory['lat'],territory['lon'],mark=mark)
+        pump(self.a,self.b)
+        self.assertEqual(active.engine.session(sid)['revision'],1)
+        self.assertEqual(active.engine.session(sid)['state'],opponent.engine.session(sid)['state'])
+        view=active.engine.session(sid)['view']
+        self.assertEqual(view['phase'],'attack')
+        self.assertEqual([i['id'] for i in fake.globus_menu_items],
+            ['wc:open','wc:select','wc:source','wc:target','wc:attack','wc:attack-all','wc:attack-end'])
+        source=next(r for r in view['regions'] if r['owner']==view['turn_seat'] and
+                    r['armies']>1 and any(view['regions'][t]['owner']!=view['turn_seat']
+                                          for t in r['neighbors']))
+        target=next(view['regions'][t] for t in source['neighbors']
+                    if view['regions'][t]['owner']!=view['turn_seat'])
+        source_mark=(REGIONS_LAYER,'wc:r:%d:0'%source['id'])
+        target_mark=(ARMIES_LAYER,'wc:a:%d'%target['id'])
+        before=(len(self.a.sent),len(self.b.sent))
+        fake.globus_menu('wc:source',source['lat'],source['lon'],mark=source_mark)
+        fake.globus_menu('wc:target',target['lat'],target['lon'],mark=target_mark)
+        pump(self.a,self.b)
+        self.assertEqual(active.tabs.world_plan[tab]['source'],source['id'])
+        self.assertEqual(active.tabs.world_plan[tab]['target'],target['id'])
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+        # A direct non-owning 'source' must never override the staged source.
+        fake.globus_menu('wc:source',target['lat'],target['lon'],mark=target_mark)
+        pump(self.a,self.b)
+        self.assertEqual(active.tabs.world_plan[tab]['source'],source['id'])
+        fake.globus_menu('wc:attack',target['lat'],target['lon'],mark=target_mark)
+        pump(self.a,self.b)
+        left=active.engine.session(sid)
+        right=opponent.engine.session(sid)
+        self.assertEqual(left['revision'],2)
+        self.assertEqual(left['state'],right['state'])
+        self.assertEqual(left['last_dice'],right['last_dice'])
+        self.assertIsNotNone(left['last_dice'])
+        self.assertEqual(fake.errors,[])
+        # Switching back removes all menu items and restores the native map.
+        fake.control(tab,'globus')
+        pump(self.a,self.b)
+        self.assertFalse(active.world_globus.enabled_for(sid))
+        self.assertEqual(fake.globus_menu_items,[])
+        self.assertEqual(fake.globus_layers,{})
+        fake.paint(tab,width=760,height=650)
+        self.assertTrue(active.tabs.hitboxes[tab]['polygons'])
+        self.assertEqual(fake.find_control(tab,'globus')['label'],'🌍 Play on Globus')
+
+    def test_context_menu_cleared_on_geography_switch(self):
+        sid=self.start_world_match()
+        self.aa.tabs.show_game(sid)
+        pump(self.a,self.b)
+        self.assertTrue(self.aa.world_globus.toggle(sid))
+        pump(self.a,self.b)
+        self.assertTrue(self.a.globus_menu_items)
+        self.assertTrue(self.aa.geo_challenge.open())
+        pump(self.a,self.b)
+        self.a.control(GEO_TAB,'geo-start')
+        pump(self.a,self.b)
+        self.assertFalse(self.aa.world_globus.enabled_for(sid))
+        self.assertEqual(self.a.globus_menu_items,[])
+        self.assertNotIn(REGIONS_LAYER,self.a.globus_layers)
+        self.assertIn(GEO_LAYER,self.a.globus_layers)
+        self.assertEqual(self.a.errors,[])
+
     def test_geography_clicked_anywhere_and_reveal_real_sdk(self):
         baseline = (len(self.a.sent), len(self.b.sent))
         self.assertTrue(self.aa.geo_challenge.open())

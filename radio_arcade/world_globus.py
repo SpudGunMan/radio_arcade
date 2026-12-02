@@ -138,15 +138,22 @@ class WorldGlobus:
         self.revision = None
         self._focus_key = None
         self._registered = False
+        self._menu_registered = False
+        self._menu_key = None
         # Register only if the new SDK provides the callback. Old Ragtime
         # installs receive no unknown requests or background work.
         self.bind()
 
     def bind(self):
         """Register once, including after a delayed hello/capability handshake."""
-        if not self._registered and self.available():
+        if not self.available():
+            return
+        if not self._registered:
             self.plugin.on_globus_click(self.clicked)
             self._registered = True
+        if not self._menu_registered and callable(getattr(self.plugin, "on_globus_menu", None)):
+            self.plugin.on_globus_menu(self.menu_selected)
+            self._menu_registered = True
 
     def available(self):
         methods = ("globus_layer", "globus_remove", "on_globus_click")
@@ -155,6 +162,103 @@ class WorldGlobus:
         # The Python SDK exposes helpers even against old hosts. Only the
         # *hello* capability proves that the running Ragtime supports Globus.
         return getattr(self.plugin, "has_globus", False) is True
+
+    @staticmethod
+    def _menu_for(row, local_call):
+        """Small, phase-aware right-click actions (max 12 items per plugin)."""
+        view = row.get("view") or {}
+        items = [{"id": "wc:open", "label": "Open World Conquest controls"}]
+        if (row.get("status") != "active" or row.get("current_player") != local_call
+                or row.get("pending_action") or row.get("resync_pending")
+                or view.get("finished")):
+            return items
+        phase = view.get("phase")
+        items.append({"id": "wc:select", "label": "Select this territory"})
+        if phase == "reinforce":
+            items.extend((
+                {"id": "wc:add-one", "label": "Stage +1 army here (local)"},
+                {"id": "wc:add-rest", "label": "Stage remaining armies here (local)"},
+                {"id": "wc:commit", "label": "Commit planned reinforcements 📡"},
+                {"id": "wc:clear", "label": "Clear planned reinforcements"},
+            ))
+            if view.get("rules") == "classic" and view.get("card_sets"):
+                items.append({"id": "wc:trade", "label": "Trade three Risk cards 📡"})
+        elif phase == "attack":
+            items.extend((
+                {"id": "wc:source", "label": "Set this as attack source"},
+                {"id": "wc:target", "label": "Target this territory"},
+                {"id": "wc:attack", "label": "Roll one battle round 📡"},
+                {"id": "wc:attack-all", "label": "Fight all battle rounds 📡"},
+                {"id": "wc:attack-end", "label": "Finish attacks 📡"},
+            ))
+        elif phase == "fortify":
+            items.extend((
+                {"id": "wc:source", "label": "Move armies FROM here"},
+                {"id": "wc:target", "label": "Move armies TO here"},
+                {"id": "wc:move-one", "label": "Move one army 📡"},
+                {"id": "wc:move-max", "label": "Move maximum armies 📡"},
+                {"id": "wc:turn-end", "label": "End turn 📡"},
+            ))
+        return items
+
+    def _update_menu(self, row):
+        setter = getattr(self.plugin, "set_globus_menu", None)
+        if not callable(setter) or not self._menu_registered:
+            return
+        items = self._menu_for(row, getattr(self.plugin, "call", None))
+        # Update only when an action becomes possible/forbidden; never spam
+        # the host once per painted frame or every cursor movement.
+        key = tuple((i["id"], i["label"]) for i in items)
+        if key != self._menu_key:
+            setter(items)
+            self._menu_key = key
+
+    def menu_selected(self, item, click):
+        """Dispatch a Globus context action via the *same native game code*.
+
+        Right-click supplies an exact known territory mark, not arbitrary
+        coordinates to convert into a speculative region. Staging doesn't TX;
+        only explicit actions with a radio symbol can commit a move.
+        """
+        if not self.session_id or not isinstance(item, str) or not item.startswith("wc:"):
+            return
+        try:
+            row = self.bridge.engine.session(self.session_id)
+            if row.get("game_id") != 17 or row.get("hidden") or row.get("archived"):
+                return
+            tab = "game:" + self.session_id
+            if item == "wc:open":
+                self.bridge.tabs.show_game(self.session_id)
+                return
+            permitted = {i["id"] for i in self._menu_for(row, getattr(self.plugin, "call", None))}
+            if item not in permitted or not self.bridge.tabs or tab in getattr(self.bridge.tabs, "replays", {}):
+                return
+            mark = click.get("mark") if isinstance(click, dict) else getattr(click, "mark", None)
+            region = _region_id(mark)
+            if item in ("wc:select", "wc:source", "wc:target", "wc:add-one", "wc:add-rest"):
+                if region is None:
+                    return  # Menu opened on empty globe, station, or other layer.
+                role = "selected" if item in ("wc:select", "wc:add-one", "wc:add-rest") else item[3:]
+                if not self.bridge.tabs.stage_world_region(tab, region, role):
+                    return
+                if item in ("wc:select", "wc:source", "wc:target"):
+                    return
+            # Keep the staged plan bound to the *confirmed* revision even
+            # if a menu action happens before a native paint callback.
+            current_key = (row["id"], row.get("revision"))
+            staged = self.bridge.tabs.world_plan.get(tab)
+            if not staged or staged.get("key") != current_key:
+                self.bridge.tabs.world_plan[tab] = {"key": current_key,
+                    "selected": None, "source": None, "target": None, "alloc": {}}
+            # Reuse exactly the same guards and RF action path as native
+            # buttons. No new world state or wire message format.
+            hit = {"sid": self.session_id, "revision": row.get("revision"),
+                   "kind": "world-conquest"}
+            action = item[3:]
+            if action != "select":
+                self.bridge.tabs._world_action(tab, hit, row, action)
+        except (KeyError, ValueError, RuntimeError, OSError, TypeError) as exc:
+            self.plugin.log("World Conquest Globus menu:", exc)
 
     def enabled_for(self, sid):
         return self.session_id == sid
@@ -193,6 +297,12 @@ class WorldGlobus:
         self.session_id = None
         self.revision = None
         self._focus_key = None
+        if self._menu_key is not None and callable(getattr(self.plugin, "set_globus_menu", None)):
+            try:
+                self.plugin.set_globus_menu([])
+            except (OSError, RuntimeError, ValueError) as exc:
+                self.plugin.log("World Conquest Globus menu cleanup:", exc)
+        self._menu_key = None
         if self.available():
             for layer in LAYERS:
                 try:
@@ -215,6 +325,7 @@ class WorldGlobus:
                 self.revision = row.get("revision")
                 self._focus_key = None
             self.refresh_focus(row)
+            self._update_menu(row)
         except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
             self.plugin.log("World Conquest Globus update failed:", exc)
             self.disable()

@@ -237,7 +237,9 @@ class NativeTabTests(unittest.TestCase):
         self.assertIn(REGIONS_LAYER,layers)
         self.assertIn(ARMIES_LAYER,layers)
         self.assertEqual(self.a.errors,[])
-        self.assertIn("✓ Globus on",self.a.find_control(tab,"globus")["label"])
+        self.assertIn("Back to map",self.a.find_control(tab,"globus")["label"])
+        self.a.paint(tab,width=700,height=600)
+        self.assertEqual(self.aa.tabs.hitboxes[tab]["polygons"],[])
         self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
         # Actual GlobusClick.mark tuple selects through existing game UI.
         row=self.aa.engine.session(sid)
@@ -270,6 +272,8 @@ class NativeTabTests(unittest.TestCase):
         pump(self.a,self.b)
         self.assertIsNone(self.aa.world_globus.session_id)
         self.assertFalse(layers)
+        self.a.paint(tab,width=700,height=600)
+        self.assertTrue(self.aa.tabs.hitboxes[tab]["polygons"])
         self.assertEqual(self.a.errors,[])
         self.assertEqual(self.aa.tabs.hitboxes[tab]["kind"],"world-conquest")
         # Unmodified canvas remains accessible after opting out.
