@@ -37,7 +37,7 @@ sends the normal Radio Arcade ACCEPT App packet; it does not send a chat line.
 Cards are station-local and consume no airtime. The current game protocol has
 no decline-invitation action, so the card does not offer a misleading Decline
 button. Older Ragtime builds that don't advertise cards retain the plain
-chat.note fallback. Ragtime's Python SDK **1.6.0** is bundled with source
+chat.note fallback. Ragtime's Python SDK **1.8.0** is bundled with source
 installs and ZIP releases, so no separate SDK installation is needed.
 
 ## Install from a source checkout (Ragtime's intended workflow)
@@ -57,10 +57,10 @@ or SDK setup is needed. The radio and modem remain owned by Ragtime.
 ## Install from a downloadable ZIP (no source checkout)
 
 Download an archive from the
-[Radio Arcade Ragtime plugin release](https://github.com/tcarwash/radio_arcade/releases/tag/ragtime-plugin-v0.3.0):
+[Radio Arcade Ragtime plugin release](https://github.com/tcarwash/radio_arcade/releases/tag/v0.3.0-rc.1):
 
-- **Linux/macOS:** `radio-arcade-ragtime-0.3.0.zip` (`python3`)
-- **Windows:** `radio-arcade-ragtime-0.3.0-windows.zip` (`py -3`)
+- **Linux/macOS:** `radio-arcade-ragtime-0.3.0-rc.1-linux-macos.zip` (`python3`)
+- **Windows:** `radio-arcade-ragtime-0.3.0-rc.1-windows.zip` (`py -3`)
 
 Use the **same** Ragtime **Settings > Plugins > Install plugin...** dialog to
 select the release ZIP and enable it. The ZIP is built from the exact source

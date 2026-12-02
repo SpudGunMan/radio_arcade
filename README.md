@@ -22,8 +22,8 @@ engine, assets, and Ragtime Python SDK. No separate Ragtime source checkout,
 pip installation, or preparation command is required.
 
 **Install without cloning:** Download the
-[Linux/macOS plugin ZIP](https://github.com/tcarwash/radio_arcade/releases/download/ragtime-plugin-v0.3.0/radio-arcade-ragtime-0.3.0.zip)
-or the [Windows plugin ZIP](https://github.com/tcarwash/radio_arcade/releases/download/ragtime-plugin-v0.3.0/radio-arcade-ragtime-0.3.0-windows.zip).
+[Linux/macOS plugin ZIP](https://github.com/tcarwash/radio_arcade/releases/download/v0.3.0-rc.1/radio-arcade-ragtime-0.3.0-rc.1-linux-macos.zip)
+or the [Windows plugin ZIP](https://github.com/tcarwash/radio_arcade/releases/download/v0.3.0-rc.1/radio-arcade-ragtime-0.3.0-rc.1-windows.zip).
 Choose the downloaded ZIP in the **same Ragtime installation dialog**.
 Python 3.10+ is required. The full Qt game window is optional; native
 Ragtime tabs work without PySide6. In Ragtime builds with PR #229,
