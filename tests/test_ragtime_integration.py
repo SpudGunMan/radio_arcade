@@ -240,7 +240,10 @@ class FakeAirTests(unittest.TestCase):
         # Radio Arcade ACCEPT packet. It is never a chat message.
         self.b.click_card(card["id"], "accept")
         pump(self.a, self.b)
-        sent = [decode(item.data) for item in self.b.sent if item.data]
+        from radio_arcade.ragtime_short import MAGIC, expand_game_packet
+        sent = [expand_game_packet(item.data, sender="K7ABC", recipient=item.to or "*")
+                if item.data[0] == MAGIC else decode(item.data)
+                for item in self.b.sent if item.data]
         self.assertTrue(
             any(isinstance(item, Packet) and item.kind == Kind.ACCEPT for item in sent)
         )

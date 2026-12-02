@@ -125,6 +125,25 @@ other transports retain the original versioned request format.
 
 See [Ragtime Hands protocol and airtime measurements](docs/ragtime-plugin-hand-support.md).
 
+## Ragtime-specific compact game packets (FB)
+
+Ragtime App 1 can carry compact game envelopes whose magic is FB,
+followed by version 01 (no repeated source or target callsign) or
+version 02 (two-player START/SNAPSHOT omitting the roster when it equals
+the Ragtime record sender and recipient), or version 03 (compact directed
+ACTION, COMMIT and ACK carrying a one-byte turn sequence when <=255). The outer Ragtime metadata must
+be authentic and match the destination on the directed record. The
+receiver reconstructs the original v6 packet before game rules run.
+
+The short envelope is **Ragtime-broadcast only**; KISS, session and
+non-Ragtime transports retain their full v6 envelopes. The previous full
+v6 protocol remains readable and is available through the persistent
+**Legacy game packets** checkbox in Ragtime's Find Players tab for peers
+that have not upgraded. The older CQ format has a separate Legacy CQ
+control. No duplicate transmission occurs by default.
+
+See [slow-FSK wire optimization and budget](docs/RAGTIME-SLOW-MODE.md).
+
 ## Compact established-session turns (v6)
 
 After the full `START` frame establishes the 64-bit session ID and player

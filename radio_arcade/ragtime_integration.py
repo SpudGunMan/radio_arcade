@@ -23,6 +23,7 @@ from .store import SessionStore
 from .wire import Kind, Packet, decode, encode
 from .discovery import decode_request, encode_request, ragtime_hand_value
 from .compact_cq import CQ_MAGIC, encode_compact_cq, decode_compact_cq
+from .ragtime_short import MAGIC as SHORT_GAME_MAGIC, compact_game_packet, expand_game_packet
 
 APP_ID = 1
 # Invalid as a v6 compact frame: its second byte is always <= 15.
@@ -131,9 +132,14 @@ class RagtimeTransport:
 
     def __init__(self, plugin):
         self.plugin = plugin
+        # When both stations run the current plugin, Ragtime App attribution
+        # removes redundant callsigns and two-player roster bytes.
+        # Disable for peers on pre-short-wire Radio Arcade builds.
+        self.compact_game_frames = True
         self.on_frame = lambda frame: None
         self.on_frame_with_ref = lambda frame, ref: self.on_frame(frame)
         self._hand_handler = lambda kind, data: None
+        self.on_send_status = lambda status: None
         self.on_status = lambda state, peer: None
         self.closed = threading.Event()
         self.closed.set()
@@ -334,7 +340,13 @@ class RagtimeTransport:
                 self._parts = [self._active if self._pending_cq_legacy
                                else encode_compact_cq(packet.game)]
             else:
-                self._parts = fragment(self._active, self.plugin.room(self._path, self._notice))
+                short = (compact_game_packet(packet)
+                         if (self.compact_game_frames and self._path == "broadcast"
+                             and isinstance(packet, Packet) and self._to == (
+                                 None if packet.destination == "*" else packet.destination))
+                         else None)
+                candidate = short if short is not None and len(short) <= self.plugin.room(self._path, self._notice) else self._active
+                self._parts = fragment(candidate, self.plugin.room(self._path, self._notice))
             self._part_index = 0
             self._trace("drain", getattr(decode(self._active), "kind", "?"), "parts", len(self._parts), "path", self._path, "room", self.plugin.room(self._path))
             self._send_part()
@@ -385,10 +397,37 @@ class RagtimeTransport:
             if isinstance(packet, Packet) and packet.kind == Kind.ROLL_CALL:
                 self._end_pending_cq(outcome)
 
+    @staticmethod
+    def _describe_send_state(outgoing):
+        state = outgoing.state
+        if state == "queued":
+            why = outgoing.why
+            if why == "budget":
+                remaining = outgoing.after_s
+                return ("Waiting for Ragtime airtime budget · about %d min %d sec"
+                        % (int(remaining) // 60, int(remaining) % 60)
+                        if isinstance(remaining, (int, float)) and remaining > 0
+                        else "Waiting for Ragtime airtime budget")
+            if why == "held":
+                return ("Ragtime transmission held · " +
+                        str(outgoing.held or "station hold").replace("_", " "))
+            if why == "session":
+                return "Ragtime session busy · message queued"
+            return "Waiting for channel / next Ragtime burst"
+        if state == "rejected":
+            return "Ragtime did not send · " + str(outgoing.reason or "rejected").replace("_", " ")
+        if outgoing.gone:
+            return "Ragtime transmitted game packet"
+        return ""
+
     def _sent_part(self, token, outgoing):
         self._trace("send-state", outgoing.id, outgoing.state, "reason", outgoing.reason, "why", outgoing.why, "held", outgoing.held, "active", bool(self._active))
         if token is not self._part_token or self._active is None:
             return  # stale delivered/sealed notification for an earlier send
+        # This is Ragtime's own state and budget estimate, not a fabricated
+        # estimate based on Arcade's local queue. It applies to *every*
+        # game message, not only the Hands CQ.
+        self.on_send_status(self._describe_send_state(outgoing))
         if outgoing.state == "rejected" or outgoing.lost:
             packet = decode(self._active)
             if (isinstance(packet, Packet) and packet.kind == Kind.ROLL_CALL
@@ -461,7 +500,17 @@ class RagtimeTransport:
                 payload = encode_request(delay, channels)
                 frame = encode(Packet(game, Kind.ROLL_CALL, 0, window.round, 0,
                                       sender, "*", payload))
-            packet = decode(frame)
+            if frame and frame[0] == SHORT_GAME_MAGIC:
+                if message.path != "broadcast":
+                    return
+                # Ragtime authenticates 'from' and labels directed traffic
+                # with 'to'. Reconstitute a canonical full v6 packet before
+                # the game engine, cards, or spectator observer sees it.
+                packet = expand_game_packet(
+                    frame, sender=sender, recipient=message.to or "*")
+                frame = encode(packet)
+            else:
+                packet = decode(frame)
             # The outer App sender is authenticated by Ragtime's record header;
             # never accept a contradictory Radio Arcade sender claim.
             if isinstance(packet, Packet):
@@ -577,8 +626,10 @@ def notice_session_id(message, engine):
         if not frame or len(frame) >= total:
             return None
     try:
-        record = decode(frame)
-    except ValueError:
+        record = (expand_game_packet(frame, sender=message.sender,
+                                     recipient=message.to or "*")
+                  if frame[0] == SHORT_GAME_MAGIC else decode(frame))
+    except (ValueError, KeyError, IndexError):
         return None
     # Compact frames contain only a 32-bit session suffix: do not guess if
     # several tables might share it. Current Arcade notices are full INVITEs.
@@ -608,7 +659,13 @@ class RagtimeArcade:
         self.data_dir = Path(data_dir or plugin.data_dir or ".").resolve()
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.enable_web = enable_web
+        self._legacy_wire_path = self.data_dir / "legacy-ragtime-wire.json"
+        try:
+            self.legacy_game_wire = json.loads(self._legacy_wire_path.read_text()) is True
+        except (OSError, ValueError):
+            self.legacy_game_wire = False
         self.transport = RagtimeTransport(plugin)
+        self.transport.compact_game_frames = not self.legacy_game_wire
         self.engine = None
         self.spectators = None
         self._watch_card_state = {}
@@ -690,12 +747,29 @@ class RagtimeArcade:
         for row in actionable[:5]:
             self._publish_session_card(row)
 
+    def _send_status_changed(self, status):
+        if status != self.tabs.send_feedback:
+            self.tabs.send_feedback = status
+            if self.tabs.available():
+                self.plugin.call_soon(self.tabs.changed)
+
+    def set_legacy_game_wire(self, legacy):
+        """Opt into full v6 packets when playing an older Ragtime plugin."""
+        self.legacy_game_wire = bool(legacy)
+        self.transport.compact_game_frames = not self.legacy_game_wire
+        try:
+            self._legacy_wire_path.write_text(json.dumps(self.legacy_game_wire) + "\n")
+        except OSError as exc:
+            self.plugin.log("Cannot persist Radio Arcade compatibility mode:", exc)
+
     def _create_engine(self):
         if not self.plugin.call:
             self.plugin.log("Radio Arcade waits for a station callsign in Ragtime.")
             return
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.transport = RagtimeTransport(self.plugin)
+        self.transport.compact_game_frames = not self.legacy_game_wire
+        self.transport.on_send_status = self._send_status_changed
         self._match_prefs_path = self.data_dir / ("match-games-" + self.plugin.call + ".json")
         try:
             reply_games = json.loads(self._match_prefs_path.read_text())

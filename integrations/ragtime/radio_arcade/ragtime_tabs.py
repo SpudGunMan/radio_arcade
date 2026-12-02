@@ -335,6 +335,7 @@ class NativeArcadeTabs:
         self.match_game = "any"
         self.selected_cq = None
         self.cq_feedback = ""
+        self.send_feedback = ""
         self.filter = "all"
         self.lobby_view = "tables"
         self.panels = {}
@@ -895,6 +896,8 @@ class NativeArcadeTabs:
                 value=self.lobby_view,
             )
         ]
+        if self.send_feedback:
+            side.append(ui.label("RADIO · " + self.send_feedback))
         if self.lobby_view == "match":
             heard = self._heard_cqs()
             chosen = self._selected_cq()
@@ -911,6 +914,9 @@ class NativeArcadeTabs:
                           enabled=bool(engine and engine.transport.supports_hands)),
                 ui.button("call-cq", "Call CQ · compact"),
                 ui.button("legacy-cq", "Legacy CQ · older Radio Arcade clients"),
+                ui.check("legacy-game-wire", "Legacy game packets · older Radio Arcade clients",
+                         checked=self.bridge.legacy_game_wire,
+                         tip="Full v6 envelopes for older plugins; compact saves substantial airtime on slow FSK."),
                 ui.label(self.cq_feedback or "No request transmitted by opening this view."),
                 ui.label("PLAYERS · %s" % len(heard)),
                 ui.button("answer-cq", "Invite selected station",
@@ -1618,6 +1624,8 @@ class NativeArcadeTabs:
             )
         if row.get("archived"):
             status += "  ·  Archived locally"
+        if not replay and self.send_feedback:
+            status += "  ·  " + self.send_feedback
         return {
             "title": ("%s #%s" % (info.name, self._match_number(row)))[:68],
             "toolbar": toolbar,
@@ -1683,6 +1691,10 @@ class NativeArcadeTabs:
                 self._call_cq()
             elif control == "legacy-cq":
                 self._call_cq(legacy=True)
+            elif control == "legacy-game-wire":
+                self.bridge.set_legacy_game_wire(value is True)
+                self._layout(LOBBY, self._lobby_layout())
+                self.plugin.refresh(LOBBY)
             elif control == "heard-cqs":
                 if str(value) in {self._cq_id(r) for r in self._heard_cqs()}:
                     self.selected_cq = str(value)
