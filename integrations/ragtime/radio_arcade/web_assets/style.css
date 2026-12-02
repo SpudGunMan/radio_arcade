@@ -949,6 +949,58 @@ body { min-width: 320px; min-height: 100svh; overflow-x: hidden; font-size: 14px
 .table-cell.owner-1 {color:#00e6ba}.table-cell.owner-2 {color:#ffad56}.table-cell.owner-3 {color:#b6a2ff}.table-cell.owner-4 {color:#55adff}
 .table-game-choices {display:flex;flex-wrap:wrap;gap:7px;justify-content:center}
 
+/* Five-card draw: a warm, playful felt table with private local card faces. */
+.poker-table{width:min(100%,820px);margin:14px auto;padding:clamp(14px,3vw,26px);
+  box-sizing:border-box;border:2px solid #b88a45;border-radius:28px;
+  background:radial-gradient(ellipse at 50% 38%,#1d7656 0%,#10513e 58%,#07382f 100%);
+  box-shadow:inset 0 0 0 7px rgba(244,210,145,.07),0 12px 32px rgba(0,0,0,.28);
+  color:#fff7e8}
+.poker-table-header{text-align:center}
+.poker-table-header h2{margin:5px 0;color:#fff4dc;font-size:clamp(20px,4vw,28px);letter-spacing:.12em}
+.poker-table-header p{margin:5px 0 12px;color:#d5e9d9;font-size:12px}
+.poker-suits{color:#f4d38e;font-size:11px;font-weight:900;letter-spacing:.18em}
+.poker-status{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  padding:9px 13px;margin:0 0 14px;border-radius:9px;
+  background:rgba(2,29,24,.38);color:#f5dca5;font-size:11px;font-weight:800;letter-spacing:.08em}
+.poker-opponents{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin:0 auto 18px}
+.poker-seat{min-width:170px;padding:10px 12px;border:1px solid rgba(244,222,180,.35);
+  border-radius:13px;background:rgba(2,29,24,.36);text-align:center}
+.poker-seat strong{display:block;color:#fff2d5;font-size:13px}
+.poker-seat-state,.poker-seat small{display:block;margin-top:4px;color:#c6dfd0;font-size:10px}
+.poker-card-backs{display:flex;justify-content:center;gap:4px;margin:9px 0 5px}
+.poker-card-back{display:grid;place-items:center;width:28px;height:39px;border:1px solid #e3c17d;
+  border-radius:5px;background:repeating-linear-gradient(45deg,#1b3566 0 4px,#293f75 4px 7px);
+  color:#f5d58f;font-size:14px;box-shadow:0 2px 3px rgba(0,0,0,.25)}
+.poker-own-hand{margin:10px auto 0;text-align:center}
+.poker-hand-heading{color:#ffe2a1;font-size:12px;font-weight:900;letter-spacing:.14em}
+.poker-hand-hint,.poker-selection{margin:5px 0 11px;color:#d5e9d9;font-size:11px}
+.poker-cards{display:flex;justify-content:center;gap:clamp(4px,1.2vw,11px);padding:5px 0 10px}
+.poker-card{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:space-between;
+  width:clamp(48px,10vw,76px);height:clamp(76px,15vw,112px);padding:7px 5px;
+  border:2px solid #e5d9c0;border-radius:9px;background:linear-gradient(145deg,#fffdf5,#f1e9d8);
+  color:#182333;box-shadow:0 5px 8px rgba(0,0,0,.24);cursor:pointer;transition:transform .12s,border-color .12s}
+.poker-card:hover{transform:translateY(-4px)}
+.poker-card.is-red{color:#c83348}
+.poker-card-corner{align-self:flex-start;font-size:clamp(13px,2.4vw,18px);font-weight:900;line-height:1}
+.poker-card-suit{font-size:clamp(22px,4vw,32px);line-height:1}
+.poker-card-corner.bottom{align-self:flex-end;transform:rotate(180deg)}
+.poker-card.is-discard{transform:translateY(-8px);border:3px solid #ffce65;
+  background:linear-gradient(145deg,#fff2c8,#f4d78c);box-shadow:0 0 0 3px rgba(255,206,101,.17),0 7px 12px rgba(0,0,0,.25)}
+.poker-card.is-discard:after{content:"DISCARD";position:absolute;bottom:-19px;left:0;right:0;
+  color:#ffe3a1;font-size:8px;font-weight:900;letter-spacing:.08em}
+.poker-actions{display:flex;justify-content:center;flex-wrap:wrap;gap:9px;margin:8px 0 4px}
+.poker-draw{background:#f4cb6c!important;color:#1c382d!important;border:1px solid #ffe6a9!important;font-weight:900}
+.poker-stand{background:rgba(3,38,31,.45)!important;color:#fff3d7!important;border:1px solid #a8c7ac!important}
+.poker-actions button:disabled{opacity:.48;cursor:not-allowed}
+.poker-result{margin:16px auto 0;padding:13px;border:1px solid rgba(255,224,146,.55);
+  border-radius:12px;background:rgba(3,35,28,.42);text-align:center;color:#ffe7aa}
+.poker-result strong,.poker-result span{display:block}
+.poker-result strong{font-size:18px}
+.poker-result span{margin-top:5px;font-size:11px;color:#d5e9d9}
+.poker-observer-note,.poker-footnote{margin:15px 0 0;text-align:center;color:#d5e9d9;font-size:11px}
+@media(max-width:420px){.poker-seat{min-width:0;flex:1 1 100%}.poker-card{width:clamp(43px,16vw,62px);height:clamp(70px,25vw,94px)}}
+
+
 /* World Conquest: local schematic GeoJSON map, interactive but no RF geometry. */
 .world-layout {display:grid;grid-template-columns:minmax(380px,2fr) minmax(230px,1fr);gap:16px;align-items:start}
 .world-map-wrap {background:#0b1b2a;border:1px solid #345064;border-radius:14px;overflow:hidden}

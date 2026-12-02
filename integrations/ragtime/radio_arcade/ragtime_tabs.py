@@ -59,6 +59,7 @@ GAME_COPY = {
     "hexxagon": "Clone, jump and convert the board.",
     "signal-siege": "Cooperative card combat against interference.",
     "sea-warfare": "A tactical naval battle with special abilities.",
+    "poker": "A friendly five-card draw showdown. Your hand stays yours on-screen.",
 }
 # Exact visual family of Radio Arcade's web/Qt clients (web_assets/style.css).
 # These are canvas colours only; the surrounding menus, fields and tabs remain
@@ -89,6 +90,7 @@ GAME_GLYPHS = {
     "scorched-earth": "✷",
     "hexxagon": "⬡",
     "signal-siege": "▤",
+    "poker": "♠",
 }
 GAME_ACCENTS = {
     "tic-tac-toe": ARCADE["mint"],
@@ -100,6 +102,7 @@ GAME_ACCENTS = {
     "hexxagon": ARCADE["violet"],
     "signal-siege": ARCADE["mint"],
     "sea-warfare": ARCADE["blue"],
+    "poker": ARCADE["amber"],
 }
 
 
@@ -372,6 +375,7 @@ class NativeArcadeTabs:
         self.siege_reward = {}
         self.world_plan = {}
         self.wayfarer_drafts = {}
+        self.poker_discards = {}
         self.replays = {}  # tab -> confirmed snapshots, cursor, playback timer
         self.sync_feedback = {}  # tab -> manual request/reply status
         self._last_error = ""
@@ -2862,7 +2866,109 @@ class NativeArcadeTabs:
                 draft["error"] = ""
         self.plugin.refresh(tab)
 
+    def _paint_poker(self, canvas, row, tab):
+        """Paint the native felt table; show only this station's card faces."""
+        view=row["view"];data=view["poker"]
+        mine=getattr(self.plugin,"call","")
+        own=next((hand for hand in data["hands"] if hand["player"]==mine),None)
+        selected=self.poker_discards.setdefault(tab,set())
+        selected.intersection_update(range(5))
+        if len(selected)>3:selected.clear()
+        active=(own is not None and row.get("status")=="active"
+                and not row.get("pending_action") and not row.get("resync_pending")
+                and row.get("current_player")==mine and data["phase"]=="draw")
+        w,h=canvas.width,canvas.height
+        canvas.brush("#0b4b3b");canvas.pen("#c79a50",2)
+        canvas.rect(14,105,w-28,max(80,h-118),radius=32)
+        canvas.text_colour("#f4d38e");canvas.font(11,bold=True)
+        canvas.text(w/2,125,"♠  ♥  THE CARD ROOM  ♦  ♣",anchor="c")
+        canvas.text_colour("#fff4dc");canvas.font(22,bold=True)
+        canvas.text(w/2,154,"FIVE-CARD DRAW",anchor="c")
+        canvas.text_colour("#cde3d2");canvas.font(11)
+        status="SHOWDOWN" if data["phase"]=="showdown" else (
+            "YOUR DRAW" if row.get("current_player")==mine else
+            str(row.get("current_player") or "DRAW ROUND")+" IS DRAWING")
+        canvas.text(w/2,175,status+"  ·  "+str(data["deck_count"])+" IN THE DECK",anchor="c")
+        rects=[]
+        opponents=[(i,hand) for i,hand in enumerate(data["hands"]) if hand["player"]!=mine]
+        if opponents:
+            seat_w=min(205,(w-50)/len(opponents))
+            total=seat_w*len(opponents)+12*(len(opponents)-1)
+            left=(w-total)/2
+            for n,(index,hand) in enumerate(opponents):
+                x=left+n*(seat_w+12);y=190
+                canvas.brush("#123f34");canvas.pen("#729b7f",1)
+                canvas.rect(x,y,seat_w,87,radius=11)
+                canvas.text_colour("#fff0d0");canvas.font(12,bold=True)
+                canvas.text(x+seat_w/2,y+16,hand["player"],anchor="c")
+                back_w=min(24,(seat_w-22)/max(1,hand["count"]))
+                gap=3;all_w=hand["count"]*back_w+(hand["count"]-1)*gap
+                start=x+(seat_w-all_w)/2
+                for j in range(hand["count"]):
+                    bx=start+j*(back_w+gap)
+                    canvas.brush("#203d75");canvas.pen("#e3c17d",1)
+                    canvas.rect(bx,y+26,back_w,35,radius=4)
+                    canvas.text_colour("#f5d58f");canvas.font(10,bold=True)
+                    canvas.text(bx+back_w/2,y+43,"✦",anchor="c")
+                progress=("DONE" if data["phase"]=="showdown" or index<data["turn_index"]
+                          else "AT THE TABLE" if index==data["turn_index"] else "ON DECK")
+                canvas.text_colour("#c6dfd0");canvas.font(9)
+                canvas.text(x+seat_w/2,y+75,progress+"  ·  HAND HIDDEN",anchor="c")
+        if own:
+            canvas.text_colour("#ffe2a1");canvas.font(12,bold=True)
+            canvas.text(w/2,300,"YOUR HAND  ·  "+own["hand_name"].upper()+"  ·  TAP UP TO THREE TO DISCARD",anchor="c")
+            gap=8;card_w=min(64,(w-58-4*gap)/5);card_h=min(82,max(60,h-390))
+            total=5*card_w+4*gap;left=(w-total)/2;y=315
+            for i,card in enumerate(own["cards"]):
+                x=left+i*(card_w+gap)
+                canvas.brush("#fff0c8" if i in selected else "#fffaf0")
+                canvas.pen("#ffce65" if i in selected else "#d8cdb6",3 if i in selected else 1)
+                canvas.rect(x,y,card_w,card_h,radius=8)
+                color="#c73548" if card["color"]=="red" else "#18212b"
+                canvas.text_colour(color);canvas.font(14,bold=True)
+                canvas.text(x+8,y+18,card["value"])
+                canvas.font(25,bold=True)
+                canvas.text(x+card_w/2,y+card_h/2,card["suit"],anchor="c")
+                canvas.font(14,bold=True)
+                canvas.text(x+card_w-8,y+card_h-9,card["value"],anchor="c")
+                if i in selected:
+                    canvas.text_colour("#875313");canvas.font(8,bold=True)
+                    canvas.text(x+card_w/2,y+card_h-20,"DISCARD",anchor="c")
+                if active:rects.append((x,y,card_w,card_h,("toggle",i)))
+            canvas.text_colour("#d5e9d9");canvas.font(10)
+            canvas.text(w/2,y+card_h+17,str(len(selected))+" selected · "+str(5-len(selected))+" staying",anchor="c")
+            if active:
+                button_y=y+card_h+29;button_h=30;button_gap=10
+                button_w=min(150,(w-48-button_gap)/2)
+                total=2*button_w+button_gap;start=(w-total)/2
+                mask=sum(1<<i for i in selected)
+                def paint_action(x,label,primary):
+                    canvas.brush(ARCADE["mint"] if primary else "#1b2940")
+                    canvas.pen("#c2fff1" if primary else ARCADE["violet"],1)
+                    canvas.rect(x,button_y,button_w,button_h,radius=8)
+                    canvas.text_colour(ARCADE["surface"] if primary else ARCADE["text"])
+                    canvas.font(12,bold=True)
+                    canvas.text(x+button_w/2,button_y+button_h/2,label,anchor="c")
+                if selected:
+                    paint_action(start,"DRAW "+str(len(selected)),True)
+                    rects.append((start,button_y,button_w,button_h,("draw",mask)))
+                paint_action(start+button_w+button_gap,"STAND PAT",False)
+                rects.append((start+button_w+button_gap,button_y,button_w,button_h,("stand",0)))
+        else:
+            canvas.text_colour("#d5e9d9");canvas.font(12)
+            canvas.text(w/2,310,"SPECTATING  ·  ALL HANDS FACE-DOWN",anchor="c")
+        if data["phase"]=="showdown":
+            result=(str(view.get("winner"))+" TAKES THE HAND!" if view.get("winner") else "SPLIT HAND · IT'S A TIE")
+            canvas.text_colour("#ffe7aa");canvas.font(18,bold=True)
+            canvas.text(w/2,h-34,result,anchor="c")
+        else:
+            canvas.text_colour("#c6dfd0");canvas.font(9)
+            canvas.text(w/2,h-25,"NO BETTING · NO STAKES · JUST BRAGGING RIGHTS",anchor="c")
+        self.hitboxes[tab]=dict(kind="poker",sid=row["id"],revision=row.get("revision"),rects=rects)
+
     def _paint_table_game(self, canvas, row, tab):
+        if row.get("game_id")==16:
+            return self._paint_poker(canvas,row,tab)
         view = row["view"]
         colors = (ARCADE["muted"], ARCADE["mint"], ARCADE["amber"], ARCADE["violet"], "#55adff")
         y = 132
@@ -3362,6 +3468,25 @@ class NativeArcadeTabs:
                 if x <= e.x < x+w and y <= e.y < y+h:
                     self._wayfarer_action(e.tab, row, command)
                     return
+        elif hit["kind"] == "poker":
+            for x,y,w,h,action in hit["rects"]:
+                if x <= e.x < x+w and y <= e.y < y+h:
+                    kind,value=action
+                    if kind=="toggle":
+                        selected=self.poker_discards.setdefault(e.tab,set())
+                        if value in selected:selected.remove(value)
+                        elif len(selected)<3:selected.add(value)
+                        else:
+                            self._error("Three discards maximum")
+                            return
+                        self.plugin.refresh(e.tab)
+                    elif kind=="draw":
+                        self.poker_discards.pop(e.tab,None)
+                        self._perform(self._engine().legal_action,hit["sid"],bytes([value]))
+                    elif kind=="stand":
+                        self.poker_discards.pop(e.tab,None)
+                        self._perform(self._engine().legal_action,hit["sid"],bytes([0]))
+                    return
         elif hit["kind"] == "table-game":
             for x,y,w,h,action in hit["rects"]:
                 if x <= e.x < x+w and y <= e.y < y+h:
@@ -3418,3 +3543,4 @@ class NativeArcadeTabs:
         # Closing a tab is not the same as reading its messages. Preserve its
         # unread count so it is still visible when the table is reopened.
         self._forget(tab)
+        self.poker_discards.pop(tab,None)

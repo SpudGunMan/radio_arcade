@@ -160,8 +160,9 @@ class UnoGame(TableGame):
 
 class PokerGame(TableGame):
     game_id=16
+    ui_clients=("desktop","tui","web")
     key="poker"
-    name="Poker (open five-card draw)"
+    name="Five-card draw poker"
     ranks="23456789TJQKA"
     @classmethod
     def label(cls,c): return cls.ranks[c%13]+"♣♦♥♠"[c//13]
@@ -183,6 +184,11 @@ class PokerGame(TableGame):
         self.roster(players); deck=deck_order(players,52,"poker-v1")
         n=len(players)
         return dict(n=n,turn=0,hands=[deck[i*5:i*5+5] for i in range(n)],deck=deck[n*5:],discard=[],finished=False,winner=-1)
+    HAND_NAMES=("High card","One pair","Two pair","Three of a kind","Straight",
+                "Flush","Full house","Four of a kind","Straight flush")
+    @classmethod
+    def hand_name(cls,hand):
+        return cls.HAND_NAMES[cls.rank(hand)[0]]
     def result(self,s):
         if s["finished"]:
             ranks=[self.rank(h) for h in s["hands"]]
@@ -207,7 +213,28 @@ class PokerGame(TableGame):
         if len(a)!=1 or a[0]>=32 or a[0].bit_count()>3: raise ValueError("invalid draw")
         return "stand pat" if not a[0] else "replace "+", ".join(str(i+1) for i in range(5) if a[0]&(1<<i))
     def view_model(self,s,players):
-        lines=["Open five-card draw · no betting · one draw per player"]
-        lines += [p+": "+"  ".join(map(self.label,h)) for p,h in zip(players,s["hands"])]
-        choices=[] if s["finished"] else [dict(label=self.describe_action(bytes([m])),action=[m]) for m in range(32) if m.bit_count()<=3]
-        return self.view(s,players,self.name,lines,choices)
+        # The shared state intentionally contains every card in ordinary,
+        # readable protocol bytes. Each frontend decides which faces to draw:
+        # only the local player's own five cards are shown face-up.
+        hands=[]
+        for player, hand in zip(players,s["hands"]):
+            cards=[]
+            for card in hand:
+                label=self.label(card)
+                cards.append(dict(value=label[:-1],suit=label[-1],
+                                  color="red" if card//13 in (1,2) else "black",
+                                  card_id=card))
+            hands.append(dict(player=player,cards=cards,count=len(cards),
+                              hand_name=self.hand_name(hand)))
+        lines=["FIVE-CARD DRAW  ·  ONE DRAW EACH  ·  BEST HAND WINS",
+               "Choose up to three cards to replace, or stand pat.",
+               "Opponents' cards are face-down on screen."]
+        choices=[] if s["finished"] else [
+            dict(label=self.describe_action(bytes([mask])),action=[mask])
+            for mask in range(32) if mask.bit_count()<=3]
+        return self.view(
+            s,players,self.name,lines,choices,
+            poker=dict(hands=hands,deck_count=len(s["deck"]),
+                       discard_count=len(s["discard"]),
+                       phase="showdown" if s["finished"] else "draw",
+                       turn_index=s["turn"],max_discards=3))

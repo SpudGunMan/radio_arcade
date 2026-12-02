@@ -309,6 +309,16 @@ class ArcadeTUI(App):
     .word-board { color:#e4edf5; text-style:bold; width:64; height:16; margin:0 0 1 0; }
     .word-board:hover { background:#182b39; }
     .word-meta { color:#7ce0c9; height:auto; margin:0 0 1 0; }
+    .poker-eyebrow { color:#f4d38e; text-style:bold; text-align:center; height:1; }
+    .poker-title { color:#ffe7b0; text-style:bold; text-align:center; height:2; }
+    .poker-seat { color:#fff0d0; text-style:bold; text-align:center; margin-top:1; }
+    .poker-backs { color:#f5d58f; text-align:center; height:2; }
+    .poker-hand-label { color:#ffe2a1; text-style:bold; text-align:center; margin-top:1; }
+    .poker-cards { height:7; align:center middle; }
+    .poker-card { width:11; min-width:11; height:5; margin:0 1; border:round #d8cdb6; background:#fffaf0; color:#18212b; text-style:bold; }
+    .poker-discard { background:#f4d78c; color:#714a13; border:heavy #ffce65; }
+    .poker-actions { height:3; align:center middle; }
+    .poker-result { color:#ffe7aa; text-style:bold; text-align:center; margin-top:1; }
     #word-start { width:10; }
     .word-direction-button { width:15; min-width:15; }
     .word-direction-button.-selected { background:#347969; color:#ffffff; text-style:bold; }
@@ -426,6 +436,7 @@ class ArcadeTUI(App):
         self._word_score_hint = ""
         self._forfeit_confirm_id = None
         self._battleship_drafts = {}
+        self._poker_discards = {}
         self._battleship_vertical = False
         self._delete_confirm_id: str | None = None
         self._action_lock = threading.Lock()
@@ -767,7 +778,62 @@ class ArcadeTUI(App):
         controls.display = bool(state and state.get("kind") == "word-tiles")
         await board.remove_children()
         if state:
-            if state["kind"] == "grid":
+            if state["kind"] == "table-game" and session.get("game_id") == 16:
+                poker=state["poker"]
+                mine=self.settings.callsign
+                own=next((hand for hand in poker["hands"] if hand["player"]==mine),None)
+                selected=self._poker_discards.setdefault(sid,set())
+                selected.intersection_update(range(5))
+                if len(selected)>3:selected.clear()
+                enabled=(own is not None and not self.settings.observer_mode
+                         and session["status"]=="active" and not session["pending_action"]
+                         and not session.get("resync_pending")
+                         and turn==mine
+                         and (self.settings.transport=="practice" or self.settings.tx_enabled)
+                         and poker["phase"]=="draw")
+                await board.mount(Static("♠  ♥  THE CARD ROOM  ♦  ♣",classes="poker-eyebrow"))
+                await board.mount(Static("FIVE-CARD DRAW",classes="poker-title"))
+                await board.mount(Static(
+                    ("SHOWDOWN" if poker["phase"]=="showdown" else
+                     "YOUR DRAW" if turn==mine else f"{turn} IS DRAWING")
+                    +f"  ·  {poker['deck_count']} cards in the deck",classes="poker-meta"))
+                for i,hand in enumerate(poker["hands"]):
+                    if hand["player"]==mine:continue
+                    progress=("Draw complete" if poker["phase"]=="showdown" or i<poker["turn_index"]
+                              else "At the table" if i==poker["turn_index"] else "On deck")
+                    await board.mount(Static(f"{hand['player']}  ·  {progress}",classes="poker-seat"))
+                    await board.mount(Static("▧  "*hand["count"]+"  ·  HAND HIDDEN",classes="poker-backs"))
+                if own:
+                    await board.mount(Static("YOUR HAND  ·  "+own["hand_name"].upper()+"  ·  SELECT UP TO THREE TO DISCARD",classes="poker-hand-label"))
+                    await board.mount(Horizontal(*(
+                        Button(card["value"]+card["suit"]+("  ↘" if i in selected else ""),
+                               id=f"poker-card-{i}",classes="poker-card"+(" poker-discard" if i in selected else ""),
+                               variant="warning" if card["color"]=="red" else "default",
+                               disabled=not enabled)
+                        for i,card in enumerate(own["cards"])),classes="poker-cards"))
+                    await board.mount(Static(
+                        f"{len(selected)} selected · {5-len(selected)} staying in your hand",
+                        id="poker-selection",classes="poker-meta"))
+                    await board.mount(Horizontal(
+                        Button(f"Draw {len(selected)} card"+("s" if len(selected)!=1 else ""),
+                               id="poker-draw",variant="success",
+                               disabled=not enabled or not selected),
+                        Button("Stand pat ✓",id="poker-stand",
+                               disabled=not enabled),
+                        classes="poker-actions"))
+                else:
+                    await board.mount(Static("You're watching this hand. Every player's cards stay face-down.",classes="poker-meta"))
+                if poker["phase"]=="showdown":
+                    await board.mount(Static(
+                        f"🏆 {state['winner']} takes the hand!" if state.get("winner") else "🤝 A split hand — it's a tie.",
+                        classes="poker-result"))
+                    if own:
+                        rank=self.engine.registry.by_id(16).hand_name(
+                            [card["card_id"] for card in own["cards"]])
+                        await board.mount(Static("Your hand: "+rank,classes="poker-meta"))
+                else:
+                    await board.mount(Static("No betting, no stakes. Just cards and bragging rights.",classes="poker-meta"))
+            elif state["kind"] == "grid":
                 for y in range(state["height"]):
                     cells = []
                     for x in range(state["width"]):
@@ -1457,6 +1523,34 @@ class ArcadeTUI(App):
     def _word_pass(self):
         if self.engine and self.selected_id:
             self._run_action(partial(self.engine.legal_action, self.selected_id, b"\x01"))
+
+    @on(Button.Pressed, ".poker-card")
+    async def _poker_toggle(self,event):
+        if not self.selected_id:return
+        index=int(event.button.id.rsplit("-",1)[1])
+        selected=self._poker_discards.setdefault(self.selected_id,set())
+        if index in selected:selected.remove(index)
+        elif len(selected)<3:selected.add(index)
+        else:
+            self.notify("Three discards maximum.",severity="warning")
+            return
+        self._board_signature=None
+        await self._show_session(self.selected_id)
+
+    @on(Button.Pressed, "#poker-draw")
+    def _poker_draw(self):
+        if not self.engine or not self.selected_id:return
+        selected=self._poker_discards.get(self.selected_id,set())
+        if not selected:return
+        mask=sum(1<<index for index in selected)
+        self._poker_discards.pop(self.selected_id,None)
+        self._run_action(partial(self.engine.legal_action,self.selected_id,bytes([mask])))
+
+    @on(Button.Pressed, "#poker-stand")
+    def _poker_stand(self):
+        if not self.engine or not self.selected_id:return
+        self._poker_discards.pop(self.selected_id,None)
+        self._run_action(partial(self.engine.legal_action,self.selected_id,b"\x00"))
 
     @on(Button.Pressed, ".wayfarer-choice")
     def _wayfarer_choice(self, event):

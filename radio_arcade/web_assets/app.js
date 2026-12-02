@@ -1,7 +1,7 @@
 "use strict";
 
 const $ = (selector, root = document) => root.querySelector(selector);
-const state = { snapshot: null, selectedId: null, selectedInitialized: false, session: null, listSignature: "", sessionSignature: "", actionSignature: "", chatSignature: "", busy: false, toastTimer: null, setupShown: false, creating:false, chatVisible:null, focusMode:false, librarySignature:"", submitting:new Set(), islandSelection: null, lastTankAnimation: null, lastTankMotion: null, tankZoom: 1, tankWeapons: new Map(), tankAim: new Map(), tankCameras: new Map(), wordDrafts: new Map(), moveCueSeen:new Map(), moveCueTimer:null, unreadBySession: {}, wayfarerControls:new Map(), wayfarerDrafts:new Map() };
+const state = { snapshot: null, selectedId: null, selectedInitialized: false, session: null, listSignature: "", sessionSignature: "", actionSignature: "", chatSignature: "", busy: false, toastTimer: null, setupShown: false, creating:false, chatVisible:null, focusMode:false, librarySignature:"", submitting:new Set(), islandSelection: null, lastTankAnimation: null, lastTankMotion: null, tankZoom: 1, tankWeapons: new Map(), tankAim: new Map(), tankCameras: new Map(), wordDrafts: new Map(), moveCueSeen:new Map(), moveCueTimer:null, unreadBySession: {}, wayfarerControls:new Map(), wayfarerDrafts:new Map(), pokerDiscards:new Map() };
 const UNREAD_KEY = "radio-arcade-unread-v1";
 try { state.unreadBySession = JSON.parse(localStorage.getItem(UNREAD_KEY) || "{}"); } catch { state.unreadBySession = {}; }
 if (!state.unreadBySession || typeof state.unreadBySession !== "object" || Array.isArray(state.unreadBySession)) state.unreadBySession = {};
@@ -36,6 +36,7 @@ const GAME_PREVIEWS = {
   "connect-four": ["●", "Drop discs, build a line, and outthink your opponent."],
   "tic-tac-toe": ["✕", "A quick classic for a friendly on-air rivalry."],
   nim: ["◇", "Take turns removing pieces. Plan the final move."],
+  poker: ["♠", "Five-card draw · keep your hand private on-screen · draw up to three cards."],
 };
 
 function node(tag, className, text) {
@@ -2391,6 +2392,97 @@ function renderWayfarer(session, view, block) {
   block.append(panel);preview();
 }
 
+function renderPoker(session,view,block){
+  const data=view.poker,me=state.snapshot?.callsign;
+  const own=data.hands.find(hand=>hand.player===me);
+  const allowed=Boolean(own&&canAct(session)&&data.phase==="draw");
+  const selected=state.pokerDiscards.get(session.id)||new Set();
+  for(const index of [...selected])if(index<0||index>=5)selected.delete(index);
+  if(selected.size>3)selected.clear();
+  state.pokerDiscards.set(session.id,selected);
+  const table=node("section","poker-table");
+  table.setAttribute("aria-label","Five-card draw poker table");
+  const header=node("header","poker-table-header");
+  header.append(node("div","poker-suits","♠  ♥  THE CARD ROOM  ♦  ♣"),
+    node("h2","","FIVE-CARD DRAW"),
+    node("p","","One draw. Five cards. All to play for."));
+  table.append(header);
+  const status=node("div","poker-status");
+  status.append(node("span","",data.phase==="showdown"?"SHOWDOWN":session.current_player===me?"YOUR DRAW":"DRAWING ROUND"),
+    node("span","","♧ "+data.deck_count+" in the deck"));
+  table.append(status);
+  const opponents=node("div","poker-opponents");
+  for(const [i,hand] of data.hands.entries()){
+    if(hand.player===me)continue;
+    const seat=node("article","poker-seat");
+    const phase=data.phase==="showdown"||i<data.turn_index?"Draw complete":i===data.turn_index?"At the table":"On deck";
+    seat.append(node("strong","",hand.player),node("span","poker-seat-state",phase));
+    const backs=node("div","poker-card-backs");
+    for(let j=0;j<hand.count;j++)backs.append(node("span","poker-card-back","✦"));
+    seat.append(backs,node("small","","Hand hidden"));
+    opponents.append(seat);
+  }
+  if(opponents.children.length)table.append(opponents);
+  if(own){
+    const ownPanel=node("section","poker-own-hand");
+    ownPanel.append(node("div","poker-hand-heading","YOUR HAND  ·  "+own.hand_name.toUpperCase()),
+      node("p","poker-hand-hint","Tap up to three cards to mark them for the discard."));
+    const cards=node("div","poker-cards");
+    own.cards.forEach((card,index)=>{
+      const button=node("button","poker-card"+(card.color==="red"?" is-red":"")+(selected.has(index)?" is-discard":""));
+      button.type="button";
+      button.setAttribute("aria-pressed",String(selected.has(index)));
+      button.setAttribute("aria-label",card.value+" of "+card.suit+", "+(selected.has(index)?"marked to discard":"keep")+"; activate to toggle");
+      button.append(node("span","poker-card-corner",card.value),
+        node("span","poker-card-suit",card.suit),
+        node("span","poker-card-corner bottom",card.value));
+      button.addEventListener("click",()=>{
+        if(!allowed)return;
+        if(selected.has(index))selected.delete(index);
+        else if(selected.size<3)selected.add(index);
+        else {notify("Three discards maximum.");return;}
+        state.pokerDiscards.set(session.id,selected);
+        renderGame(session);
+      });
+      cards.append(button);
+    });
+    ownPanel.append(cards);
+    const count=selected.size;
+    ownPanel.append(node("p","poker-selection",count+" selected · "+(5-count)+" staying in your hand"));
+    const actions=node("div","poker-actions");
+    const draw=node("button","button poker-draw",count?"Draw "+count+" card"+(count===1?"":"s")+" ↗":"Choose cards to draw");
+    draw.type="button";draw.disabled=!allowed||count===0;
+    draw.addEventListener("click",async()=>{
+      if(!allowed||!selected.size)return;
+      const mask=[...selected].reduce((value,index)=>value|(1<<index),0);
+      state.pokerDiscards.delete(session.id);
+      const result=await submitAction([mask]);
+      if(!result){state.pokerDiscards.set(session.id,selected);renderGame(session);}
+    });
+    const stand=node("button","button secondary poker-stand","Stand pat ✓");
+    stand.type="button";stand.disabled=!allowed;
+    stand.addEventListener("click",async()=>{
+      if(!allowed)return;
+      state.pokerDiscards.delete(session.id);
+      const result=await submitAction([0]);
+      if(!result){state.pokerDiscards.set(session.id,new Set());renderGame(session);}
+    });
+    actions.append(draw,stand);ownPanel.append(actions);
+    table.append(ownPanel);
+  }else{
+    table.append(node("p","poker-observer-note","You're watching this hand. All player cards remain face-down on this screen."));
+  }
+  if(data.phase==="showdown"){
+    const result=node("div","poker-result"+(view.winner?" is-winner":""));
+    result.append(node("strong","",view.winner?"🏆 "+view.winner+" takes the hand!":"🤝 A split pot — it's a tie."));
+    if(own)result.append(node("span","","Your cards stay visible; opponents stay face-down."));
+    table.append(result);
+  }else{
+    table.append(node("p","poker-footnote","Friendly table · no betting, no stakes · just bragging rights."));
+  }
+  block.append(table);
+}
+
 function renderGame(session) {
   const view = session.view;
   const host = $("#arena-body"); document.querySelectorAll(".word-drag-ghost").forEach(g=>g.remove()); host.replaceChildren();
@@ -2416,6 +2508,7 @@ function renderGame(session) {
     case "world-conquest": renderWorldConquest(session, view, block); break;
     case "table-game": {
       if(session.game_id===18){renderWayfarer(session,view,block);break;}
+      if(session.game_id===16){renderPoker(session,view,block);break;}
       for (const line of view.lines) block.append(node("p", "turn-meta", line));
       const board = node("div", "table-game-board");
       const cells = view.cells || [];
@@ -2864,7 +2957,7 @@ async function sendCommand(command, extra = {}) {
 function submitAction(bytes) {
   if (!state.session) return;
   const action = bytes.map(value => Number(value).toString(16).padStart(2, "0")).join("");
-  sendCommand("legal_action", { session_id: state.session.id, action });
+  return sendCommand("legal_action", { session_id: state.session.id, action });
 }
 
 function openSettings(mode) {

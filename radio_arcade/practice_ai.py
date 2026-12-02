@@ -51,11 +51,41 @@ def _tactical_score(game,state,players,actor,action,result):
     return 0
 
 
+def _poker_draw(game,state):
+    """Keep made hands and useful draws; return the existing five-bit mask."""
+    from collections import Counter
+    hand=state["hands"][state["turn"]]
+    category=game.rank(hand)[0]
+    values=[card%13+2 for card in hand]
+    counts=Counter(values)
+    if category in (4,5,6,8):  # straight, flush, full house, straight flush
+        return bytes((0,))
+    if category in (3,7):  # three or four of a kind
+        keep_count=3 if category==3 else 4
+        keep=next(value for value,count in counts.items() if count==keep_count)
+        return bytes((sum(1<<i for i,value in enumerate(values) if value!=keep),))
+    if category==2:  # two pair: replace the kicker
+        pairs={value for value,count in counts.items() if count==2}
+        return bytes((sum(1<<i for i,value in enumerate(values) if value not in pairs),))
+    if category==1:  # one pair: draw three
+        pair=next(value for value,count in counts.items() if count==2)
+        return bytes((sum(1<<i for i,value in enumerate(values) if value!=pair),))
+    # High card: preserve a four-card flush draw, otherwise keep the top two.
+    suits=Counter(card//13 for card in hand)
+    if max(suits.values())==4:
+        suit=max(suits,key=suits.get)
+        return bytes((sum(1<<i for i,card in enumerate(hand) if card//13!=suit),))
+    keep=set(sorted(range(5),key=lambda i:values[i],reverse=True)[:2])
+    return bytes((sum(1<<i for i in range(5) if i not in keep),))
+
+
 def choose(game, state, players, actor, rng=random, difficulty="standard"):
     """Choose a legal action, preferring simple tactical moves where practical."""
     if difficulty not in ("casual","standard","challenging"):
         raise ValueError("invalid AI difficulty")
     key = game.key
+    if key == "poker":
+        return _poker_draw(game,state)
     if key == "open-word-tiles":
         from .word_ai import choose_word
         return choose_word(game,state,players,actor,difficulty=difficulty,rng=rng)

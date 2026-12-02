@@ -112,6 +112,47 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(self.aa.engine.session(sid)["status"], "active")
         self.assertEqual(self.ab.engine.session(sid)["status"], "active")
 
+    def test_poker_native_table_hides_opponents_but_keeps_plain_protocol_cards(self):
+        sid=self._invite("poker")
+        self._accept(sid)
+        tab="game:"+sid
+        row=self.aa.engine.session(sid)
+        self.assertEqual(row["game_id"],16)
+        self.assertEqual(len(row["state"]),55)
+        # The on-wire snapshot remains the established clear 55-byte state.
+        self.assertEqual(row["state"][3:13],bytes(c for hand in self.aa.engine.registry.by_id(16).decode_state(row["state"])["hands"] for c in hand))
+        ops=self.a.paint(tab,width=700,height=560)
+        labels=[op[3] for op in ops if op[0]=="text"]
+        self.assertEqual(self.aa.tabs.hitboxes[tab]["kind"],"poker")
+        self.assertTrue(any(label.startswith("YOUR HAND  ·  ") and "TAP UP TO THREE TO DISCARD" in label for label in labels))
+        self.assertEqual(labels.count("✦"),5)
+        view=row["view"]
+        own=view["poker"]["hands"][0]
+        opponent=view["poker"]["hands"][1]
+        for card in own["cards"]:
+            self.assertIn(card["value"],labels)
+            self.assertIn(card["suit"],labels)
+        for card in opponent["cards"]:
+            self.assertNotIn(card["value"]+card["suit"],labels)
+        def click(action):
+            self.a.paint(tab,width=700,height=560)
+            rect=next(r for r in self.aa.tabs.hitboxes[tab]["rects"] if r[4]==action)
+            x,y,w,h,_=rect
+            self.a.pointer(tab,"down",x+w/2,y+h/2)
+            self.a.pointer(tab,"up",x+w/2,y+h/2)
+            pump(self.a,self.b)
+        click(("toggle",0));click(("toggle",2))
+        self.a.paint(tab,width=700,height=560)
+        self.assertIn(("draw",5),[r[4] for r in self.aa.tabs.hitboxes[tab]["rects"]])
+        click(("draw",5))
+        self.assertEqual(self.aa.engine.session(sid)["revision"],1)
+        self.assertEqual(self.ab.engine.session(sid)["revision"],1)
+        self.assertEqual(self.ab.engine.session(sid)["current_player"],"K7ABC")
+        guest_ops=self.b.paint(tab,width=700,height=560)
+        guest_labels=[op[3] for op in guest_ops if op[0]=="text"]
+        self.assertTrue(any(label.startswith("YOUR HAND  ·  ") and "TAP UP TO THREE TO DISCARD" in label for label in guest_labels))
+        self.assertEqual(guest_labels.count("✦"),5)
+
     def test_wayfarer_defaults_to_native_text_entry_with_optional_buttons(self):
         sid = self._invite("wayfarer")
         self._accept(sid)

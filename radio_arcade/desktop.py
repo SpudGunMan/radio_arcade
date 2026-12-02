@@ -61,6 +61,7 @@ GAME_GLYPHS = {
     "pico8-cartridge": "👾",
     "external-game": "🕹",
     "wayfarer": "⌁",
+    "poker": "♠",
 }
 
 
@@ -364,6 +365,7 @@ GAME_DESCRIPTIONS = {
     "battleship-classic": ("Naval strategy", "Place your fleet and hunt enemy ships."),
     "sea-warfare": ("Tactical strategy", "Command a fleet with sonar, salvos and mines."),
     "signal-siege": ("Experimental co-op", "Build a deck and survive interference waves."),
+    "poker": ("Card game", "Draw up to three cards, keep your hand private on-screen, and take the bragging rights."),
 }
 
 
@@ -993,6 +995,7 @@ class ArcadeWindow(QMainWindow):
         self._move_cue_seen = {}
         self._last_move_ripple = None
         self._word_drafts = {}
+        self._poker_discards = {}
         self._battleship_drafts = {}
         self._fleet_deployments = set()
         self._event_bridge = EventBridge(self)
@@ -3158,6 +3161,140 @@ class ArcadeWindow(QMainWindow):
         self.board_layout.setAlignment(Qt.AlignmentFlag(0))
         self.board_layout.addWidget(widget)
 
+    def _render_poker(self, session: dict, view: dict):
+        """Playful five-card-draw table; only this station's hand is face-up."""
+        from PySide6.QtWidgets import QFrame
+        sid=session["id"]
+        poker=view["poker"]
+        mine=self.settings.callsign
+        own=next((hand for hand in poker["hands"] if hand["player"]==mine),None)
+        enabled=(own is not None and not self.settings.observer_mode
+                 and session["status"]=="active" and not session["pending_action"]
+                 and not session.get("resync_pending")
+                 and session["current_player"]==mine
+                 and (self.settings.transport=="practice" or self.settings.tx_enabled))
+        selected=self._poker_discards.setdefault(sid,set())
+        selected.intersection_update(range(5))
+        if len(selected)>3:
+            selected.clear()
+
+        table=QFrame()
+        table.setObjectName("pokerTable")
+        table.setStyleSheet("""
+            QFrame#pokerTable { background:qradialgradient(cx:.5,cy:.45,radius:.8,
+              stop:0 #17664d,stop:1 #073b32); border:2px solid #c79a50;
+              border-radius:28px; }
+            QLabel { color:#f8f2df; background:transparent; }
+            QLabel#pokerEyebrow { color:#f7d58a; font-size:11px; font-weight:800;
+              letter-spacing:2px; }
+            QLabel#pokerMuted { color:#c6ddce; font-size:11px; }
+            QPushButton#pokerCard { background:#fffaf0; color:#18212b;
+              border:2px solid #d8cdb6; border-radius:9px;
+              font-size:23px; font-weight:900; min-width:58px; max-width:58px;
+              min-height:82px; max-height:82px; }
+            QPushButton#pokerCard[red="true"] { color:#c73548; }
+            QPushButton#pokerCard:checked { border:3px solid #ffcf64;
+              background:#fff0c8; margin-top:-5px; }
+            QPushButton#pokerCard:disabled { opacity:.9; }
+            QLabel#pokerBack { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,
+              stop:0 #253d70,stop:1 #101b39); color:#f2d18b;
+              border:2px solid #e3c27e; border-radius:8px;
+              min-width:36px; max-width:36px; min-height:54px; max-height:54px;
+              font-size:24px; font-weight:900; }
+            QPushButton#pokerPrimary { background:#f5ca68; color:#1d342b;
+              border:1px solid #ffe3a1; border-radius:9px; padding:9px 18px;
+              font-weight:900; }
+            QPushButton#pokerSecondary { background:#133f36; color:#f4ead0;
+              border:1px solid #82ad92; border-radius:9px; padding:9px 18px;
+              font-weight:800; }
+        """)
+        box=QVBoxLayout(table);box.setContentsMargins(20,18,20,18);box.setSpacing(12)
+        eyebrow=QLabel("♠  THE CARD ROOM  ♥");eyebrow.setObjectName("pokerEyebrow")
+        eyebrow.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(eyebrow)
+        title=QLabel("FIVE-CARD DRAW");title.setStyleSheet("font-size:23px;font-weight:900;color:#fff7e5;")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(title)
+        status=("SHOWDOWN" if poker["phase"]=="showdown" else
+                f"{session['current_player']} IS DRAWING" if session["current_player"] else "ROUND COMPLETE")
+        meta=QLabel(f"{status}     ·     {poker['deck_count']} IN THE DECK")
+        meta.setObjectName("pokerMuted");meta.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(meta)
+
+        seats=QHBoxLayout();seats.setSpacing(14)
+        for i,hand in enumerate(poker["hands"]):
+            if hand["player"]==mine:
+                continue
+            seat=QFrame();seat.setStyleSheet("background:rgba(2,28,24,.38);border:1px solid rgba(244,224,178,.3);border-radius:12px;")
+            seat_box=QVBoxLayout(seat);seat_box.setContentsMargins(10,8,10,8);seat_box.setSpacing(5)
+            name=QLabel("♟  "+hand["player"]);name.setStyleSheet("font-weight:800;color:#fff3d4;")
+            seat_box.addWidget(name)
+            backs=QHBoxLayout();backs.setSpacing(3)
+            for _ in range(hand["count"]):
+                back=QLabel("✦");back.setObjectName("pokerBack");back.setAlignment(Qt.AlignmentFlag.AlignCenter);backs.addWidget(back)
+            seat_box.addLayout(backs)
+            seat_box.addWidget(QLabel("Cards hidden · "+("Done" if i<poker["turn_index"] or poker["phase"]=="showdown" else "Waiting")))
+            seats.addWidget(seat)
+        if seats.count():
+            box.addLayout(seats)
+        if own:
+            own_label=QLabel("YOUR HAND  ·  "+own["hand_name"].upper()+"  ·  TAP UP TO THREE TO DISCARD")
+            own_label.setStyleSheet("color:#ffe3a1;font-size:12px;font-weight:900;letter-spacing:1px;")
+            own_label.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(own_label)
+            cards=QHBoxLayout();cards.setSpacing(8);cards.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            card_buttons=[]
+            for i,card in enumerate(own["cards"]):
+                button=QPushButton(f"{card['value']}\n{card['suit']}")
+                button.setObjectName("pokerCard");button.setProperty("red",card["color"]=="red")
+                button.setCheckable(True);button.setChecked(i in selected)
+                button.setEnabled(enabled and poker["phase"]=="draw")
+                button.setToolTip(f"{card['value']}{card['suit']} · "+("Discard" if i in selected else "Keep"))
+                cards.addWidget(button);card_buttons.append(button)
+            def update_selection(index,checked):
+                if checked and len(selected)>=3:
+                    card_buttons[index].blockSignals(True);card_buttons[index].setChecked(False);card_buttons[index].blockSignals(False)
+                    return
+                if checked:selected.add(index)
+                else:selected.discard(index)
+                count=len(selected)
+                draw_button.setText(f"Draw {count} card"+("s" if count!=1 else "")+"  ↗")
+                draw_button.setEnabled(enabled and count>0 and poker["phase"]=="draw")
+                instruction.setText(f"{count} selected · Keep the cards you like. Three discards maximum.")
+                for j,card_button in enumerate(card_buttons):
+                    card_button.setToolTip(f"{own['cards'][j]['value']}{own['cards'][j]['suit']} · "+("Discard" if j in selected else "Keep"))
+            for i,button in enumerate(card_buttons):
+                button.toggled.connect(partial(update_selection,i))
+            box.addLayout(cards)
+            instruction=QLabel(f"{len(selected)} selected · Keep the cards you like. Three discards maximum.")
+            instruction.setObjectName("pokerMuted");instruction.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(instruction)
+            actions=QHBoxLayout();actions.setAlignment(Qt.AlignmentFlag.AlignCenter);actions.setSpacing(10)
+            draw_button=QPushButton(f"Draw {len(selected)} card"+("s" if len(selected)!=1 else "")+"  ↗")
+            draw_button.setObjectName("pokerPrimary")
+            draw_button.setEnabled(enabled and bool(selected) and poker["phase"]=="draw")
+            def submit_draw():
+                mask=sum(1<<i for i in selected)
+                self._poker_discards.pop(sid,None)
+                self._submit_action(bytes([mask]))
+            draw_button.clicked.connect(submit_draw)
+            stand=QPushButton("Stand pat  ✓");stand.setObjectName("pokerSecondary")
+            stand.setEnabled(enabled and poker["phase"]=="draw")
+            def stand_pat():
+                self._poker_discards.pop(sid,None)
+                self._submit_action(bytes([0]))
+            stand.clicked.connect(stand_pat)
+            actions.addWidget(draw_button);actions.addWidget(stand);box.addLayout(actions)
+        else:
+            note=QLabel("Your seat is not in this hand. All cards remain face-down.")
+            note.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(note)
+        if poker["phase"]=="showdown":
+            result=QLabel(("🏆  "+str(view.get("winner"))+" WINS!" if view.get("winner") else "🤝  IT'S A TIE"))
+            result.setStyleSheet("font-size:20px;font-weight:900;color:#ffe08a;")
+            result.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(result)
+            if own:
+                box.addWidget(QLabel("Your hand: "+self.engine.registry.by_id(16).hand_name(
+                    [card["card_id"] for card in own["cards"]])))
+        else:
+            footer=QLabel("One draw each · no betting, no stakes · best hand takes the bragging rights.")
+            footer.setObjectName("pokerMuted");footer.setAlignment(Qt.AlignmentFlag.AlignCenter);box.addWidget(footer)
+        self.board_layout.addWidget(table)
+
     def _render_state(self, session: dict):
         view = session["view"]
         self.board_layout.setAlignment(Qt.AlignmentFlag(0) if view["kind"] in ("scorched-earth", "world-conquest") else Qt.AlignmentFlag.AlignCenter)
@@ -3167,6 +3304,8 @@ class ArcadeWindow(QMainWindow):
             self._render_world_conquest(session, view)
         elif view["kind"] == "table-game" and session["game_id"] == 18 and view.get("version") == 3:
             self._render_wayfarer_adventure(session, view)
+        elif view["kind"] == "table-game" and session["game_id"] == 16:
+            self._render_poker(session, view)
         elif view["kind"] == "table-game":
             host = QWidget(); box = QVBoxLayout(host)
             enabled = (not self.settings.observer_mode and session["status"] == "active"
