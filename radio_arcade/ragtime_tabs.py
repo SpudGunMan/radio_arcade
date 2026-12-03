@@ -1055,6 +1055,8 @@ class NativeArcadeTabs:
             side += [ui.label("SOLO CHALLENGES · YOUR BEST VS BEST HEARD"),
                      ui.button("geo-launch", "🌐 Play Globus Geography",
                                tip="10 locations per run · click Globus · no RF"),
+                     ui.button("world-score-share", "🌍 Report bests to DX Cluster website",
+                               tip="Manual internet upload · preserve original callsigns · no RF"),
                      ui.label("HEARD CALLSIGNS ARE UNVERIFIED CLAIMS")]
             for challenge in solo:
                 game_id = challenge["game_id"]
@@ -1893,11 +1895,60 @@ class NativeArcadeTabs:
         self.changed()
         return True
 
+    def _report_scores_to_dx(self):
+        """Operator-initiated, internet-only upload to the existing cluster."""
+        from .settings import Settings
+        location=self.bridge.data_dir / "dx-scoreboard-settings.json"
+        preferred=Settings.load(location).dx_cluster_url
+        self.plugin.ask("Report Arcade bests to DX Cluster",
+            fields=[ui.text_field("url","DX Cluster HTTPS URL",value=preferred,max=200)],
+            text=("Optional: report your known bests, including other people's "
+                  "original callsigns, to the existing DX Cluster website. "
+                  "Your station is identified as the reporter. Scores are "
+                  "unverified. No radio transmission."),
+            ok="Share score records (internet)",tab=LOBBY,
+            on_answer=self._report_scores_to_dx_answer)
+
+    def _report_scores_to_dx_answer(self,values):
+        if values is None:return
+        engine=self._engine()
+        if not engine:return self._error("No Radio Arcade station is ready")
+        url=str(values.get("url","")).strip()
+        from .dx_cluster import build_score_report,post_score_report
+        from .settings import Settings
+        import threading
+        try:
+            report=build_score_report(engine.store,self.plugin.call)
+            if not report["scores"]:
+                raise ValueError("No personal-best score records to share yet")
+        except (ValueError,KeyError) as exc:
+            self._error(exc);return
+        def report_on_worker():
+            try:response=post_score_report(url,report)
+            except (ValueError,OSError) as exc:
+                self.plugin.call_soon(lambda exc=exc:self._error(exc))
+                return
+            def completed():
+                # Only persist after the target accepted the explicit report.
+                config=Settings.load(self.bridge.data_dir / "dx-scoreboard-settings.json")
+                config.dx_cluster_url=url
+                config.save(self.bridge.data_dir / "dx-scoreboard-settings.json")
+                self.plugin.tell("DX Cluster accepted %d newer bests (%d submitted)."
+                    " Community reports are unverified." %
+                    (response.get("accepted",0),len(report["scores"])),
+                    title="Radio Arcade world scoreboard")
+            self.plugin.call_soon(completed)
+        threading.Thread(target=report_on_worker,daemon=True,
+                         name="Arcade-DX-score-report").start()
+
     def control(self, tab, control, value, what):
         if tab not in self.opened:
             return
         if tab == "arcade:geo":
             self.bridge.geo_challenge.control(control,value,what)
+            return
+        if control == "world-score-share" and tab == LOBBY:
+            self._report_scores_to_dx()
             return
         if control == "cancel-score-gossip":
             engine=self._engine()

@@ -49,3 +49,20 @@ only the UI avoids repeating solo entries already grouped as challenges.
 Tests cover empty, missing, tied, maximum, lower-rerun and ahead-of-target
 cases; many heard callsigns; future solo games; read-only web endpoints; and
 actual Ragtime and browser renderers without RF traffic.
+
+## Rotating RF gossip and optional DX Cluster world leaderboard
+
+The score format is unchanged, but the gossip *scheduler* now rotates
+through every known `(callsign, game ID)` best (two main entries per
+postcard) and through the sender's own solo games (one sender-owned solo
+annex on its own-origin turn). The cursors persist locally through restarts.
+That prevents a low-scoring solo game from being permanently hidden behind
+another game's wins. No extra automatic postcards are scheduled.
+
+If the operator chooses to, they can separately send known bests to their
+**existing DX Cluster URL**, using a manual HTTPS upload and explicit UI
+confirmation. The payload preserves each player's original callsign and adds
+the reporting station's callsign. The receiving extension can be mounted at
+`/api/arcade/scores`; a small world scoreboard is at `/arcade/scoreboard`.
+This is a separate internet channel; it is not an RF message. See
+[`docs/DX-CLUSTER-WORLD-SCOREBOARD.md`](DX-CLUSTER-WORLD-SCOREBOARD.md).

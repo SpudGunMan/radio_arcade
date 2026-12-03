@@ -148,6 +148,21 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(self.aa.engine.session(sid)["status"], "active")
         self.assertEqual(self.ab.engine.session(sid)["status"], "active")
 
+    def test_world_score_reporting_is_opt_in_and_never_radio(self):
+        self.a.control('arcade','actions','scores')
+        pump(self.a,self.b)
+        control=self.a.find_control('arcade','world-score-share')
+        self.assertIn('DX Cluster',control['label'])
+        sent=(len(self.a.sent),len(self.b.sent))
+        self.a.control('arcade','world-score-share')
+        pump(self.a,self.b)
+        self.assertEqual(len(self.a.asks),1)
+        self.assertIn('DX Cluster',str(self.a.asks[0]))
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),sent)
+        self.a.answer_ask(None)  # cancel: never silently submit a report
+        pump(self.a,self.b)
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),sent)
+
     def test_solo_scoreboard_shows_personal_and_heard_callsigns_and_target(self):
         self.aa.engine.store.record_arcade_result('LOCAL-SOLO-1',19,{'AG7SU':650},
             performance={'AG7SU':{'score':650,'result':'solo','solo':True}})

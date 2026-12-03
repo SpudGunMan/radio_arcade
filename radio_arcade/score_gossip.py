@@ -4,8 +4,9 @@ Protocol v1: version:u8, origin-length:u8 (zero means sender),
 origin ASCII, count:u8, repeated (game-id:u8, cumulative-points:u24).
 Gossip v2 retains v1's byte size but contains best-run scores (0–1000),
 not cumulative career XP. v3 appends the packet sender's own solo-game
-personal bests to *every* postcard (including third-party rumors). Each
-section keeps its own score subject; old v1/v2 packets remain decodable.
+personal bests as a rotating, compact annex on the sender's own-origin
+postcards. Third-party rumors rotate in the normal score section with their
+original callsigns; old v1/v2 packets remain decodable.
 Gossip is a *claim*, not a signed/verified leaderboard. Never transmit session
 identities, opponents, personal history or unbounded text in gossip.
 """

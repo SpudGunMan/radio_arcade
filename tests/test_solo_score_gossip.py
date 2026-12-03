@@ -1,4 +1,4 @@
-"""A sender's solo bests belong on every gossip, including third-party relays.
+"""Small rotating solo best attachments and callsign-preserving relays.
 
 The game logic is strictly local: only a 1-byte game ID and 3-byte score
 leave the station; no quiz questions, movements or player action history.
@@ -90,7 +90,8 @@ class SoloScoreGossipIntegrationTests(unittest.TestCase):
         solo(sender.store,'AG7SU',19,721)
         solo(sender.store,'AG7SU',20,602)
         payload=self.packet_and_pump()
-        self.assertEqual(payload,('AG7SU',[],2,[(19,721),(20,602)]))
+        self.assertEqual(payload,('AG7SU',[],2,[(19,721)]))
+        self.assertEqual(self.packet_and_pump(),('AG7SU',[],2,[(20,602)]))
         for name in ('N0AAA','N0BBB','N0LATE'):
             store=self.nodes[name].store
             self.assertEqual(store.arcade_top_for('AG7SU'),[(19,721),(20,602)])
@@ -98,13 +99,14 @@ class SoloScoreGossipIntegrationTests(unittest.TestCase):
             self.assertEqual([row['source'] for row in board],['gossip','gossip'])
         # A lower rerun cannot replace a personal best or change gossip.
         solo(sender.store,'AG7SU',19,400)
-        self.assertEqual(self.packet_and_pump()[3],[(19,721),(20,602)])
-        # A higher rerun propagates on the very next message.
+        self.assertEqual(self.packet_and_pump()[3],[(19,721)])
+        # The next better run propagates on the game's next rotation slot.
         solo(sender.store,'AG7SU',19,900)
-        self.assertEqual(self.packet_and_pump()[3],[(19,900),(20,602)])
+        self.assertEqual(self.packet_and_pump()[3],[(20,602)])
+        self.assertEqual(self.packet_and_pump()[3],[(19,900)])
         self.assertEqual(self.nodes['N0BBB'].store.arcade_top_for('AG7SU'),[(19,900),(20,602)])
 
-    def test_other_station_scores_relayed_with_senders_solo_bests_every_time(self):
+    def test_other_station_scores_relayed_while_senders_solo_rotates_without_repeats(self):
         sender=self.nodes['AG7SU']
         solo(sender.store,'AG7SU',19,830)
         solo(sender.store,'AG7SU',20,740)
@@ -112,12 +114,15 @@ class SoloScoreGossipIntegrationTests(unittest.TestCase):
             performance={'AG7SU':{'score':725,'result':'win','solo':False}})
         sender.store.hear_arcade_scores('N0AAA',[(3,600),(17,940)],version=2)
         sender.store.hear_arcade_scores('N0BBB',[(1,2000)],version=1)
-        # Each rotating postcard gets the exact same sender solo annex.
+        # Each sender-owned slot carries exactly one rotating solo. Rumors
+        # have no solo annex and therefore use the shorter v1/v2 payload.
         records=[self.packet_and_pump() for _ in range(6)]
         self.assertEqual({item[0] for item in records},{'AG7SU','N0AAA','N0BBB'})
-        self.assertTrue(all(item[3]==[(19,830),(20,740)] for item in records))
+        self.assertEqual([item[3] for item in records],
+                         [[(19,830)],[],[],[(20,740)],[],[]])
         self.assertEqual(next(item[2] for item in records if item[0]=='N0BBB'),1)
         self.assertEqual(next(item[1] for item in records if item[0]=='AG7SU'),[(1,725)])
+        self.assertTrue(all(len(self.air.sent[0][0].payload)<=200 for _ in [0]))
         # Third-party rumor and our own solo results are independently merged.
         guest=self.nodes['N0LATE'].store
         self.assertEqual(guest.arcade_top_for('AG7SU'),[(19,830),(20,740),(1,725)])
@@ -143,13 +148,20 @@ class SoloScoreGossipIntegrationTests(unittest.TestCase):
         for game_id in range(19,79):
             solo(sender.store,'AG7SU',game_id,game_id+100)
         accumulated={}
-        for _ in range(3):
+        sizes=[]
+        for _ in range(60):
             _,main,version,solo_scores=self.packet_and_pump()
             self.assertEqual(main,[])
             self.assertEqual(version,2)
-            self.assertLessEqual(len(self.air.sent[0][0].payload),MAX_GOSSIP_PAYLOAD)
+            self.assertEqual(len(solo_scores),1)
+            self.assertNotIn(solo_scores[0][0],accumulated)
+            sizes.append(len(self.air.sent[0][0].payload))
+            self.assertLessEqual(sizes[-1],MAX_GOSSIP_PAYLOAD)
             accumulated.update(solo_scores)
         self.assertEqual(accumulated,{gid:gid+100 for gid in range(19,79)})
+        self.assertTrue(all(size==9 for size in sizes))
+        # An entire cycle completes before the first game repeats.
+        self.assertEqual(self.packet_and_pump()[3],[(19,119)])
         late=self.nodes['N0LATE'].store.arcade_top_for('AG7SU',limit=60)
         # Individual postcard limit stays four; the persistent received ledger
         # and leaderboard both retain all 60 game bests.

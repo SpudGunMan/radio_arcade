@@ -568,6 +568,21 @@ class WebController:
                     return 200, {"scores": self.engine.arcade_leaderboard() if self.engine else [],
                                  "solo_challenges": self.engine.arcade_solo_challenges() if self.engine else [],
                                  "unverified": True}
+                if method == "POST" and route == "/api/leaderboard/world/report":
+                    # Explicit operator action only. Never auto-upload or
+                    # piggyback internet traffic on RF gossip.
+                    if not self.engine:
+                        raise ValueError("Connect to the station before sharing scores")
+                    if not self.settings.dx_cluster_url:
+                        raise ValueError("Configure the DX Cluster URL in Settings first")
+                    from .dx_cluster import build_score_report,post_score_report
+                    report=build_score_report(self.engine.store,self.engine.callsign)
+                    if not report["scores"]:
+                        raise ValueError("No Arcade personal-best scores to share yet")
+                    result=post_score_report(self.settings.dx_cluster_url,report)
+                    return 200,{"reported":result.get("accepted",0),
+                                "submitted":len(report["scores"]),"unverified":True,
+                                "world_scoreboard":self.settings.dx_cluster_url.rstrip("/")+"/arcade/scoreboard"}
                 if method == "POST" and route == "/api/leaderboard/gossip":
                     if not self.engine or self.settings.transport == "practice":
                         raise ValueError("Score gossip requires an active broadcast radio")

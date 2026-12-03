@@ -1698,8 +1698,34 @@ class ArcadeWindow(QMainWindow):
                 self._run(self.engine.send_score_gossip,lambda sent: self.footer_label.setText(
                     "One score postcard submitted to Data2G" if sent else "Nothing to share")),dialog.accept()))
             body.addWidget(gossip)
+        if self.engine:
+            cluster=QPushButton("🌍 Report known bests to DX Cluster (internet)")
+            cluster.setEnabled(bool(self.settings.dx_cluster_url))
+            cluster.setToolTip("Configure the DX Cluster URL in Settings. Manual HTTPS upload only; no RF.")
+            cluster.clicked.connect(self._report_world_scores)
+            body.addWidget(cluster)
         body.addStretch(1)
         dialog.exec()
+
+    def _report_world_scores(self):
+        if not self.engine or not self.settings.dx_cluster_url:
+            QMessageBox.information(self,"DX Cluster","Configure a DX Cluster URL in Settings first.")
+            return
+        from .dx_cluster import build_score_report,post_score_report
+        try:report=build_score_report(self.engine.store,self.engine.callsign)
+        except ValueError as exc:
+            QMessageBox.warning(self,"DX Cluster",str(exc));return
+        if not report["scores"]:
+            QMessageBox.information(self,"DX Cluster","No best scores to report yet.");return
+        answer=QMessageBox.question(self,"Share world scoreboard bests?",
+            f"Report {len(report['scores'])} locally known bests to your DX Cluster website?\n\n"
+            "Original player callsigns and your reporting callsign will be public. "
+            "Claims are unverified; no RF transmission.")
+        if answer != QMessageBox.StandardButton.Yes:return
+        self._run(partial(post_score_report,self.settings.dx_cluster_url,report),
+                  lambda result: QMessageBox.information(self,"DX Cluster",
+                      f"Accepted {result.get('accepted',0)} newer bests "
+                      f"({len(report['scores'])} submitted)."))
 
     def _cancel_score_gossip(self):
         if self.engine:

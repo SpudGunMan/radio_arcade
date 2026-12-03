@@ -3721,6 +3721,17 @@ document.querySelector("#score-gossip-cancel")?.addEventListener("click",async()
     await refresh();
   }catch(error){notify(error.message);}
 });
+document.querySelector("#score-world-submit")?.addEventListener("click",async()=>{
+  if(!state.snapshot?.dx_cluster_url){notify("Configure the DX Cluster URL in Settings first.");return;}
+  const total=(state.snapshot.leaderboard||[]).filter(r=>r.scoring_version===2).length;
+  if(!total){notify("No personal-best scores to share yet.");return;}
+  const accepted=window.confirm(`Send locally known best scores to ${state.snapshot.dx_cluster_url}?\n\nThe website will display the original player callsigns and identify ${state.snapshot.callsign} as the reporting station. Heard results are unverified. No RF transmission.`);
+  if(!accepted)return;
+  try{
+    const result=await request("/api/leaderboard/world/report",{method:"POST",body:"{}"});
+    notify(`DX Cluster accepted ${result.reported} newer score claims (${result.submitted} submitted).`);
+  }catch(error){notify(error.message);}
+});
 document.querySelector("#leaderboard-open")?.addEventListener("click",()=>{
   renderLeaderboard(state.snapshot?.leaderboard||[],state.snapshot?.solo_challenges||[]);
   document.querySelector("#leaderboard-dialog")?.showModal();

@@ -96,11 +96,13 @@ career totals and is never silently mixed with v2 performance bests. Earlier
 receivers that cannot decode v2 can ignore it. Radio idle gossip behavior is
 otherwise unchanged.
 
-## 2026-12-02: Solo-game best scores in every gossip postcard
+## 2026-12-02: Rotating solo-game personal bests and cross-station score relays
 
-`SCORE_GOSSIP` v3 carries two score subjects in **one** RF packet: the old
-0–4 normal scores (which may be relayed from another station), plus the
-packet sender's locally witnessed solo-game **personal bests**. Each solo
+`SCORE_GOSSIP` v3 can carry two score subjects in **one** RF packet: at
+most two normal scores (which may be relayed from another station), plus at
+most one packet-sender-owned solo-game personal best. The station rotates
+callsigns and the games for each callsign, preserving low-ranked scores;
+only a sender-origin postcard includes the solo annex to avoid duplicates. Each solo
 entry is one game ID and a u24 0–1,000 Arcade Performance score. A new solo
 quiz such as Globus Geography (game #19) can be present even if it is not
 registered as an RF game; completed 1-player sessions are also recognized.
@@ -108,11 +110,11 @@ There is no quiz-traffic radio session. Nothing about target countries,
 answer locations, player guesses or timing details is broadcast.
 
 One solo record adds six bytes to the prior postcard (version/score-format
-byte, count byte, game ID and u24 score); an example four-score self postcard
-rises from 19 to 25 payload bytes before framing. A solo-only one-game
-postcard is nine bytes. All sender solo results fit in each postcard until
-the catalog gets large, after which the encoder rotates bounded chunks across
-ordinary existing gossip opportunities (200-byte payload cap). Existing
+byte, count byte, game ID and u24 score). A solo-only one-game postcard is
+nine payload bytes. Solo scores rotate one game per sender-origin postcard;
+regular postcards carry at most two per-game entries, and no packet exceeds
+the existing 200-byte gossip payload cap. Unsent games continue in the next
+eligible postcard opportunity, even across application restarts. Existing
 v1/v2 packets remain readable, but older clients must upgrade to decode v3.
 Receiving stations learn both the normal origin and the sender's solo scores,
 without treating third-party rumors as the sender's own results.

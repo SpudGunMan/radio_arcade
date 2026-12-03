@@ -117,7 +117,7 @@ class GeoChallengeTests(unittest.TestCase):
                 self.assertEqual(a.store.arcade_top_for('AG7SU'),[(GAME_ID,best)])
             finally:a.close();b.close()
 
-    def test_actual_geography_best_is_in_every_gossip_even_below_top_four(self):
+    def test_geography_best_rotates_without_repeating_on_other_origin_gossip(self):
         """Real completed quiz result survives own-score top-four and relay rotation.
 
         This specifically exercises the single-player annex, not just the
@@ -167,11 +167,13 @@ class GeoChallengeTests(unittest.TestCase):
                         packet.payload,packet.source,include_version=True,include_solo=True)
                     seen_origins.add(origin)
                     self.assertEqual(packet.source,'AG7SU')
-                    self.assertEqual(solo,[(GAME_ID,best)])
-                    self.assertEqual(packet.payload[0],3)  # solo-annex postcard
                     if origin=='N0BBB':
+                        self.assertEqual(solo,[])  # no repeated sender annex on a third-party relay
+                        self.assertEqual(packet.payload[0],2)
                         self.assertEqual(main,[(17,934)])
                     elif origin=='AG7SU':
+                        self.assertEqual(solo,[(GAME_ID,best)])
+                        self.assertEqual(packet.payload[0],3)  # sender-owned solo annex
                         self.assertNotIn(GAME_ID,[game_id for game_id,_ in main])
                     air.pump()
                 self.assertEqual(seen_origins,{'AG7SU','N0BBB'})

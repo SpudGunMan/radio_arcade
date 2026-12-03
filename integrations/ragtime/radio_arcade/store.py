@@ -114,6 +114,9 @@ class SessionStore:
                     updated REAL NOT NULL, metrics TEXT NOT NULL DEFAULT '{}',
                     PRIMARY KEY(player,game_id)
                 );
+                CREATE TABLE IF NOT EXISTS arcade_gossip_rotation(
+                    key TEXT PRIMARY KEY, offset INTEGER NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS wayfarer_local(
                     session TEXT NOT NULL, actor TEXT NOT NULL,
                     position INTEGER NOT NULL DEFAULT 0,
@@ -211,6 +214,15 @@ class SessionStore:
                     added+=1
         return added
 
+    def arcade_world_report_scores(self) -> list[dict]:
+        """All v2 personal bests, retaining their original player callsign."""
+        with self._lock:
+            rows=self.db.execute("""SELECT player,game_id,score,source
+                FROM arcade_personal_bests ORDER BY game_id,score DESC,player""").fetchall()
+        return [{"player":row["player"],"game_id":int(row["game_id"]),
+                 "score":int(row["score"]),"source":row["source"]}
+                for row in rows]
+
     def arcade_leaderboard(self, limit: int=100) -> list[dict]:
         """Performance bests first, with legacy career totals clearly labeled.
 
@@ -291,6 +303,23 @@ class SessionStore:
         with self._lock:
             return self.db.execute(f"SELECT EXISTS(SELECT 1 FROM outbox WHERE attempts < {self._retry_limit_sql()})").fetchone()[0] != 0
 
+    def load_arcade_gossip_rotation(self) -> tuple[int, int, dict[str, int]]:
+        """Resume round-robin offsets after an app restart."""
+        with self._lock:
+            rows=self.db.execute("SELECT key,offset FROM arcade_gossip_rotation").fetchall()
+        data={row["key"]:int(row["offset"]) for row in rows}
+        return (data.get("@origin",0),data.get("@solo",0),
+                {key[5:]:offset for key,offset in data.items() if key.startswith("call:")})
+
+    def save_arcade_gossip_rotation(self, origin: str, *, next_origin: int,
+                                    next_game: int, next_solo: int) -> None:
+        """One atomic local cursor update after a successful postcard."""
+        with self._lock,self.db:
+            self.db.executemany("""INSERT INTO arcade_gossip_rotation(key,offset)
+                VALUES (?,?) ON CONFLICT(key) DO UPDATE SET offset=excluded.offset""",
+                (("@origin",next_origin),("@solo",next_solo),
+                 ("call:"+origin,next_game)))
+
     def arcade_gossip_origins(self) -> list[str]:
         with self._lock:
             rows=self.db.execute("""SELECT player FROM arcade_personal_bests
@@ -322,8 +351,13 @@ class SessionStore:
     def arcade_top_for(self, player: str, limit: int=4) -> list[tuple[int,int]]:
         return self.arcade_gossip_top_for(player,limit)[0]
 
-    def arcade_gossip_top_for(self,player: str,limit=4,*,exclude_game_ids=()):
-        """Ordinary postcard contents; excluded solo games go in the annex."""
+    def arcade_gossip_all_for(self, player: str, *, exclude_game_ids=()):
+        """Every score eligible for relay, including lower-ranked solo games.
+
+        The original callsign stays attached by the gossip packet's origin;
+        this method never converts a heard score into a local solo score.
+        Preserve the existing v2-best-run versus v1-legacy priority.
+        """
         excluded=set(exclude_game_ids)
         with self._lock:
             rows=self.db.execute("""SELECT game_id,score FROM arcade_personal_bests
@@ -333,7 +367,12 @@ class SessionStore:
                 rows=self.db.execute("""SELECT game_id,score FROM arcade_high_scores
                     WHERE player=? ORDER BY score DESC,game_id""",(player,)).fetchall()
                 version=1
-        return [(int(r[0]),int(r[1])) for r in rows if r[0] not in excluded][:min(limit,4)],version
+        return [(int(r[0]),int(r[1])) for r in rows if r[0] not in excluded],version
+
+    def arcade_gossip_top_for(self,player: str,limit=4,*,exclude_game_ids=()):
+        """Legacy top-score reader, retained for callers and UI compatibility."""
+        rows,version=self.arcade_gossip_all_for(player,exclude_game_ids=exclude_game_ids)
+        return rows[:max(0,min(limit,4))],version
 
     def load_wayfarer_local(self, session: str, actor: str) -> dict[str, Any]:
         with self._lock:

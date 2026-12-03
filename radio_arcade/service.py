@@ -86,7 +86,9 @@ class ArcadeService:
         # Gossip is an opt-out, low-priority opportunistic burst only during
         # a long, quiet *local* turn. No new watchdog or RF polling thread.
         self._gossip_last_sent = -1e9  # first turn can gossip after its own quiet interval
-        self._gossip_next_index = 0
+        # Round-robin cursors survive restart; no wire metadata is added.
+        (self._gossip_next_index,self._gossip_solo_offset,
+         self._gossip_main_offsets)=self.store.load_arcade_gossip_rotation()
         self._gossip_turn_marker = None
         self._gossip_turn_since = time.monotonic()
         self._gossip_countdown = None
@@ -1896,38 +1898,44 @@ class ArcadeService:
             origins=self.store.arcade_gossip_origins()
             if not origins:
                 return False
-            # Every postcard carries our locally witnessed solo records,
-            # regardless of whose multiplayer scores we are forwarding.
-            # The solo scorer may be external to the normal game catalog.
+            # Only *locally witnessed* solo bests may use the sender-owned v3
+            # annex. Heard third-party scores travel in the normal section
+            # with their original callsign, never under this station's name.
             solo_ids={g.game_id for g in self.registry.catalog() if g.max_players==1}
             own_solos=self.store.arcade_solo_bests_for(self.callsign,solo_game_ids=solo_ids)
-            # Prefer our own multiplayer scores, then rotate neighbor rumors.
+            # Rotate callsigns and game IDs independently. One/two normal
+            # records + at most one sender-owned solo best keep postcards short and
+            # don't starve a station's low-scoring solo game behind its wins.
             origins=([self.callsign] if self.callsign in origins else []) + [p for p in origins if p!=self.callsign]
             origin=origins[self._gossip_next_index % len(origins)]
-            entries,score_version=self.store.arcade_gossip_top_for(
-                origin,4 if origin==self.callsign else 3,
-                exclude_game_ids=(g for g,_ in own_solos) if origin==self.callsign else ())
-            if not entries and not own_solos:
+            all_scores,score_version=self.store.arcade_gossip_all_for(
+                origin,exclude_game_ids=(game for game,_ in own_solos) if origin==self.callsign else ())
+            offset=self._gossip_main_offsets.get(origin,0)%len(all_scores) if all_scores else 0
+            # Do not wrap within a postcard: send the tail once before the
+            # first item repeats on the following pass.
+            entries=all_scores[offset:offset+2]
+            # Keep foreign-origin postcards short and avoid repeating our
+            # own best in every rumor. On our origin's turn, attach exactly
+            # one rotating solo record. A pure-solo station still transmits.
+            solo_entries=([own_solos[self._gossip_solo_offset%len(own_solos)]]
+                          if own_solos and origin==self.callsign else [])
+            if not entries and not solo_entries:
                 return False
-            if own_solos:
-                # Add all solo bests to each packet whenever they fit; for a
-                # future catalog too large for 200B, chunk/rotate naturally.
-                main_len=3+len(origin.encode('ascii'))*(origin!=self.callsign)+4*len(entries)
-                available=max(0,(MAX_GOSSIP_PAYLOAD-main_len-2)//4)
-                if available<1:
-                    return False
-                if len(own_solos)>available:
-                    start=(self._gossip_next_index*available)%len(own_solos)
-                    solo_entries=[own_solos[(start+i)%len(own_solos)] for i in range(available)]
-                else:
-                    solo_entries=own_solos
-            else:
-                solo_entries=[]
             payload=encode_gossip(origin,self.callsign,entries,version=score_version,
                                   solo_entries=solo_entries)
+            if len(payload)>MAX_GOSSIP_PAYLOAD:
+                return False
             packet=Packet(255,Kind.SCORE_GOSSIP,0,0,0,self.callsign,"*",payload)
             self._transmit(encode(packet))
+            if all_scores:
+                self._gossip_main_offsets[origin]=(offset+len(entries))%len(all_scores)
+            if solo_entries:
+                self._gossip_solo_offset=(self._gossip_solo_offset+1)%len(own_solos)
             self._gossip_next_index+=1
+            self.store.save_arcade_gossip_rotation(
+                origin,next_origin=self._gossip_next_index,
+                next_game=self._gossip_main_offsets.get(origin,0),
+                next_solo=self._gossip_solo_offset)
             self._gossip_last_sent=time.monotonic()
             self._gossip_countdown=None
             self._emit("score_gossip_sent")
