@@ -6,9 +6,11 @@ from urllib.parse import urlsplit
 
 def stream_href(value):
     """Optional operator-configured stream URL; never allow active schemes."""
-    if not value:return None
+    if not isinstance(value,str) or not value or len(value)>2048:return None
+    if any(ord(c)<32 or ord(c)==127 or c=="\\" for c in value):return None
     try:
         parsed=urlsplit(value.strip())
+        _=parsed.port
         if (parsed.scheme not in ('http','https') or not parsed.hostname
             or parsed.username or parsed.password or any(c in value for c in '\r\n\t')):
             return None

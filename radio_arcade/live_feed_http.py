@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 from .live_cues import public_cue
-from .live_landing import landing_html
+from .live_landing import landing_html,stream_href
 from .live_receivers import next_switch
 
 ENABLED_ENV='RADIO_ARCADE_LIVE_FEED_ENABLED'
@@ -54,11 +54,12 @@ def _public_recent_event(event):
             'last_result':event.get('last_result')}
 
 
-def public_state(snapshot,receiver=None):
+def public_state(snapshot,receiver=None,*,stream_url=None):
     """Allowlisted public view, not direct SQLite or internal engine snapshot."""
     import time
     data=snapshot or {}
     cue=public_cue(data)
+    cue['stream_url']=stream_href(os.getenv(STREAM_URL_ENV,'') if stream_url is None else stream_url)
     cue['schedule']=_public_schedule()
     cue['recent_event']=_public_recent_event(data.get('recent_event'))
     if not cue.get('active'):
@@ -166,7 +167,7 @@ class FeedHandler(BaseHTTPRequestHandler):
             return
         if path=='/api/live/v1/state':
             try:
-                state=public_state(self.feed.snapshot(),self.feed.receiver())
+                state=public_state(self.feed.snapshot(),self.feed.receiver(),stream_url=self.feed.stream_url)
                 body=json.dumps(state,ensure_ascii=False,separators=(',',':'),
                                 allow_nan=False).encode('utf-8')
                 if len(body)>128_000:raise ValueError('Public feed response too large')

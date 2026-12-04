@@ -580,3 +580,11 @@ its setup form **is visibly typed**; the saved value is never repopulated.
 Use a private screen for setup, and do not paste credentials into stream chat
 or a shared/public display. Authenticated requests require HTTPS (except
 localhost), and HTTP redirects are never followed with credentials.
+
+The **Watch Live** button in both player clients opens the selected host's
+public stream URL in the system browser, including during standby. Hosts
+advertise it in the read-only state response using the existing
+`RADIO_ARCADE_LIVE_STREAM_URL` setting. AG7SU has a built-in Twitch fallback
+for older or unavailable feeds. No RF or authentication header is sent by
+the browser-launch action. Other hosts without a stream URL leave the button
+disabled.

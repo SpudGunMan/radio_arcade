@@ -219,3 +219,18 @@ class ShowHosts:
         if self._follower:
             self._follower.close()
             self._follower=None
+
+
+def selected_stream_url(hosts):
+    """Only the selected show's link; never append the feed auth header."""
+    from .live_landing import stream_href
+    if hosts is None:return None
+    selected=getattr(hosts,'selected',None)
+    if selected=='':return None
+    cue=hosts.current()
+    url=stream_href(cue.get('stream_url')) if isinstance(cue,dict) else None
+    if url:return url
+    if selected==_AG7SU_KEY:return 'https://twitch.tv/tcarwash'
+    if selected==_ENV_KEY and normalize_url(os.getenv('RADIO_ARCADE_LIVE_FEED_URL',''))==normalize_url(_AG7SU_URL):
+        return 'https://twitch.tv/tcarwash'
+    return None

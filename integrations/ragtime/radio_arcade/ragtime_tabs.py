@@ -831,6 +831,7 @@ class NativeArcadeTabs:
     def _live_tick(self):
         self._live_timer=None
         if "arcade:live" not in self.opened or not self.available():return
+        self._layout("arcade:live",self._live_layout())
         self.plugin.refresh("arcade:live")
         self._schedule_live()
 
@@ -858,6 +859,9 @@ class NativeArcadeTabs:
         if self._live_follower:
             source=getattr(self._live_follower,'label','Configured public feed')
             side.append(ui.label('SHOW SOURCE · '+str(source)[:65]))
+            from .live_feed_hosts import selected_stream_url
+            stream_url=selected_stream_url(self._live_follower)
+            side.append(ui.button('live-watch','Watch Live',tip=stream_url or 'Selected host has not advertised a stream link',enabled=bool(stream_url)))
             if not getattr(self._live_follower,'connected',True):
                 side.append(ui.label('Offline/manual · enter any game code'))
             elif not cue:
@@ -1074,6 +1078,14 @@ class NativeArcadeTabs:
                 ui.text_field("bands",label="Available bands (comma separated, optional)",value="",max=60)],
                 text="Local: 3m answers / 1m vote. Regional: 30m answers / 8m vote. Global: each answer stays open 24 hours, not a 24-hour event cap. All values editable. SDR rotation remains external; host does not transmit.",
                 ok="Start hosting",cancel="Cancel",tab="arcade:live",on_answer=start)
+        elif control=='live-watch':
+            import webbrowser
+            from .live_feed_hosts import selected_stream_url
+            url=selected_stream_url(self._live_follower)
+            if url:
+                try:opened=webbrowser.open(url)
+                except (OSError,webbrowser.Error):opened=False
+                if not opened:self.plugin.tell('Open this stream in your browser: '+url,title='Watch Live')
         elif control=='live-join':
             cue=self._live_follower.current() if self._live_follower else None
             if cue and cue.get('active'):

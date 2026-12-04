@@ -21,7 +21,7 @@ def test_no_demo_questions_or_results_on_fresh_website(tmp_path,monkeypatch):
     try:
         base=f'http://127.0.0.1:{server.address[1]}'
         with urlopen(base+'/api/live/v1/state') as req:
-            assert json.load(req)==state
+            assert json.load(req)=={**state,'stream_url':'https://twitch.tv/tcarwash'}
         with urlopen(base+'/') as req:
             html=req.read().decode('utf-8')
             assert 'https://twitch.tv/tcarwash' in html

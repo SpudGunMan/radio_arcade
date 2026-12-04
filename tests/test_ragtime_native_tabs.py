@@ -102,6 +102,21 @@ class NativeTabTests(unittest.TestCase):
         self.pb.stop()
         pump(self.a, self.b)
 
+    def test_watch_live_opens_selected_stream_without_rf(self):
+        from unittest.mock import patch
+        class Follower:
+            selected='Club'
+            def current(self):return {'active':False,'stream_url':'https://example.org/watch'}
+            def close(self):pass
+        self.ab.tabs._live_follower=Follower()
+        self.ab.tabs.show_live_games()
+        pump(self.a,self.b)
+        baseline=len(self.b.sent)
+        with patch('webbrowser.open',return_value=True) as opened:
+            self.ab.tabs._live_control('live-watch')
+            opened.assert_called_once_with('https://example.org/watch')
+        self.assertEqual(len(self.b.sent),baseline)
+
     def test_saved_feed_sources_gui_switches_hosts_without_airtime(self):
         self.ab.tabs.show_live_games()
         pump(self.a,self.b)

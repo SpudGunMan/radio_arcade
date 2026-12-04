@@ -1,6 +1,7 @@
 """Standalone live game presentation sharing the engine with the native plugin."""
 from html import escape
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QTimer,QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QPushButton,QLabel,
     QTextBrowser,QInputDialog,QMessageBox)
 
@@ -11,7 +12,7 @@ def show_live_games(parent):
     if existing and existing.isVisible():
         existing.raise_();return
     d=QDialog(parent);parent._live_dialog=d
-    from .live_feed_hosts import ShowHosts
+    from .live_feed_hosts import ShowHosts,selected_stream_url
     follower=ShowHosts(e)
     d.setWindowTitle("Radio Arcade · Live Games");d.resize(850,680)
     root=QVBoxLayout(d)
@@ -111,7 +112,15 @@ def show_live_games(parent):
         refresh()
     sources=QPushButton('Show sources…')
     sources.clicked.connect(open_sources)
-    root.insertWidget(3,sources)
+    source_row=QHBoxLayout();source_row.addWidget(sources)
+    watch=QPushButton('▶ Watch Live')
+    def open_stream():
+        url=selected_stream_url(follower)
+        if url and not QDesktopServices.openUrl(QUrl(url)):
+            QMessageBox.information(d,'Watch Live','Open this stream in your browser:\n'+url)
+    watch.clicked.connect(open_stream)
+    source_row.addWidget(watch)
+    root.insertLayout(3,source_row)
     reveal=QPushButton("Reveal");reveal.clicked.connect(lambda:action(e.live_games.reveal));row.addWidget(reveal)
     next_round=QPushButton("Next round");next_round.clicked.connect(advance);row.addWidget(next_round)
     end=QPushButton("End event");end.clicked.connect(lambda:action(e.live_games.end));row.addWidget(end)
@@ -148,6 +157,9 @@ def show_live_games(parent):
                 bar.setValue(round(bars[i]*1000))
         host.setEnabled(not data["active"]);send.setEnabled(e.tx_enabled and not e.observer_mode and not data["active"])
         remote=follower.current() if follower else None
+        stream_url=selected_stream_url(follower)
+        watch.setEnabled(bool(stream_url))
+        watch.setToolTip(stream_url or "Selected host has not advertised a stream link")
         join.setVisible(follower.connected)
         join.setEnabled(bool(remote and remote.get('active') and send.isEnabled()))
         reveal.setEnabled(bool(data["active"] and r and not r["revealed"]));end.setEnabled(data["active"]);next_round.setEnabled(bool(data["active"] and data["mode"]=="manual" and r and r["revealed"]))
