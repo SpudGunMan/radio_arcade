@@ -22,6 +22,11 @@ def valid_mode(name):
     return name
 
 
+def default_modes():
+    """Bundled HF map from Data2G v1 MODES (65ef62d0); no modem required."""
+    return parse_modes(Path(__file__).with_name("data") / "gear_mode_map.json")
+
+
 def parse_modes(data):
     """Validate a Submode Map, drop ACK and unavailable threshold entries."""
     if isinstance(data,(str,bytes,Path)):
@@ -30,6 +35,16 @@ def parse_modes(data):
             raise ValueError('Submode Map too large')
         data=json.loads(source.read_text(encoding='utf-8'))
     if not isinstance(data,dict):raise ValueError('Submode Map must be a JSON object')
+    if isinstance(data.get("channels"), list) and isinstance(data.get("modes"), dict):
+        channels = data["channels"]
+        if not any(key in PATHS for key in channels):
+            raise ValueError("This threshold file is not an HF mode map (FM channels are unsupported)")
+        if not all(isinstance(key, str) for key in channels) or len(set(channels)) != len(channels):
+            raise ValueError("Invalid threshold channel list")
+        metadata = default_modes()
+        data = {name: {**metadata[name], "th": dict(zip(channels, values))}
+                for name, values in data["modes"].items()
+                if name in metadata and isinstance(values, list) and len(values) == len(channels)}
     modes={}
     for name,facts in data.items():
         if not isinstance(name,str) or not isinstance(facts,dict) or 'ack-' in name:continue

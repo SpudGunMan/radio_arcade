@@ -25,4 +25,4 @@ include = ["radio_arcade*"]
 
 [tool.setuptools.package-data]
 "radio_arcade.games" = ["data/*.txt", "data/*.geojson"]
-radio_arcade = ["web_assets/*.html", "web_assets/*.js", "web_assets/*.css", "web_assets/*.png"]
+radio_arcade = ["data/gear_mode_map.json", "web_assets/*.html", "web_assets/*.js", "web_assets/*.css", "web_assets/*.png"]

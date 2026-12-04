@@ -5712,13 +5712,14 @@ class ArcadeWindow(QMainWindow):
         if self._embedded_engine is not None or self.settings.transport!='broadcast':
             return
         from .gearshift_ui import GearshiftDialog
-        from .gearbox import parse_modes
+        from .gearbox import parse_modes, default_modes
         from pathlib import Path
         dialog=getattr(self,'_gearshift_dialog',None)
         if dialog is not None and dialog.isVisible():
             dialog.raise_();dialog.activateWindow();return
         path=self._ui_settings.value('gearshift/thresholdFile','') or ''
-        modes={}
+        try: modes=default_modes()
+        except (OSError,ValueError): modes={}
         if path:
             try:modes=parse_modes(path)
             except (OSError,ValueError):pass

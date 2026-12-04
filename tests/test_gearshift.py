@@ -111,8 +111,21 @@ def test_standalone_gear_button_opens_qt_shifter_without_traffic(tmp_path,monkey
             assert isinstance(dialog,GearshiftDialog) and dialog.isVisible()
             assert 'n10-fsk-r1/3' in dialog.status.text()
             assert window.engine is None  # UI only, no RF or network
-            assert not dialog.modes
+            assert dialog.modes
             dialog.manual.setText('n4-qpsk-r1/3')
             assert dialog.apply.isEnabled()
         finally:
             window._gearshift_dialog.close();window.close();app.processEvents()
+
+
+def test_raw_data2g_threshold_import():
+    from radio_arcade.gearbox import default_modes
+    bundled=default_modes()
+    name=next(iter(bundled))
+    raw={"channels":["mpg","awgn","mpp","mpd"],"modes":{name:[-2,-5,99,3],"unknown":[1,2,3,4]}}
+    result=parse_modes(raw)
+    assert result[name]["th"]=={"awgn":-5,"mpg":-2,"mpd":3}
+    assert result[name]["bps"]==bundled[name]["bps"]
+    assert "unknown" not in result
+    with pytest.raises(ValueError,match="not an HF"):
+        parse_modes({"channels":["static","flutter","mobile"],"modes":{name:[1,2,3]}})
