@@ -438,6 +438,10 @@ class NativeArcadeTabs:
         self.library_page = 0
         self.panels = {}
         self._gossip_tick_timer = None
+        from .live_presentation import VoteMotion, AchievementFeed
+        self._live_motion = VoteMotion()
+        self._live_feed = AchievementFeed()
+        self._live_timer = None
         self.selected_move_revisions = {}
         self.dots_selected = {}
         # Unread chat is keyed by session, so it survives closing/reopening a
@@ -760,6 +764,9 @@ class NativeArcadeTabs:
 
     def _forget(self, tab, *, clear_unread=False):
         self.opened.discard(tab)
+        if tab == "arcade:live" and self._live_timer is not None:
+            self._live_timer.cancel()
+            self._live_timer = None
         if clear_unread and tab.startswith("game:"):
             self.unread_chat.pop(tab[5:], None)
         self.sent.pop(tab, None)
@@ -799,7 +806,20 @@ class NativeArcadeTabs:
             return self._error("Close another Arcade tab first")
         self._layout("arcade:live", self._live_layout(), focus=True)
         self.plugin.refresh("arcade:live")
+        self._schedule_live()
         return True
+
+    def _schedule_live(self):
+        if self._live_timer is None and "arcade:live" in self.opened and self.available():
+            e=self._engine()
+            if e and e.live_games.snapshot()["active"]:
+                self._live_timer=self.plugin.after(.12 if self._live_motion.animating() or self._live_feed.current else 1.0,self._live_tick)
+
+    def _live_tick(self):
+        self._live_timer=None
+        if "arcade:live" not in self.opened or not self.available():return
+        self.plugin.refresh("arcade:live")
+        self._schedule_live()
 
     def _live_layout(self):
         engine=self._engine()
@@ -861,40 +881,60 @@ class NativeArcadeTabs:
 
     def _paint_live(self,canvas):
         import textwrap
+        from .live_presentation import countdown
         e=self._engine()
         data=e.live_games.snapshot() if e else {"round":None,"active":False}
         r=data["round"]
         w=canvas.width
+        self._live_motion.update(data)
+        notice=self._live_feed.update(data)
         canvas.font(24,bold=True);canvas.text_colour(ARCADE["mint"]);canvas.text(24,16,"RADIO ARCADE LIVE")
         canvas.font(13);canvas.text_colour(ARCADE["muted"]);canvas.text(24,52,((r["title"] if r else "HOST RECEIVES ONLY")+" · "+str(data.get("mode") or "ready")+((" · "+data["band"]) if data.get("band") else "")).upper())
         if not r:
             canvas.font(17);canvas.text_colour(ARCADE["text"]);canvas.text(24,105,"Host a game or submit an answer to a live stream.")
             return
-        canvas.font(17,bold=True);canvas.text_colour(ARCADE["amber"])
-        canvas.text(24,88,"ROUND "+r["code"]+"  ·  "+("REVEALED" if r["revealed"] else "ACCEPTING ANSWERS"))
-        y=128
+        label,timer=countdown(data)
+        canvas.pen(ARCADE["line"],1);canvas.brush(ARCADE["raised"]);canvas.rect(24,78,max(1,w-48),77,8)
+        canvas.font(12,bold=True);canvas.text_colour(ARCADE["muted"]);canvas.text(36,87,label)
+        canvas.font(32,bold=True);canvas.text_colour(ARCADE["amber"]);canvas.text(36,107,timer)
+        canvas.font(13,bold=True);canvas.text_colour(ARCADE["text"]);canvas.text(w-36,120,r["code"],anchor="ne")
+        y=169
+        if notice:
+            canvas.pen(ARCADE["mint"],1+round(3*self._live_feed.emphasis()));canvas.brush("#145345");canvas.rect(24,y,max(1,w-48),48,7)
+            canvas.font(16,bold=True);canvas.text_colour(ARCADE["mint"]);canvas.text(36,y+5,notice["callsign"]+" · "+notice["title"].upper())
+            canvas.font(12);canvas.text_colour(ARCADE["text"]);canvas.text(36,y+27,notice["detail"][:max(10,(w-64)//7)])
+            y+=58
         canvas.font(20,bold=True);canvas.text_colour(ARCADE["text"])
         for line in textwrap.wrap(r["question"],width=max(14,(w-48)//12)):
-            canvas.text(24,y,line);y+=29
-        y+=12
+            canvas.text(24,y,line);y+=27
+        y+=8
+        ballot=data.get("ballot")
+        bars=self._live_motion.values()
         for i,choice in enumerate(r["choices"]):
             correct=r["revealed"] and i in r.get("winners",[])
-            if r["revealed"]:choice += "  ·  "+str(r["counts"][i])+(" votes" if r["voting"] else " answers")
-            lines=textwrap.wrap(choice,width=max(12,(w-100)//9)) or [""]
-            height=max(42,len(lines)*22+14)
-            canvas.pen(ARCADE["mint"] if correct else ARCADE["line"],1)
+            lead=bool(ballot and i in ballot["leaders"] and not r["revealed"])
+            pulse=bool(ballot and self._live_motion.pulse(i))
+            label=choice
+            if ballot:
+                label+=f" · {ballot['counts'][i]} votes"+(" · LEADING" if lead else "")+(" · NEW VOTE" if pulse else "")
+            elif r["revealed"]:label+=" · "+str(r["counts"][i])+" answers"
+            lines=textwrap.wrap(label,width=max(12,(w-100)//9)) or [""]
+            height=max(38,len(lines)*20+12)+(9 if ballot else 0)
+            canvas.pen(ARCADE["mint"] if correct or lead or pulse else ARCADE["line"],2 if pulse else 1)
             canvas.brush("#145345" if correct else ARCADE["raised"])
-            canvas.rect(24,y,max(1,w-48),height)
-            canvas.font(17,bold=True);canvas.text_colour(ARCADE["mint"] if correct else ARCADE["text"])
-            canvas.text(36,y+8,chr(65+i)+(" ✓" if correct else ""))
-            canvas.font(15)
-            for j,line in enumerate(lines):canvas.text(88,y+8+j*22,line)
-            y+=height+8
-        canvas.font(14);canvas.text_colour(ARCADE["muted"])
-        canvas.text(24,y+10,str(len(r["entries"]))+" stations submitted · "+(("Vote decided" if r["voting"] else "100 points per winning answer") if r["revealed"] else "Choices hidden until reveal"))
-        if not r["revealed"]:
-            import datetime
-            canvas.text(24,y+35,"Closes "+datetime.datetime.fromtimestamp(r["deadline"],datetime.timezone.utc).strftime("%H:%M UTC")+" · receiver rotation continues")
+            canvas.rect(24,y,max(1,w-48),height,5)
+            canvas.font(16,bold=True);canvas.text_colour(ARCADE["mint"] if correct or lead else ARCADE["text"])
+            canvas.text(36,y+5,chr(65+i)+(" ✓" if correct else ""))
+            canvas.font(14)
+            for j,line in enumerate(lines):canvas.text(70,y+5+j*20,line)
+            if ballot and i<len(bars):
+                canvas.pen(ARCADE["line"],1);canvas.brush(ARCADE["bg"]);canvas.rect(36,y+height-9,max(1,w-72),5)
+                if bars[i]>0:
+                    canvas.pen(ARCADE["mint"] if lead or correct else ARCADE["amber"],1);canvas.brush(ARCADE["mint"] if lead or correct else ARCADE["amber"])
+                    canvas.rect(36,y+height-9,max(1,(w-72)*bars[i]),5)
+            y+=height+6
+        canvas.font(13);canvas.text_colour(ARCADE["muted"])
+        canvas.text(24,y+4,str(len(r["entries"]))+" stations submitted · "+("Vote decided" if ballot and r["revealed"] else "Live vote totals" if ballot else "Results revealed" if r["revealed"] else "Answers hidden until reveal"))
 
     def show_game(self, sid, focus=True):
         if not self.available():
@@ -1012,6 +1052,7 @@ class NativeArcadeTabs:
         if "arcade:live" in self.opened:
             self._layout("arcade:live", self._live_layout())
             self.plugin.refresh("arcade:live")
+            self._schedule_live()
         if name == "chat_message" and sid:
             message = (data or {}).get("message", {})
             sender = message.get("sender") if isinstance(message, dict) else None

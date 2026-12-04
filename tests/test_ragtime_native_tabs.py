@@ -102,6 +102,31 @@ class NativeTabTests(unittest.TestCase):
         self.pb.stop()
         pump(self.a, self.b)
 
+    def test_live_vote_canvas_counts_and_countdown(self):
+        from radio_arcade.live_games import submission
+        live = self.aa.engine.live_games
+        now = [1000.]
+        live.clock = lambda: now[0]
+        live.start(1,mode="party",vote_minutes=1,reveal_seconds=2)
+        self.aa.tabs.show_live_games()
+        pump(self.a,self.b)
+        # Canvas uses wall time for the presentation clock; label is stable.
+        ops = self.a.paint("arcade:live",width=700,height=600)
+        self.assertTrue(any("ANSWERS CLOSE" in op for op in ops))
+        live.reveal()
+        now[0]+=2
+        live.tick()
+        self.aa.tabs.changed()
+        pump(self.a,self.b)
+        live.receive(submission("K7ABC",live.snapshot()["round"]["code"],"B"))
+        self.aa.tabs.changed()
+        pump(self.a,self.b)
+        ops=self.a.paint("arcade:live",width=700,height=600)
+        words=" ".join(str(op[3]) for op in ops if op[0]=="text")
+        self.assertIn("VOTE CLOSES",words)
+        self.assertIn("1 votes",words)
+        self.assertIn("LEADING",words)
+
     def _invite(self, game="tic-tac-toe", *, poker_hands="1"):
         self.a.control("arcade", "actions", "new")
         pump(self.a, self.b)

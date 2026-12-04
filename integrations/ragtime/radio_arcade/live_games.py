@@ -93,6 +93,14 @@ class LiveGames:
                 CREATE TABLE IF NOT EXISTS live_rounds(code INTEGER PRIMARY KEY, event TEXT, question INTEGER, choices TEXT, correct INTEGER, deadline REAL, revealed REAL);
                 CREATE TABLE IF NOT EXISTS live_entries(code INTEGER, callsign TEXT, answer INTEGER, received REAL, PRIMARY KEY(code,callsign));
             """)
+            self.db.executescript("""
+                CREATE TABLE IF NOT EXISTS live_receptions(
+                    code INTEGER, callsign TEXT, receiver TEXT, band TEXT, received REAL,
+                    PRIMARY KEY(code,callsign,receiver,band));
+                CREATE TABLE IF NOT EXISTS live_achievements(
+                    id INTEGER PRIMARY KEY, event TEXT, code INTEGER, callsign TEXT,
+                    title TEXT, detail TEXT, created REAL);
+            """)
             self._migrate("live_events", {
                 "mode": "TEXT NOT NULL DEFAULT 'fixed'",
                 "game_key": "TEXT NOT NULL DEFAULT 'trivia'",
@@ -258,7 +266,7 @@ class LiveGames:
                 self._new_round(e,e["game_key"])
             return True
 
-    def receive(self,p):
+    def receive(self,p, *, receiver=None, band=None):
         if (p.kind!=Kind.LIVE_SUBMISSION or p.game!=TRIVIA or p.destination!="*" or p.sequence or p.revision or p.flags
                 or len(p.payload)!=1 or p.payload[0]>3 or not re.fullmatch(r"[A-Z0-9/-]{1,15}",p.source)):
             return False
@@ -267,7 +275,38 @@ class LiveGames:
             if (not e or e["ended"] is not None or not r or r["code"]!=p.session or r["revealed"] is not None
                     or self.clock()>=r["deadline"] or p.payload[0]>=len(json.loads(r["choices"]))):
                 return False
-            return self.db.execute("INSERT OR IGNORE INTO live_entries VALUES(?,?,?,?)",(p.session,p.source,p.payload[0],self.clock())).rowcount==1
+            now = self.clock()
+            inserted = self.db.execute("INSERT OR IGNORE INTO live_entries VALUES(?,?,?,?)",(p.session,p.source,p.payload[0],now)).rowcount==1
+            # Only the receiving host may supply provenance. A repeated,
+            # identical answer can add coverage, never another answer/vote.
+            stored = self.db.execute("SELECT answer FROM live_entries WHERE code=? AND callsign=?", (p.session,p.source)).fetchone()
+            if not stored or stored[0] != p.payload[0]:
+                return inserted
+            if r["game_key"] not in GAMES:
+                return inserted
+            if inserted:
+                self._achievement(e,r,p.source,"Answer received","New submission",now)
+            receiver = str(receiver or "").strip()[:100]
+            band = str(band or "").strip()[:30]
+            if not receiver:
+                return inserted
+            before = self.db.execute("""SELECT DISTINCT x.receiver,x.band FROM live_receptions x
+                JOIN live_rounds r ON x.code=r.code WHERE r.event=? AND x.callsign=?""", (e["id"],p.source)).fetchall()
+            round_receivers = {x[0] for x in self.db.execute("SELECT DISTINCT receiver FROM live_receptions WHERE code=? AND callsign=?", (p.session,p.source))}
+            added = self.db.execute("INSERT OR IGNORE INTO live_receptions VALUES(?,?,?,?,?)", (p.session,p.source,receiver,band,now)).rowcount
+            if not added:
+                return inserted
+            if receiver not in {x[0] for x in before}:
+                self._achievement(e,r,p.source,"New SDR",receiver,now)
+            if band and band not in {x[1] for x in before}:
+                self._achievement(e,r,p.source,"New band",band,now)
+            if round_receivers and receiver not in round_receivers:
+                self._achievement(e,r,p.source,f"SDR #{len(round_receivers)+1} this round",receiver,now)
+            return True
+
+    def _achievement(self,e,r,call,title,detail,now):
+        self.db.execute("INSERT INTO live_achievements(event,code,callsign,title,detail,created) VALUES(?,?,?,?,?,?)",
+                        (e["id"],r["code"],call,title,detail,now))
 
     def _scores(self,event=None):
         sql = """SELECT a.callsign,a.answer,r.correct,r.winners FROM live_entries a
@@ -289,7 +328,10 @@ class LiveGames:
             result = dict(active=bool(e and e["ended"] is None),round=None,
                           all_time=self._scores(),game=self._scores(e["id"]) if e else [],
                           mode=e["mode"] if e else None,band=e["band"] if e else None,
-                          bands=json.loads(e["bands"]) if e else [],ends_at=e["ends_at"] if e else None)
+                          bands=json.loads(e["bands"]) if e else [],ends_at=e["ends_at"] if e else None,
+                          achievements=[dict(x) for x in self.db.execute(
+                            "SELECT id,callsign,title,detail,created FROM live_achievements WHERE event=? ORDER BY id DESC LIMIT 20",
+                            (e["id"],))][::-1] if e else [])
             if r:
                 revealed = r["revealed"] is not None
                 key = r["game_key"]
@@ -297,6 +339,19 @@ class LiveGames:
                 winners = self._winners(r) if revealed else []
                 entries = [dict(callsign=x["callsign"],**({"correct":x["answer"] in winners} if revealed and not voting else {}))
                            for x in self.db.execute("SELECT * FROM live_entries WHERE code=? ORDER BY received,callsign",(r["code"],))]
+                phase = "ended" if not result["active"] else "voting" if voting and not revealed else "accepting" if not revealed else "manual" if e["mode"]=="manual" else "reveal"
+                transition = None
+                if phase in ("voting","accepting"):
+                    transition = r["deadline"]
+                elif phase == "reveal":
+                    transition = r["revealed"] + e["reveal_seconds"]
+                if result["active"] and e["ends_at"] is not None:
+                    transition = min(transition,e["ends_at"]) if transition is not None else e["ends_at"]
+                result.update(phase=phase,transition_at=transition)
+                if voting:
+                    counts = self._counts(r)
+                    result["ballot"] = dict(counts=counts,total=sum(counts),
+                        leaders=[i for i,n in enumerate(counts) if n==max(counts) and n>0])
                 result["round"] = dict(code=f'{r["code"]:08X}',question=r["prompt"] or QUESTIONS[r["question"]][0],
                     choices=json.loads(r["choices"]),deadline=r["deadline"],revealed=revealed,entries=entries,
                     game_key=key,title=GAMES[key][0] if key in GAMES else "Intermission",voting=voting,

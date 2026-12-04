@@ -1,0 +1,77 @@
+"""Shared display-only clock and vote animation; never advances the game."""
+import math
+import time
+
+def countdown(data, now=None):
+    now = time.time() if now is None else now
+    phase = data.get("phase")
+    deadline = data.get("transition_at")
+    label = {"voting":"VOTE CLOSES", "accepting":"ANSWERS CLOSE",
+             "reveal":"NEXT STAGE", "manual":"NET CONTROLLER", "ended":"EVENT COMPLETE"}.get(phase,"READY")
+    if deadline is None:
+        return label, "WAITING" if phase == "manual" else "—"
+    seconds = max(0,math.ceil(deadline-now))
+    if data.get("ends_at") == deadline:
+        label = "EVENT ENDS"
+    return label, f"{seconds//3600:02d}:{seconds//60%60:02d}:{seconds%60:02d}" if seconds>=3600 else f"{seconds//60:02d}:{seconds%60:02d}"
+
+class VoteMotion:
+    """Interpolate bars and highlight additions, including equal-share votes."""
+    def __init__(self,clock=time.monotonic):
+        self.clock=clock
+        self.code=None
+        self.counts=[]
+        self.start=[]
+        self.target=[]
+        self.changed=set()
+        self.at=0
+    def update(self,data):
+        code=(data.get("round") or {}).get("code")
+        counts=(data.get("ballot") or {}).get("counts",[])
+        total=sum(counts)
+        target=[n/total if total else 0 for n in counts]
+        if code!=self.code:
+            self.code=code
+            self.counts=list(counts)
+            self.start=self.target=target
+            self.changed=set()
+        elif counts!=self.counts:
+            self.start=self.values()
+            self.target=target
+            self.changed={i for i,n in enumerate(counts) if n>self.counts[i]}
+            self.counts=list(counts)
+            self.at=self.clock()
+    def values(self):
+        t=min(1,max(0,(self.clock()-self.at)/.65))
+        t=1-(1-t)**3
+        return [a+(b-a)*t for a,b in zip(self.start,self.target)]
+    def pulse(self,i):
+        return i in self.changed and self.clock()-self.at<1.5
+    def animating(self):
+        return bool(self.changed) and self.clock()-self.at<1.5
+
+class AchievementFeed:
+    """Queue new event notices; suppress replay of historical notices on open."""
+    def __init__(self,clock=time.monotonic):
+        self.clock=clock
+        self.last=None
+        self.queue=[]
+        self.current=None
+        self.until=0
+    def update(self,data):
+        events=data.get("achievements",[])
+        if self.last is None:
+            self.last=max((x["id"] for x in events),default=0)
+        else:
+            new=[x for x in events if x["id"]>self.last]
+            if new:
+                self.last=max(x["id"] for x in new)
+                self.queue.extend(new)
+                self.queue=self.queue[-20:]
+        if self.clock()>=self.until:
+            self.current=self.queue.pop(0) if self.queue else None
+            self.until=self.clock()+3 if self.current else 0
+        return self.current
+    def emphasis(self):
+        # Short entrance emphasis followed by a steady, readable notice.
+        return max(0,min(1,(self.until-self.clock()-2.55)/.45)) if self.current else 0

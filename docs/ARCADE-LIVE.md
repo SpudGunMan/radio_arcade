@@ -26,8 +26,9 @@ GAMES maps stable game keys to a title, round generator and winner evaluator.
 Trivia shuffles four options; Minority Rules rewards the least popular
 nonempty choice(s) unless all occupied choices tie or only one is occupied.
 Correct/winning submissions earn 100 points. The event and all-time tables
-combine points from all games. Answers, counts and winners are not published
-until reveal. Existing trivia data is migrated in place.
+combine points from all games. Game answers, counts and winners are not published until reveal.
+Intermission ballots publish aggregate vote counts and current leaders live;
+individual ballot selections remain private in the UI. Existing trivia data is migrated in place.
 
 ## Remaining integration
 
@@ -35,10 +36,14 @@ until reveal. Existing trivia data is migrated in place.
   Receiver availability, actual frequency changes and receiver-rotation
   coverage must be connected to the stream controller.
 - Receiver provenance must come from the trusted receiving side, not from the
-  player's answer packet. Add capped diversity bonuses only after this exists.
-- The current host canvas and desktop view show mode, band, round code, choices,
-  revealed counts and scoreboards. A dedicated full-screen broadcast layout,
-  animated reveals, leaderboard transitions and receiver map remain planned.
+  player's answer packet. The host now records deduplicated receptions and
+  emits New SDR, New band, and additional SDR this round achievements when
+  the local ingress supplies receiver_context with id and band. The stream
+  rotator must still supply that context; diversity points are not awarded yet.
+- Both host interfaces show a large phase countdown, animated ballot bars,
+  current leaders, new-vote emphasis and queued achievement notices. A dedicated
+  full-screen broadcast layout, dramatic reveals, leaderboard transitions,
+  SDR-switch countdown and receiver map remain planned.
 - Separate game and band ballots deliberately keep old A–D clients working.
   Longer free-text or numerical answers need a separately versioned extension.
 

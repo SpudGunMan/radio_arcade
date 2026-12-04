@@ -17,6 +17,20 @@ def show_live_games(parent):
     heading=QLabel("RADIO ARCADE LIVE")
     heading.setStyleSheet("font-size:20px;font-weight:bold;color:#00cfa7")
     root.addWidget(heading)
+    from .live_presentation import countdown, VoteMotion, AchievementFeed
+    motion=VoteMotion()
+    feed=AchievementFeed()
+    clock_label=QLabel();clock_label.setStyleSheet("font-size:38px;font-weight:900;color:#ffcb66")
+    root.addWidget(clock_label)
+    notice_label=QLabel();notice_label.setStyleSheet("font-size:20px;font-weight:bold;color:#36c99a;background:#145345;padding:10px")
+    notice_label.hide();root.addWidget(notice_label)
+    from PySide6.QtWidgets import QProgressBar
+    votes=[]
+    for i in range(4):
+        label=QLabel();label.setStyleSheet("font-size:16px;font-weight:bold")
+        bar=QProgressBar();bar.setRange(0,1000);bar.setTextVisible(False);bar.setFixedHeight(14)
+        root.addWidget(label);root.addWidget(bar);votes.append((label,bar))
+        label.hide();bar.hide()
     view=QTextBrowser();root.addWidget(view)
     def action(fn):
         try:fn()
@@ -57,6 +71,24 @@ def show_live_games(parent):
     def refresh():
         if parent.engine is not e:d.close();return
         data=e.live_games.snapshot();r=data["round"]
+        label,value=countdown(data);clock_label.setText(label+"  "+value)
+        motion.update(data)
+        notice=feed.update(data)
+        notice_label.setVisible(bool(notice))
+        if notice:
+            notice_label.setText(notice["callsign"]+" · "+notice["title"].upper()+" — "+notice["detail"])
+            notice_label.setStyleSheet(f"font-size:20px;font-weight:bold;color:#36c99a;background:#145345;padding:8px;border:{1+round(3*feed.emphasis())}px solid #36c99a;border-radius:6px")
+        ballot=data.get("ballot");bars=motion.values()
+        for i,(label_widget,bar) in enumerate(votes):
+            visible=bool(ballot and i<len(ballot["counts"]))
+            label_widget.setVisible(visible);bar.setVisible(visible)
+            if visible:
+                lead=i in ballot["leaders"] and not r["revealed"]
+                winner=r["revealed"] and i in r.get("winners",[])
+                label_widget.setText(chr(65+i)+". "+r["choices"][i]+f"   {ballot['counts'][i]} votes"+("  · LEADING" if lead else "")+("  · NEW VOTE" if motion.pulse(i) else ""))
+                label_widget.setStyleSheet("font-size:16px;font-weight:bold;color:"+("#36c99a" if lead or winner else "#ffcb66" if motion.pulse(i) else "palette(text)"))
+                bar.setStyleSheet("QProgressBar{background:#172a38;border:1px solid #456074;border-radius:5px;}QProgressBar::chunk{background:"+("#36c99a" if lead or winner else "#ffcb66")+";border-radius:4px;}")
+                bar.setValue(round(bars[i]*1000))
         host.setEnabled(not data["active"]);send.setEnabled(e.tx_enabled and not e.observer_mode and not data["active"])
         reveal.setEnabled(bool(data["active"] and r and not r["revealed"]));end.setEnabled(data["active"]);next_round.setEnabled(bool(data["active"] and data["mode"]=="manual" and r and r["revealed"]))
         out=["<p>Host receives only. Players transmit one answer or vote. No RF acknowledgment.</p>", "<h3>"+escape(data["mode"] or "Ready")+" · "+escape(data["band"] or "Any band")+"</h3>"]
@@ -65,7 +97,7 @@ def show_live_games(parent):
             seconds=max(0,int(r["deadline"]-time.time()))
             out.append(f'<h2>Round {r["code"]} · '+("REVEALED" if r["revealed"] else f"{seconds//60:02d}:{seconds%60:02d} remaining")+'</h2>')
             out.append("<h2>"+escape(r["question"])+"</h2>")
-            for i,c in enumerate(r["choices"]):
+            for i,c in enumerate(r["choices"] if not ballot else []):
                 correct=r["revealed"] and i in r.get("winners",[])
                 if r["revealed"]:c += " · "+str(r["counts"][i])+(" votes" if r["voting"] else " answers")
                 out.append(f'<p style="font-size:17px;color:{"#36c99a" if correct else "inherit"}">{chr(65+i)}. {escape(c)}{" ✓" if correct else ""}</p>')
@@ -78,5 +110,6 @@ def show_live_games(parent):
         html="".join(out)
         if getattr(d,"_last_html",None)!=html:
             scroll=view.verticalScrollBar().value();view.setHtml(html);view.verticalScrollBar().setValue(scroll);d._last_html=html
+        timer.setInterval(100 if motion.animating() or notice else 1000)
     timer=QTimer(d);timer.timeout.connect(refresh);timer.start(1000)
     d.finished.connect(lambda _:timer.stop());refresh();d.show()

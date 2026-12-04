@@ -1738,7 +1738,10 @@ class ArcadeService:
             if packet.source != self.callsign:
                 self._last_rx_activity = time.monotonic()
             if packet.kind == Kind.LIVE_SUBMISSION:
-                if self.live_games.receive(packet): self._emit("live_games_updated")
+                # Receiver metadata is local ingress context, never player-supplied payload.
+                provenance = (ref or {}).get("receiver_context") or {}
+                if self.live_games.receive(packet,receiver=provenance.get("id"),band=provenance.get("band")):
+                    self._emit("live_games_updated")
                 return  # Never enter the normal game ACK / invite path.
             if self._score_witness is not None:
                 self._score_witness.receive(packet)  # observe public packets only; no RF side effects
