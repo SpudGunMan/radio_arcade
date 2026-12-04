@@ -35,11 +35,13 @@ def public_cue(snapshot):
          'title':str(round_data.get('title') or '')[:100],
          'prompt':str(round_data.get('question') or '')[:300],
          'round_code':str(round_data.get('code') or ''),
-         'deadline':round_data.get('deadline'),
+         'extended_code':round_data.get('extended_code'),
+         'deadline':snapshot.get('transition_at') or round_data.get('deadline'),
+         'phase':snapshot.get('phase'),
          'band':snapshot.get('band'),
          'options':options, 'choice_keys':'ABCD'[:len(options)],
          'state':'revealed' if revealed else 'open',
-         'instruction':'Open Radio Arcade → Live Games, enter the four-hex game code, choose A–D',
+         'instruction':'Enter the 4-hex code or optional 8-hex extended code in Arcade Live',
          'client_action':'open_tab'}
     if round_data.get('dx'):
         cue['dx'] = round_data['dx']

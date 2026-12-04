@@ -1,0 +1,90 @@
+"""Responsive read-only Arcade Live companion landing page (no RF controls)."""
+from __future__ import annotations
+from html import escape
+from urllib.parse import urlsplit
+
+
+def stream_href(value):
+    """Optional operator-configured stream URL; never allow active schemes."""
+    if not value:return None
+    try:
+        parsed=urlsplit(value.strip())
+        if (parsed.scheme not in ('http','https') or not parsed.hostname
+            or parsed.username or parsed.password or any(c in value for c in '\r\n\t')):
+            return None
+    except ValueError:return None
+    return value.strip()
+
+
+def landing_html(stream_url='', stream_label='Watch Live Stream'):
+    url=stream_href(stream_url)
+    if url:
+        text=escape(str(stream_label or 'Watch Live Stream')[:60])
+        link=(f'<a class="watch" href="{escape(url,quote=True)}" target="_blank" '
+              f'rel="noopener noreferrer"><span class="play">▶</span>{text}<span class="east">↗</span></a>')
+    else:
+        link='<span class="watch off">Stream link not configured</span>'
+    return _PAGE.replace('<!--WATCH-->',link)
+
+
+_PAGE='''<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Radio Arcade Live · On-Air Game Show</title>
+<meta name="description" content="Follow the live amateur radio game show. View the current question, public results and SDR rotation. Play over radio."/>
+<meta name="referrer" content="no-referrer"/>
+<style>
+:root{color-scheme:dark;--bg:#071321;--paper:#10283a;--line:#31536c;--txt:#eef9fd;--dim:#91b4ca;--mint:#49e4b2;--gold:#ffcf78;--blue:#5cbfff;--pink:#ff81ad}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse 100% 55% at 65% 0%,#17425a66,transparent 85%),radial-gradient(ellipse 80% 80% at 0% 110%,#0b61594d,transparent 75%),var(--bg);color:var(--txt);font-family:system-ui,-apple-system,'Segoe UI',sans-serif;min-height:100vh}
+body:before{content:"";position:fixed;inset:0;pointer-events:none;background-image:linear-gradient(#8ad0ed06 1px,transparent 1px),linear-gradient(90deg,#8ad0ed06 1px,transparent 1px);background-size:80px 80px;z-index:-1}
+.wrap{max-width:1240px;padding:27px 24px 70px;margin:0 auto}.header,.brand,.statusline,.topline,.session,.meta,.selection,.numbers,.bottom{display:flex;align-items:center;justify-content:space-between;gap:14px}.header{margin-bottom:22px}.brand{justify-content:flex-start;gap:14px}.brand-icon{border:1px solid #50dcba83;background:#124c56;border-radius:17px;width:60px;height:60px;display:grid;place-items:center;color:var(--mint);font-size:31px;box-shadow:0 0 38px #31d1b921}.brand h1{font-size:27px;line-height:1;letter-spacing:.05em;margin:0;font-weight:900}.brand p{font-size:11px;letter-spacing:.24em;color:var(--dim);font-weight:800;margin:9px 0 0}.livepill{font-size:13px;font-weight:850;letter-spacing:.1em;background:#1a4a46;color:var(--mint);border:1px solid #3c8e79;border-radius:50px;padding:10px 16px}.livepill::before{content:"";display:inline-block;width:8px;height:8px;background:var(--mint);border-radius:50%;margin-right:9px;box-shadow:0 0 15px var(--mint)}
+.hero{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(300px,.6fr);gap:20px}.card{background:linear-gradient(145deg,#162f43ef,#0e2235f2);border:1px solid #375976a8;box-shadow:0 13px 38px #0008,inset 0 1px 0 #ffffff12;border-radius:24px;padding:25px;overflow:hidden}.overline{font-size:11px;letter-spacing:.18em;font-weight:900;color:var(--mint);text-transform:uppercase;margin:0 0 12px}.topline{align-items:start;gap:16px}.tag{color:var(--gold);font-size:12px;font-weight:850;text-transform:uppercase;border:1px solid #725c40;background:#4b3b282d;padding:7px 10px;border-radius:9px;white-space:nowrap}.prompt{font-size:clamp(24px,3vw,38px);font-weight:850;line-height:1.19;letter-spacing:-.025em;margin:12px 0 25px;overflow-wrap:anywhere}.choices{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}.choice{display:flex;align-items:center;gap:13px;min-height:69px;background:#0d2234;border:1px solid #31516a;border-radius:13px;padding:12px 14px;font-size:15px;font-weight:650;overflow-wrap:anywhere}.choice b{flex:none;background:var(--mint);color:#071b27;border-radius:9px;display:grid;place-items:center;width:36px;height:36px}.choice:nth-child(2) b{background:var(--blue)}.choice:nth-child(3) b{background:var(--gold)}.choice:nth-child(4) b{background:var(--pink)}.choice.winner{border-color:var(--mint);background:#16433e}.choice.winner:after{content:'✓';color:var(--mint);margin-left:auto}.footerline{border-top:1px solid #38566a;margin-top:24px;padding-top:18px;color:var(--dim);font-size:13px}.callout{font-size:12px;color:var(--dim);margin-top:12px}
+.digit{font-size:clamp(40px,5vw,65px);font-weight:950;letter-spacing:.045em;line-height:1.18}.codes{color:var(--dim);font-size:13px;margin:6px 0 17px;overflow-wrap:anywhere}.codeblock{padding:17px;border:1px solid #537086a5;border-radius:16px;background:#0b1c2d}.time{color:var(--gold);font-weight:900;font-size:clamp(30px,3vw,47px);font-variant-numeric:tabular-nums;letter-spacing:.015em}.micro{color:var(--dim);font-size:12px;font-weight:850;letter-spacing:.14em;text-transform:uppercase}.watch{display:flex;align-items:center;justify-content:center;gap:12px;text-decoration:none;background:var(--mint);color:#05201d;font-weight:900;border-radius:14px;padding:16px;margin-top:19px;box-shadow:0 8px 30px #32d2a82e;transition:filter .15s,transform .15s}.watch:hover{filter:brightness(1.08);transform:translateY(-2px)}.watch .play{font-size:17px}.watch .east{margin-left:auto}.watch.off{background:#25394b;box-shadow:none;color:#9db3c2}
+.lower{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:20px}.small-title{font-size:17px;font-weight:850;margin:0 0 15px}.detail{font-size:15px;color:#d3eaf6;margin:4px 0}.minor{color:var(--dim);font-size:12px}.answer{color:var(--gold);font-size:20px;font-weight:800;line-height:1.4;overflow-wrap:anywhere}.lastprompt{color:var(--dim);margin-top:10px;font-size:14px}.scoreline{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid #39546b63;font-variant-numeric:tabular-nums}.scoreline:first-child{color:var(--gold)}.statusline{color:var(--dim);font-size:13px;margin:0 0 12px}.bottom{font-size:12px;color:var(--dim);margin-top:25px;align-items:flex-start;line-height:1.7}.loading{color:var(--dim)}.hidden{display:none!important}#next{margin-top:13px}#statusline{font-weight:700}.footnote{margin:13px 0 0;color:var(--dim);font-size:13px;line-height:1.6}
+@media(max-width:790px){.hero,.lower{grid-template-columns:1fr}.wrap{padding:18px 13px 50px}.card{padding:19px;border-radius:17px}.brand h1{font-size:22px}.brand-icon{width:48px;height:48px}.livepill{font-size:11px}.choices{grid-template-columns:1fr}.choice{min-height:56px}.header{margin-bottom:17px}.bottom{display:block}}
+@media(prefers-reduced-motion:reduce){.watch{transition:none}}
+</style></head><body><main class="wrap">
+<header class="header"><div class="brand"><div class="brand-icon">✣</div><div><h1>RADIO ARCADE <span style="color:var(--mint)">LIVE</span></h1><p>THE ON-AIR GAME SHOW</p></div></div><span class="livepill" id="status-pill">CONNECTING</span></header>
+<div class="hero"><section class="card" aria-labelledby="current-title"><div class="topline"><div><p class="overline">NOW PLAYING</p><div class="micro" id="game-title">Waiting for the show</div></div><span class="tag" id="phase">STANDBY</span></div><h2 class="prompt" id="current-title">Tuning into the game…</h2><div class="choices" id="choices"></div><div class="footerline">Play with the Radio Arcade desktop app or Ragtime plugin. This website does not transmit, vote, or submit answers.</div></section>
+<aside class="card"><p class="overline">ENTER YOUR GAME CODE</p><div class="codeblock"><div class="digit" id="short-code">— — — —</div><div class="codes" id="extended-code">Extended challenge code appears here when available</div></div><p class="micro" style="margin:21px 0 6px" id="deadline-label">ROUND CLOCK</p><div class="time" id="clock">--:--</div><div style="margin-top:10px" class="minor" id="round-label">Actual RF submissions are handled by your client.</div><!--WATCH--><p class="footnote">Spectate here; use your radio to compete. No account or app installation is required to watch.</p></aside></div>
+<div class="lower"><section class="card"><h2 class="small-title">📡 On the air</h2><p class="overline">Current SDR</p><div class="detail" id="sdr">Awaiting receiver status</div><div class="minor" id="sdr-location">Receiver location not reported</div><div id="next"><p class="overline" style="margin-bottom:5px">Up next</p><div class="detail" id="next-sdr">No switch scheduled</div><div class="minor" id="next-location"></div></div><div class="statusline" style="margin-top:15px"><span id="activity">No submissions reported</span></div></section>
+<section class="card"><h2 class="small-title">🏆 Leaderboard</h2><div id="leaders" class="minor">Scores appear once the show begins</div><div style="border-top:1px solid var(--line);margin-top:19px;padding-top:20px"><h2 class="small-title">⏮ Previous answer</h2><div class="lastprompt" id="last-question">No completed questions yet</div><div class="answer" id="last-answer"></div></div></section></div>
+<div class="bottom"><span>Read-only companion · No RF control · Question content and public results refresh every 5 seconds.</span><span id="connection">Connecting to the public feed…</span></div>
+</main><script>
+'use strict';
+const el=id=>document.getElementById(id);
+let deadline=null,phase='standby';
+function label(id,text){el(id).textContent=text==null?'':String(text);}
+function clock(){
+ if(!deadline){label('clock','—');return;}
+ const left=Math.max(0,Math.ceil((Number(deadline)*1000-Date.now())/1000));
+ const h=Math.floor(left/3600),m=Math.floor(left%3600/60),s=left%60;
+ label('clock',h?`${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`:`${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`);
+}
+function render(data){
+ const active=!!data.active;const revealed=data.state==='revealed';phase=active?'live':'standby';
+ label('status-pill',active?'LIVE NOW':'STANDBY');label('phase',active?(revealed?'REVEALED':data.activity==='vote'?'VOTING':'ANSWERS OPEN'):'OFF AIR');
+ label('game-title',active?data.title:'RADIO ARCADE LIVE');
+ label('current-title',active?(data.prompt||'Ready for your next challenge'):'Next broadcast is not underway');
+ label('short-code',active?data.round_code:'— — — —');label('extended-code',active?(data.extended_code?'EXTENDED · '+data.extended_code:'Short game code only'):'A code will appear when the game starts');
+ deadline=active?data.deadline:null;label('deadline-label',active?(data.phase==='reveal'?'NEXT STAGE':data.phase==='voting'?'VOTE CLOSES':'ANSWERS CLOSE'):'ROUND CLOCK');clock();
+ label('round-label',active?'Enter the code in Radio Arcade Live, then confirm your RF answer.':'Follow the stream or return later.');
+ const choices=el('choices');choices.replaceChildren();
+ if(active){(data.options||[]).forEach((opt,i)=>{const div=document.createElement('div');div.className='choice';if(revealed&&(data.winning_choices||[]).includes(i))div.classList.add('winner');const n=document.createElement('b');n.textContent='ABCD'[i]||'?';const txt=document.createElement('span');txt.textContent=String(opt);div.append(n,txt);choices.append(div);});}
+ label('sdr',data.receiver?.name||'Receiver not reported');
+ label('sdr-location',[data.receiver?.country,data.receiver?.grid].filter(Boolean).join(' · ')||'Country and grid not reported');
+ label('next-sdr',data.next_receiver?.name||'No switch scheduled');
+ label('next-location',data.next_receiver?[data.next_receiver.country,data.next_receiver.grid].filter(Boolean).join(' · '):'');
+ label('activity',active?`${Number(data.checkins||0)} recorded submissions`:'No active round');
+ const leaders=el('leaders');leaders.replaceChildren();
+ (data.leaderboard||[]).slice(0,8).forEach((r,i)=>{const row=document.createElement('div');row.className='scoreline';const name=document.createElement('strong');name.textContent=`${i+1}. ${r.callsign}`;const pts=document.createElement('span');pts.textContent=String(r.points||0)+' pts';row.append(name,pts);leaders.append(row);});
+ if(!leaders.children.length)leaders.textContent='No scores reported yet';
+ label('last-question',data.previous_answer?.question||'No completed questions yet');
+ label('last-answer',data.previous_answer?.answer||'');
+ label('connection','Feed connected · Read only');
+}
+async function poll(){
+ try{const response=await fetch('/api/live/v1/state',{cache:'no-store'});if(!response.ok)throw Error('Offline');const data=await response.json();render(data);}
+ catch{label('connection','Feed temporarily unavailable · Retrying');}
+}
+poll();setInterval(poll,5000);setInterval(clock,1000);
+</script></body></html>'''

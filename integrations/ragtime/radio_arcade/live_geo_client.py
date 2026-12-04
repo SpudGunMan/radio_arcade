@@ -36,7 +36,7 @@ class GeoMapWidget(QWidget):
 
 class GeoChoicesDialog(QDialog):
     """Input is local; the caller sends exactly one A-D packet on acceptance."""
-    def __init__(self,code,parent=None):
+    def __init__(self,code,parent=None,prompt=None):
         super().__init__(parent)
         self.code=code
         self.choice=None
@@ -48,7 +48,7 @@ class GeoChoicesDialog(QDialog):
         title=QLabel(f'🌍  GLOBUS GEOGRAPHY  ·  {code}')
         title.setStyleSheet('font-size:23px;font-weight:bold;color:#46E7B6')
         root.addWidget(title)
-        sub=QLabel(f'Find the {name} announced by the stream or net controller. Pick a map marker.')
+        sub=QLabel(prompt or f'Find the {name} announced by the stream or net controller. Pick a map marker.')
         sub.setWordWrap(True)
         sub.setStyleSheet('font-size:15px')
         root.addWidget(sub)
@@ -82,7 +82,7 @@ class GeoChoicesDialog(QDialog):
         self.send.setEnabled(True)
 
 
-def show_live_geo_choices(parent,code):
-    dialog=GeoChoicesDialog(code,parent)
+def show_live_geo_choices(parent,code,prompt=None):
+    dialog=GeoChoicesDialog(code,parent,prompt=prompt)
     if dialog.exec()!=QDialog.DialogCode.Accepted:return None
     return dialog.choice

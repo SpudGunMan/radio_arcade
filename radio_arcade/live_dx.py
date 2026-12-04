@@ -69,6 +69,7 @@ def dx_points(km):
 def checkin_packet(callsign,code,grid):
     from .live_games import TRIVIA
     from .wire import Packet,Kind
-    if not isinstance(code,str) or not re.fullmatch(r'6[0-9A-Fa-f]{3}',code.strip()):
-        raise ValueError('Enter a 6xxx DX Challenge game code')
-    return Packet(TRIVIA,Kind.LIVE_SUBMISSION,int(code,16),0,0,callsign,'*',encode_grid(grid))
+    from .live_round_codes import split_code
+    short,_descriptor=split_code(code)
+    if short[0]!='6':raise ValueError('Enter a 6xxx DX Challenge game code')
+    return Packet(TRIVIA,Kind.LIVE_SUBMISSION,int(short,16),0,0,callsign,'*',encode_grid(grid))

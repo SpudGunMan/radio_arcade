@@ -16,16 +16,18 @@ def test_code_nibble_selects_game_without_new_wire_bytes():
         code=f'{new_typed_code(key):04X}'
         assert len(code)==4 and code[0]==f'{type_id:X}'
         assert code_hint(code.lower())==dict(game_key=key,title=title,code=code,
+            extended_code=None,
             activity='vote' if key.endswith('_vote') else 'answer',tab='arcade:live')
         wire=encode(submission('K7ABC',code,'D'))
         decoded=decode(wire)
         assert decoded.kind==Kind.LIVE_SUBMISSION
         assert decoded.session==int(code,16)
         assert decoded.payload==b'\x03'
-        assert len(wire)==len(encode(submission('K7ABC','12345678','D')))
-    # Old 8-character codes remain valid and unchanged on the wire.
-    assert decode(encode(submission('K7ABC','12345678','A'))).session==0x12345678
-    assert code_hint('12345678') is None
+        assert len(wire)==len(encode(submission('K7ABC',code+'-4000','D')))
+        assert wire==encode(submission('K7ABC',code+'-4000','D'))
+    # New eight-digit codes carry the same short on-air session ID.
+    assert decode(encode(submission('K7ABC','1ABC4000','A'))).session==0x1ABC
+    assert code_hint('1ABC4000')['game_key']=='trivia'
     assert code_hint('FFFFFFFF') is None
     assert code_hint('E1') is None
     assert code_hint('E1Q0') is None

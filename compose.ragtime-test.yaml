@@ -31,6 +31,8 @@ services:
       PYTHONPATH: /workspace/integrations/ragtime
       RAGTIME_ARCADE_NATIVE_FOCUS: "1"
       RAGTIME_ARCADE_AUTO_SHOW: "0"
+      # Optional spectator cue feed; player submissions still use fake RF.
+      RADIO_ARCADE_LIVE_FEED_URL: "http://10.168.1.109:${ARCADE_LIVE_FEED_PREVIEW_PORT:-6097}"
       SCREEN_WIDTH: "1440"
       SCREEN_HEIGHT: "900"
       PYTHONDONTWRITEBYTECODE: "1"
@@ -84,9 +86,15 @@ services:
     shm_size: 256m
     ports:
       - "${RAGTIME_TEST_BIND:-10.168.1.109}:${ARCADE_LIVE_PREVIEW_PORT:-6093}:6080"
+      - "${RAGTIME_TEST_BIND:-10.168.1.109}:${ARCADE_LIVE_FEED_PREVIEW_PORT:-6097}:8767"
     environment:
       APP_DIR: /workspace
       APP_COMMAND: /opt/app-venv/bin/python -m radio_arcade.live_broadcast --demo --demo-game geography
+      RADIO_ARCADE_LIVE_FEED_ENABLED: "1"
+      RADIO_ARCADE_LIVE_FEED_BIND: "0.0.0.0"
+      RADIO_ARCADE_LIVE_FEED_PORT: "8767"
+      RADIO_ARCADE_LIVE_STREAM_URL: "${ARCADE_LIVE_STREAM_URL:-http://10.168.1.109:6093/vnc.html?autoconnect=1&resize=scale}"
+      RADIO_ARCADE_LIVE_STREAM_LABEL: "Watch Live Preview"
       PYTHONPATH: /workspace
       SCREEN_WIDTH: "1600"
       SCREEN_HEIGHT: "900"
@@ -103,9 +111,15 @@ services:
     shm_size: 256m
     ports:
       - "${RAGTIME_TEST_BIND:-10.168.1.109}:${ARCADE_DX_PREVIEW_PORT:-6094}:6080"
+      - "${RAGTIME_TEST_BIND:-10.168.1.109}:${ARCADE_DX_FEED_PREVIEW_PORT:-6096}:8767"
     environment:
       APP_DIR: /workspace
       APP_COMMAND: /opt/app-venv/bin/python -m radio_arcade.live_broadcast --demo --demo-game dx_checkin
+      RADIO_ARCADE_LIVE_FEED_ENABLED: "1"
+      RADIO_ARCADE_LIVE_FEED_BIND: "0.0.0.0"
+      RADIO_ARCADE_LIVE_FEED_PORT: "8767"
+      RADIO_ARCADE_LIVE_STREAM_URL: "${ARCADE_DX_STREAM_URL:-http://10.168.1.109:6094/vnc.html?autoconnect=1&resize=scale}"
+      RADIO_ARCADE_LIVE_STREAM_LABEL: "Watch DX Preview"
       PYTHONPATH: /workspace
       SCREEN_WIDTH: "1600"
       SCREEN_HEIGHT: "900"

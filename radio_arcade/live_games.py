@@ -8,7 +8,8 @@ import sqlite3
 import threading
 import time
 from .wire import Kind, Packet
-from .live_round_codes import new_typed_code, next_candidate, NONCE_SIZE
+from .live_round_codes import new_typed_code, next_candidate, NONCE_SIZE, split_code
+from .live_extended import make_descriptor,format_extended
 from .live_geography import clue_for, map_points, mode_for_code, markers_for_code
 from .live_dx import decode_grid, distance_km, dx_points, valid_position
 from .live_presets import resolve_timing
@@ -52,11 +53,10 @@ QUESTIONS = (
 )
 
 def submission(source, code, answer):
-    if not isinstance(code,str) or not re.fullmatch(r"(?:[0-9A-Fa-f]{4}|[0-9A-Fa-f]{8})", code) or int(code,16)==0:
-        raise ValueError("Enter the four-character game code (or a legacy eight-character code)")
+    short,_descriptor=split_code(code)
     if answer not in ("A","B","C","D"):
         raise ValueError("Choose A, B, C or D")
-    return Packet(TRIVIA,Kind.LIVE_SUBMISSION,int(code,16),0,0,source,"*",bytes((ord(answer)-65,)))
+    return Packet(TRIVIA,Kind.LIVE_SUBMISSION,int(short,16),0,0,source,"*",bytes((ord(answer)-65,)))
 
 # A game supplies a title, round generator, and scoring rule. The transport
 # knows only the round code and A-D choice; it does not know the game rules.
@@ -132,6 +132,7 @@ class LiveGames:
                 "ordinal": "INTEGER NOT NULL DEFAULT 0",
                 "options": "TEXT",
                 "winners": "TEXT",
+                "descriptor": "INTEGER",
             })
 
     def _migrate(self, table, columns):
@@ -189,14 +190,16 @@ class LiveGames:
             prompt = clue_for(marker_code,correct)
             choices = ['Map location '+letter for letter in 'ABCD']
             index = -1
+        descriptor=make_descriptor(game_key,f'{code:04X}',question_index=index,
+                                   choices=choices,correct=correct,options=options)
         ordinal = self.db.execute("SELECT COALESCE(MAX(ordinal),0)+1 FROM live_rounds WHERE event=?", (eid,)).fetchone()[0]
         deadline = self.clock() + minutes*60
         if event["ends_at"] is not None:
             deadline = min(deadline, event["ends_at"])
         self.db.execute("""INSERT INTO live_rounds
-            (code,event,question,choices,correct,deadline,revealed,game_key,prompt,ordinal,options)
-            VALUES(?,?,?,?,?,?,NULL,?,?,?,?)""",
-            (code,eid,index,json.dumps(choices),correct,deadline,game_key,prompt,ordinal,json.dumps(options) if options else None))
+            (code,event,question,choices,correct,deadline,revealed,game_key,prompt,ordinal,options,descriptor)
+            VALUES(?,?,?,?,?,?,NULL,?,?,?,?,?)""",
+            (code,eid,index,json.dumps(choices),correct,deadline,game_key,prompt,ordinal,json.dumps(options) if options else None,descriptor))
 
     def start(self, minutes=None, *, mode="fixed", game="trivia",
               duration_minutes=None, bands=(), vote_minutes=None, reveal_seconds=None,
@@ -519,7 +522,8 @@ class LiveGames:
                     counts = self._counts(r)
                     result["ballot"] = dict(counts=counts,total=sum(counts),
                         leaders=[i for i,n in enumerate(counts) if n==max(counts) and n>0])
-                result["round"] = dict(code=(f'{r["code"]:04X}' if r["code"]<=0xFFFF else f'{r["code"]:08X}'),question=r["prompt"] or QUESTIONS[r["question"]][0],
+                result["round"] = dict(code=f'{r["code"]:04X}',
+                    extended_code=format_extended(f'{r["code"]:04X}',r['descriptor']),question=r["prompt"] or QUESTIONS[r["question"]][0],
                     choices=json.loads(r["choices"]),deadline=r["deadline"],revealed=revealed,entries=entries,
                     game_key=key,title=GAMES[key][0] if key in GAMES else "Intermission",voting=voting,
                     **({'dx':dict(leaders=self._dx_leaders(r['code']),

@@ -21,7 +21,6 @@ class StubEngine:
     ('1a3b','Amateur Radio Trivia','B'),
     ('3abc','Vote: Next Game','C'),
     ('4f1c','Vote: Next Band','A'),
-    ('12345678','Legacy / unrecognized game','D'),
 ])
 def test_standalone_live_client_submits_once_after_explicit_confirmation(monkeypatch,code,expected_title,answer):
     app=QApplication.instance() or QApplication([])
@@ -158,3 +157,75 @@ def test_dx_client_grid_input_and_explicit_remember(tmp_path,monkeypatch):
     other.reject()
     clear_grid(e)
     assert remembered_grid(e)==''
+
+
+def test_extended_trivia_uses_local_question_and_big_choice_buttons(monkeypatch):
+    from radio_arcade import live_choice_client
+    from radio_arcade.live_extended import reconstruct
+    from radio_arcade.live_games import LiveGames
+    app=QApplication.instance() or QApplication([])
+    host=LiveGames(':memory:');host.start(1,game='trivia')
+    extended=host.snapshot()['round']['extended_code']
+    parent=QWidget();engine=StubEngine();parent.engine=engine
+    show_live_games(parent)
+    dialog=parent._live_dialog
+    monkeypatch.setattr(QInputDialog,'getText',lambda *args,**kwargs:(extended,True))
+    called=[]
+    def choose(parent,code,challenge):
+        assert code==extended
+        assert challenge==reconstruct(extended)
+        called.append(challenge['prompt'])
+        assert engine.sent==[]
+        return 'B'
+    monkeypatch.setattr(live_choice_client,'ask_live_choice',choose)
+    send=next(b for b in dialog.findChildren(QPushButton) if b.text()=='Submit answer / vote')
+    send.click()
+    assert called and engine.sent==[(extended,'B')]
+    dialog.close();parent.close();host.close()
+
+
+def test_extended_geo_shows_clue_in_local_map_without_extra_rf(monkeypatch):
+    from radio_arcade import live_geo_client
+    from radio_arcade.live_games import LiveGames
+    app=QApplication.instance() or QApplication([])
+    host=LiveGames(':memory:');host.start(1,game='geography')
+    extended=host.snapshot()['round']['extended_code']
+    parent=QWidget();engine=StubEngine();parent.engine=engine
+    show_live_games(parent);dialog=parent._live_dialog
+    monkeypatch.setattr(QInputDialog,'getText',lambda *a,**k:(extended,True))
+    seen=[]
+    def choose(parent,short,prompt):
+        seen.append((short,prompt));return 'A'
+    monkeypatch.setattr(live_geo_client,'show_live_geo_choices',choose)
+    send=next(b for b in dialog.findChildren(QPushButton) if b.text()=='Submit answer / vote')
+    send.click()
+    assert seen==[(extended[:4],host.snapshot()['round']['question'])]
+    assert engine.sent==[(extended,'A')]
+    dialog.close();parent.close();host.close()
+
+
+def test_read_only_feed_join_uses_extended_code_without_automatic_transmit(monkeypatch):
+    from radio_arcade import live_choice_client,live_feed_client
+    app=QApplication.instance() or QApplication([])
+    class Follower:
+        def current(self):return dict(active=True,round_code='2ABC',
+            extended_code='2ABC-4000',title='Minority Rules',
+            prompt='Choose the least popular option!',options=['Diamond','Moon','Star','Lightning'])
+        def close(self):pass
+    monkeypatch.setattr(live_feed_client,'follower_from_env',lambda:Follower())
+    parent=QWidget();engine=StubEngine();parent.engine=engine
+    show_live_games(parent)
+    dialog=parent._live_dialog
+    join=next(b for b in dialog.findChildren(QPushButton) if b.text()=='Join current show')
+    assert join.isEnabled()
+    assert engine.sent==[]
+    seen=[]
+    def choose(parent,code,challenge):
+        seen.append(code)
+        assert engine.sent==[]
+        return 'C'
+    monkeypatch.setattr(live_choice_client,'ask_live_choice',choose)
+    join.click()
+    assert seen==['2ABC-4000']
+    assert engine.sent==[('2ABC-4000','C')]
+    dialog.close();parent.close()

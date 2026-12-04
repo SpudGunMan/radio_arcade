@@ -11,6 +11,8 @@ def show_live_games(parent):
     if existing and existing.isVisible():
         existing.raise_();return
     d=QDialog(parent);parent._live_dialog=d
+    from .live_feed_client import follower_from_env
+    follower=follower_from_env()
     d.setWindowTitle("Radio Arcade · Live Games");d.resize(850,680)
     root=QVBoxLayout(d)
     row=QHBoxLayout();root.addLayout(row)
@@ -52,13 +54,20 @@ def show_live_games(parent):
             band,ok=QInputDialog.getItem(d,"Next round","Band",bands,0,False)
             if not ok:return
         action(lambda:e.live_games.next_round(game,band))
-    def submit():
+    def submit(code_override=None):
         from .live_games import submission
-        from .live_round_codes import code_hint
-        code,ok=QInputDialog.getText(d,"Identify live game","4-hex game code (8-hex legacy accepted)")
+        from .live_round_codes import code_hint,split_code
+        from .live_extended import reconstruct
+        if code_override:
+            code,ok=code_override,True
+        else:
+            code,ok=QInputDialog.getText(d,"Identify live game","4 hex digits, or optional 8-digit extended code")
         if not ok:return
         code=code.strip().upper()
-        try:submission(e.callsign,code,"A")
+        try:
+            short,descriptor=split_code(code)
+            challenge=reconstruct(code) if descriptor is not None else None
+            submission(e.callsign,code,"A")
         except ValueError as exc:
             QMessageBox.warning(d,"Invalid game code",str(exc))
             return
@@ -78,14 +87,24 @@ def show_live_games(parent):
             return
         if hint and hint["game_key"]=="geography":
             from .live_geo_client import show_live_geo_choices
-            answer=show_live_geo_choices(d,code)
+            answer=(show_live_geo_choices(d,short,challenge['prompt']) if challenge else
+                    show_live_geo_choices(d,short))
+            if answer:action(lambda:e.submit_live_answer(code,answer))
+            return
+        if challenge and challenge.get('choices'):
+            from .live_choice_client import ask_live_choice
+            answer=ask_live_choice(d,code,challenge)
             if answer:action(lambda:e.submit_live_answer(code,answer))
             return
         answer,ok=QInputDialog.getItem(d,title+" · "+code,
             "Select " + ("your vote" if activity=="vote" else "your answer") + " from the announced choices",list("ABCD"),0,False)
         if ok:action(lambda:e.submit_live_answer(code,answer))
     host=QPushButton("Host event");host.clicked.connect(start);row.addWidget(host)
-    send=QPushButton("Submit answer / vote");send.clicked.connect(submit);row.addWidget(send)
+    send=QPushButton("Submit answer / vote");send.clicked.connect(lambda:submit());row.addWidget(send)
+    join=QPushButton('Join current show');join.clicked.connect(lambda:submit(
+        (follower.current().get('extended_code') or follower.current().get('round_code'))
+        if follower and follower.current() and follower.current().get('active') else None))
+    row.addWidget(join)
     reveal=QPushButton("Reveal");reveal.clicked.connect(lambda:action(e.live_games.reveal));row.addWidget(reveal)
     next_round=QPushButton("Next round");next_round.clicked.connect(advance);row.addWidget(next_round)
     end=QPushButton("End event");end.clicked.connect(lambda:action(e.live_games.end));row.addWidget(end)
@@ -121,8 +140,23 @@ def show_live_games(parent):
                 bar.setStyleSheet("QProgressBar{background:#172a38;border:1px solid #456074;border-radius:5px;}QProgressBar::chunk{background:"+("#36c99a" if lead or winner else "#ffcb66")+";border-radius:4px;}")
                 bar.setValue(round(bars[i]*1000))
         host.setEnabled(not data["active"]);send.setEnabled(e.tx_enabled and not e.observer_mode and not data["active"])
+        remote=follower.current() if follower else None
+        join.setVisible(bool(follower))
+        join.setEnabled(bool(remote and remote.get('active') and send.isEnabled()))
         reveal.setEnabled(bool(data["active"] and r and not r["revealed"]));end.setEnabled(data["active"]);next_round.setEnabled(bool(data["active"] and data["mode"]=="manual" and r and r["revealed"]))
         out=["<p>Host receives only. Players transmit one answer or vote. No RF acknowledgment.</p>", "<h3>"+escape(data["mode"] or "Ready")+" · "+escape(data["band"] or "Any band")+"</h3>"]
+        if remote and remote.get('active'):
+            out.append('<h3 style="color:#46E7B6">LIVE SHOW · '+escape(str(remote.get('title') or 'Arcade Live'))+'</h3>')
+            out.append('<p>GAME CODE '+escape(str(remote.get('round_code') or ''))+
+                (' · EXTENDED '+escape(str(remote['extended_code'])) if remote.get('extended_code') else '')+'</p>')
+            out.append('<p>'+escape(str(remote.get('prompt') or ''))+'</p>')
+            for i,choice in enumerate(remote.get('options') or []):
+                out.append('<p>'+chr(65+i)+'. '+escape(str(choice))+'</p>')
+            if remote.get('receiver'):
+                out.append('<p>SDR: '+escape(str(remote['receiver'].get('name') or ''))+'</p>')
+            out.append('<p>Use Join current show to prepare a radio response; no automatic TX.</p>')
+        elif follower:
+            out.append('<p>Public live feed: '+('waiting for show' if remote else 'connecting / offline')+'</p>')
         if timing:
             label=PRESETS[pace].label if pace in PRESETS else 'Custom'
             out.append('<p>PACE: '+escape(label)+f" · {timing['round_minutes']}m answers · "
@@ -147,4 +181,6 @@ def show_live_games(parent):
             scroll=view.verticalScrollBar().value();view.setHtml(html);view.verticalScrollBar().setValue(scroll);d._last_html=html
         timer.setInterval(100 if motion.animating() or notice else 1000)
     timer=QTimer(d);timer.timeout.connect(refresh);timer.start(1000)
-    d.finished.connect(lambda _:timer.stop());refresh();d.show()
+    d.finished.connect(lambda _:timer.stop())
+    if follower:d.finished.connect(lambda _:follower.close())
+    refresh();d.show()

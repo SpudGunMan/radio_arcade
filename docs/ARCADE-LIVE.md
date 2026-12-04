@@ -331,3 +331,77 @@ Only the current SDR's validated receiver-side latitude/longitude gets a
 red glowing dot. Unknown locations remain explicitly unknown. The planned
 next SDR shows country/grid as text rather than a false active-position dot.
 All map rendering is read-only and generates no RF traffic.
+
+## Optional 4-/8-hex game codes and read-only web companion
+
+**Short game code:** `XXXX` (type nibble + 12-bit round identifier). It is
+fully usable with just the on-stream question and A–D response, with no HTTP
+connection and no new RF framing. **Optional extended code:** `XXXX-YYYY`,
+accepted also as 8 uninterrupted hex digits. The extra 16-bit descriptor is
+versioned (`01` in its high two bits), and describes a bundled question and
+answer order, Geography clue, Minority Rules, game ballot, or supported band
+ballot. The client reconstructs a full prompt and choices offline from that
+code and its local data bank. Unsupported custom vote choices fall back to a
+short code instead of presenting a wrong set of choices. **Both variants
+transmit the exact same short ID and payload**: one A–D byte or the DX game's
+two-byte opt-in grid. There are no extra data or registration packets.
+
+The bank is **not a security boundary**: someone inspecting installed Trivia
+questions can find correct answers, and an extended Geography code identifies
+its chosen target. This feature is aimed at friendly participation, not a
+proctored exam. There is no backwards compatibility requirement for the old
+8-digit session syntax, which is now interpreted as an extended code.
+
+**Optional public web side channel:** set
+`RADIO_ARCADE_LIVE_FEED_ENABLED=1` on a *single host/stream process*. It binds
+to `127.0.0.1:8767` by default, and exposes only three read-only endpoints:
+
+- `GET /` — stylish, responsive, read-only public landing/spectator page
+- `GET /api/live/v1/state` — `radio-arcade.live-cue.v1` snapshot with active
+  prompt, choices, deadline, short + extended code, SDR context, public
+  leaderboard, and previous answer
+- `GET /healthz` — lightweight health check
+
+Writes return HTTP 405, unknown paths return 404. No server-side TX, votes,
+control operations, station-location guessing, hidden answers before reveal,
+raw SQLite access, or unauthenticated administrative endpoints are present.
+Actual RF submissions still require explicit player confirmation. The server
+is disabled unless the environment variable is truthy.
+
+```sh
+RADIO_ARCADE_LIVE_FEED_ENABLED=1
+RADIO_ARCADE_LIVE_FEED_BIND=0.0.0.0       # only for Docker/published port
+RADIO_ARCADE_LIVE_FEED_PORT=8767
+RADIO_ARCADE_LIVE_STREAM_URL=https://twitch.tv/YOUR_CHANNEL
+RADIO_ARCADE_LIVE_STREAM_LABEL='Watch Live Stream'
+```
+
+Only serve the public port behind a trusted reverse proxy with TLS, optional
+access controls, and rate limits when exposing it to the Internet. The JSON
+is public by design; it contains public scores and callsigns but deliberately
+omits volunteered DX grid details and receiver GPS. Optional CORS uses
+`RADIO_ARCADE_LIVE_FEED_CORS_ORIGIN` (explicit origin, not `*`). Do not enable
+this listener simultaneously in several engine processes sharing the same
+port; the sample two-station Ragtime bench leaves it disabled. It defaults to
+loopback rather than an unrestricted network interface.
+
+**Client-side follow mode:** optionally set
+`RADIO_ARCADE_LIVE_FEED_URL=http://HOST:8767` in a player environment. The
+standalone Live Games UI and native Ragtime plugin read this feed in a small
+background worker and display the current public show state and **Join current
+show** action. That action opens the local choice/check-in confirmation;
+no click on the website or HTTP update sends anything over the radio. If
+unconfigured or offline, short and extended codes work completely locally.
+
+**Isolated preview containers:** `compose.ragtime-test.yaml` publishes the
+Geography broadcast at `:6093` and its read-only companion at `:6097`, and
+the DX preview at `:6094` with companion at `:6096`. In the demo the Watch
+Live link opens the corresponding noVNC broadcast preview, not a real Twitch
+session. Operators can override this through `ARCADE_LIVE_STREAM_URL` and
+`ARCADE_DX_STREAM_URL`. These previews use simulated receivers and check-ins;
+no RF transmissions occur. The two-station test on `:6092` is independent.
+
+The **stream** remains the shared audio/visual event (dramatic reveals, SDR
+changes, player callouts). The **web companion** is an accessible, low-latency,
+read-only guide and game-status page, useful when a viewer cannot watch video.
+Neither is required for normal over-the-air play.

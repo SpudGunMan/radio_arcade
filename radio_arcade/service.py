@@ -69,6 +69,12 @@ class ArcadeService:
         self.store = store or SessionStore((SessionStore.default_observer_path() if observer_mode else None))
         from .live_games import LiveGames
         self.live_games = LiveGames(":memory:" if str(self.store.path)==":memory:" else str(self.store.path) + ".live.sqlite3")
+        # Optional public HTTP side channel, disabled by default. Start it
+        # only if this engine is explicitly configured as a read-only host.
+        from .live_feed_http import start_from_env
+        from .live_receivers import read_status
+        self._live_feed_server=start_from_env(self.live_games.snapshot,
+            lambda:read_status(os.getenv('RADIO_ARCADE_RECEIVER_STATUS_FILE','/run/radio/tuning-status.json')))
         self._opaque_log = opaque_logger(self.store.path.parent)
         self.registry = registry or builtin_registry()
         self._lock = threading.RLock()
@@ -2667,5 +2673,6 @@ class ArcadeService:
             self._send_station_id(force=True)
         self.transport.close()
         self._worker.join(timeout=2.0)
+        if self._live_feed_server:self._live_feed_server.close()
         self.live_games.close()
         self.store.close()

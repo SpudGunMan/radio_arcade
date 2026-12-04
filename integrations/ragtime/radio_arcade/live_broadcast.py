@@ -38,7 +38,7 @@ def presentation_model(data,receiver=None,now=None):
     leaders=(ballot or {}).get('leaders',[])
     if r.get('revealed'):leaders=r.get('winners',[])
     return dict(phase=data.get('phase') or 'ready', label=label, timer=remaining,
-        code=r.get('code'), geo=r.get('geo'), dx=r.get('dx'), title=r.get('title') or 'The party is getting started',
+        code=r.get('code'), extended_code=r.get('extended_code'), geo=r.get('geo'), dx=r.get('dx'), title=r.get('title') or 'The party is getting started',
         prompt=r.get('question') or 'Waiting for the next game', choices=r.get('choices',[]),
         voting=voting, revealed=r.get('revealed',False), counts=counts,
         leaders=leaders, total=sum(counts),
@@ -313,6 +313,9 @@ class BroadcastCanvas(QWidget):
         self.fitted_text(p,796,218,code,345,size=70,min_size=50,color=INK)
         signals=d['total'] if is_vote else d['submissions']
         self.pill(p,1166,246,str(signals)+' RX',accent=MINT,fill='#1A4B43',w=92,size=15)
+        if d.get('extended_code'):
+            self.fitted_text(p,798,311,'EXTENDED  '+d['extended_code'],442,
+                             size=17,min_size=13,color=MUTED)
         p.setPen(QPen(QColor('#3B647B'),1))
         p.drawLine(795,339,1253,339)
         tag=('DX CHECK-IN  /  LONGEST RECEPTION' if d.get('dx') else
@@ -596,9 +599,15 @@ def main(argv=None):
         live=LiveGames(db)
         snapshot=live.snapshot
         receiver=lambda:read_status(args.status_file)
+    from .live_feed_http import start_from_env
+    server=start_from_env(snapshot,receiver)
+    if server:print(f'Arcade Live public read-only feed listening on {server.address[0]}:{server.address[1]}',flush=True)
     window=BroadcastCanvas(snapshot,receiver,demo=args.demo)
     window.show() if args.windowed else window.showFullScreen()
-    return app.exec()
+    try:return app.exec()
+    finally:
+        if server:server.close()
+        if not args.demo:live.close()
 
 
 if __name__=='__main__':

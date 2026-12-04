@@ -195,6 +195,67 @@ class NativeTabTests(unittest.TestCase):
         pump(self.a,self.b)
         self.assertNotIn(LIVE_LAYER,self.b.globus_layers)
 
+    def test_extended_code_populates_ragtime_question_and_confirms_rf(self):
+        from radio_arcade.live_games import LiveGames
+        from radio_arcade.live_extended import reconstruct
+        host=LiveGames(':memory:');host.start(1,game='trivia')
+        ext=host.snapshot()['round']['extended_code']
+        challenge=reconstruct(ext)
+        self.ab.tabs.show_live_games()
+        pump(self.a,self.b)
+        baseline=len(self.b.sent)
+        self.ab.tabs._live_control('live-submit')
+        pump(self.a,self.b)
+        self.b.answer_ask({'code':ext})
+        pump(self.a,self.b)
+        assert len(self.b.sent)==baseline
+        assert challenge['prompt'] in str(self.b.asks[0].params)
+        assert challenge['choices'][0] in str(self.b.asks[0].params)
+        self.b.answer_ask({'answer':'A'})
+        pump(self.a,self.b)
+        assert len(self.b.sent)==baseline+1
+        host.close()
+
+    def test_extended_geography_clue_still_opens_globus_without_auto_tx(self):
+        from radio_arcade.live_games import LiveGames
+        from radio_arcade.geo_challenge_ragtime import LIVE_LAYER
+        host=LiveGames(':memory:');host.start(1,game='geography')
+        r=host.snapshot()['round']
+        self.ab.tabs.show_live_games()
+        pump(self.a,self.b)
+        before=len(self.b.sent)
+        self.ab.tabs._live_control('live-submit')
+        pump(self.a,self.b)
+        self.b.answer_ask({'code':r['extended_code']})
+        pump(self.a,self.b)
+        assert LIVE_LAYER in self.b.globus_layers
+        assert r['question'] in str(self.b.asks[0].params)
+        assert len(self.b.sent)==before
+        self.b.cancel_ask()
+        pump(self.a,self.b)
+        assert len(self.b.sent)==before
+        host.close()
+
+    def test_public_show_follow_join_never_transmits_until_confirmed(self):
+        class FakeFollower:
+            def current(self):
+                return dict(schema='radio-arcade.live-cue.v1',active=True,
+                    round_code='3ABC',extended_code='3ABC-400F',
+                    game='game_vote',title='Vote for the next game',
+                    prompt='Vote for next minigame',options=['Trivia','Minority','Geography','DX'])
+            def close(self):pass
+        self.ab.tabs._live_follower=FakeFollower()
+        self.ab.tabs.show_live_games()
+        pump(self.a,self.b)
+        before=len(self.b.sent)
+        self.ab.tabs._live_control('live-join')
+        pump(self.a,self.b)
+        assert len(self.b.sent)==before
+        assert 'Vote' in str(self.b.asks[0])
+        self.b.cancel_ask()
+        pump(self.a,self.b)
+        assert len(self.b.sent)==before
+
     def test_typed_four_digit_game_code_opens_vote_prompt_without_tx(self):
         self.ab.tabs.show_live_games()
         pump(self.a,self.b)
