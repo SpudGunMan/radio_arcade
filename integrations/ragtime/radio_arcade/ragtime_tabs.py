@@ -764,9 +764,12 @@ class NativeArcadeTabs:
 
     def _forget(self, tab, *, clear_unread=False):
         self.opened.discard(tab)
-        if tab == "arcade:live" and self._live_timer is not None:
-            self._live_timer.cancel()
-            self._live_timer = None
+        if tab == "arcade:live":
+            if self._live_timer is not None:
+                self._live_timer.cancel()
+                self._live_timer = None
+            geo=getattr(self.bridge,"geo_challenge",None)
+            if geo is not None:geo.stop_live_locations()
         if clear_unread and tab.startswith("game:"):
             self.unread_chat.pop(tab[5:], None)
         self.sent.pop(tab, None)
@@ -842,6 +845,24 @@ class NativeArcadeTabs:
                 "status":"Host receives only · players submit over RF · no RF acknowledgment",
                 "canvas":ui.canvas(background=ARCADE["bg"])}
 
+    def _live_answer_prompt(self,code,selected='A',extra=None):
+        from .live_round_codes import code_hint
+        hint=code_hint(code)
+        title=hint['title'] if hint else 'Legacy / unrecognized game'
+        activity=hint['activity'] if hint else 'answer'
+        if selected not in 'ABCD':return
+        engine=self._engine()
+        if not engine:return
+        def transmit(values):
+            if values is not None:
+                self._perform(lambda:engine.submit_live_answer(code,values['answer']))
+        self.plugin.ask(title+' · '+code,
+            fields=[ui.choice_field('answer',[ui.option(x,x) for x in 'ABCD'],
+                   label='Your '+('vote' if activity=='vote' else 'answer'),value=selected)],
+            text=extra or 'Read the clue and four choices on the stream or from the net controller. The host validates the round. No automatic transmit.',
+            ok='Transmit '+('vote' if activity=='vote' else 'answer'),
+            cancel='Cancel',tab='arcade:live',on_answer=transmit)
+
     def _live_control(self,control):
         e=self._engine()
         if not e:return
@@ -862,15 +883,19 @@ class NativeArcadeTabs:
                 self._error(exc)
                 return
             hint=code_hint(code)
-            title=hint["title"] if hint else "Legacy / unrecognized game"
-            action=hint["activity"] if hint else "answer"
-            def transmit(choice):
-                if choice is not None:self._perform(lambda:e.submit_live_answer(code,choice["answer"]))
-            self.plugin.ask(title+" · "+code,fields=[
-                ui.choice_field("answer",[ui.option(x,x) for x in "ABCD"],
-                    label="Your "+("vote" if action=="vote" else "answer"),value="A")],
-                text="Game type comes from the code. Read the choices and band from the stream or net controller. The receiving host validates the active round; no automatic TX.",
-                ok="Transmit "+("vote" if action=="vote" else "answer"),cancel="Cancel",tab="arcade:live",on_answer=transmit)
+            geo=getattr(self.bridge,'geo_challenge',None)
+            if geo:
+                geo.stop_live_locations()
+            extra=None
+            if hint and hint['game_key']=='geography':
+                from .live_geography import mode_for_code
+                extra='Look for the '+('CALLSIGN PREFIX' if mode_for_code(code)=='prefix' else 'COUNTRY')+' announced by the stream.'
+                if geo and geo.open_live_locations(code,
+                    lambda letter:self._live_answer_prompt(code,letter)):
+                    extra+=' Four lettered markers are on Globus; click one to select it (no automatic transmit).'
+                else:
+                    extra+=' Select A-D from the stream map; Globus is optional.'
+            self._live_answer_prompt(code,extra=extra)
         if control=="live-start":
             from .live_games import GAMES
             self.plugin.ask("Host Arcade Live",fields=[

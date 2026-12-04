@@ -100,3 +100,25 @@ def test_header_pills_fit_and_layout_preserves_aspect_ratio():
         if abs(w/h-16/9)>.05:
             assert frame.pixelColor(0,0).name()=='#07121f'
     board.close()
+
+
+def test_geography_stream_map_renders_before_and_after_reveal(tmp_path):
+    from radio_arcade.live_games import LiveGames
+    app=QApplication.instance() or QApplication([])
+    host=LiveGames(tmp_path/'live_geo.db')
+    host.start(1,game='geography')
+    board=BroadcastCanvas(host.snapshot,lambda:{},demo=True)
+    for revealed in (False,True):
+        if revealed:host.reveal()
+        board.resize(1280,720);board.show();app.processEvents()
+        screenshot=QImage(1280,720,QImage.Format.Format_RGB32)
+        board.render(screenshot)
+        assert not hasattr(board,'_last_draw_error')
+        # Map has at least ocean, land, and four distinguishable pin colors.
+        from PySide6.QtGui import QColor
+        x,y,w,h=79,607,1170,242
+        sx,sy=1280/1920,720/1080
+        px=screenshot.pixelColor(int((x+10)*sx),int((y+10)*sy))
+        py=screenshot.pixelColor(int((x+w/2)*sx),int((y+h/2)*sy))
+        assert px!=py
+    board.close();host.close()

@@ -16,6 +16,7 @@ GAME_CODES = {
     'minority': (2, 'Minority Rules'),
     'game_vote': (3, 'Vote: Next Game'),
     'band_vote': (4, 'Vote: Next Band'),
+    'geography': (5, 'Globus Geography'),
 }
 BY_TYPE = {item[0]: (key,item[1]) for key,item in GAME_CODES.items()}
 NONCE_SIZE = 1 << 12

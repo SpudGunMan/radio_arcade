@@ -16,6 +16,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QRadialG
 from PySide6.QtWidgets import QApplication, QWidget
 from .live_presentation import countdown, VoteMotion, AchievementFeed
 from .live_receivers import next_switch, read_status
+from .live_geo_map import paint_geo_map
 
 BG="#07121F"; SURFACE="#102437"; PANEL="#152C42"; STROKE="#315066"
 INK="#EFF9FE"; MUTED="#92B1C7"; MINT="#46E7B6"; GOLD="#FFCB67"
@@ -36,7 +37,7 @@ def presentation_model(data,receiver=None,now=None):
     leaders=(ballot or {}).get('leaders',[])
     if r.get('revealed'):leaders=r.get('winners',[])
     return dict(phase=data.get('phase') or 'ready', label=label, timer=remaining,
-        code=r.get('code'), title=r.get('title') or 'The party is getting started',
+        code=r.get('code'), geo=r.get('geo'), title=r.get('title') or 'The party is getting started',
         prompt=r.get('question') or 'Waiting for the next game', choices=r.get('choices',[]),
         voting=voting, revealed=r.get('revealed',False), counts=counts,
         leaders=leaders, total=sum(counts),
@@ -364,7 +365,12 @@ class BroadcastCanvas(QWidget):
                      max_lines=3,color=INK,bold=True)
         p.setPen(QPen(QColor('#305266'),1));p.drawLine(77,595,1253,595)
         options=d['choices'][:4]
-        if not options:
+        if d.get('geo'):
+            geo=d['geo']
+            paint_geo_map(p,QRectF(79,607,1170,242),geo['markers'],
+                          reveal=geo.get('answer') if d['revealed'] else None)
+            self.text(p,91,852,'CHOOSE THE MARKER  /  A · B · C · D',14,MUTED,True)
+        elif not options:
             self.text(p,110,650,'NEXT ROUND STARTING SOON',31,MUTED,True)
         else:
             n=len(options)
@@ -448,13 +454,13 @@ class BroadcastCanvas(QWidget):
 
 class DemoSource:
     """Explicit synthetic local display for preview; not attached to RF."""
-    def __init__(self):
+    def __init__(self,game='trivia'):
         from .live_games import LiveGames
         self.base=time.time()
         self.start=time.monotonic()
         self.clock=lambda:self.base+(time.monotonic()-self.start)*2.0
         self.live=LiveGames(':memory:',self.clock)
-        self.live.start(1,mode='party',game='trivia',bands=['40m','20m','2m'],vote_minutes=1,reveal_seconds=9)
+        self.live.start(1,mode='party',game=game,bands=['40m','20m','2m'],vote_minutes=1,reveal_seconds=9)
         self.sent=set()
         self.receivers=['North Pacific SDR','Cascade Mountains SDR','Atlantic Coast SDR']
         self.step=0
@@ -501,12 +507,14 @@ def main(argv=None):
     p.add_argument('--db',type=Path,help='Local Arcade Live SQLite database, no radio required')
     p.add_argument('--status-file',default='/run/radio/tuning-status.json')
     p.add_argument('--demo',action='store_true',help='Synthetic players and receivers; never sends RF')
+    p.add_argument('--demo-game',choices=('trivia','minority','geography'),default='trivia',
+                   help='First simulated minigame (requires --demo)')
     p.add_argument('--windowed',action='store_true')
     args=p.parse_args(argv)
     if args.demo and args.db:p.error('--demo and --db cannot be combined')
     app=QApplication.instance() or QApplication([])
     if args.demo:
-        demo=DemoSource()
+        demo=DemoSource(game=args.demo_game)
         snapshot,receiver=demo.snapshot,demo.receiver
     else:
         from .live_games import LiveGames

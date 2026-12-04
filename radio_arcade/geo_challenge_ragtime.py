@@ -6,6 +6,7 @@ from .ragtime_tabs import ARCADE, _arcade_panel, _arcade_fit, ui
 
 TAB = "arcade:geo"
 LAYER = "arcade-geo-guess"
+LIVE_LAYER = "arcade-live-geo"
 
 
 def _click_position(click):
@@ -24,6 +25,8 @@ class GeoChallengeRagtime:
         self.return_view = "scores"  # Restore the launcher that opened this solo tab.
         self._registered = False
         self._timer = None
+        self.live_code = None
+        self.live_selected = None
         self.bind()
 
     def available(self):
@@ -142,6 +145,7 @@ class GeoChallengeRagtime:
             if not self.available() or not self.bridge.engine:
                 return
             try:
+                self.stop_live_locations()
                 self.stop()
                 # Only one radio-free overlay at a time. This does not cancel,
                 # finish or modify any World Conquest session or RF move.
@@ -177,7 +181,52 @@ class GeoChallengeRagtime:
             self.plugin.log("Globus geography action failed",str(exc))
         self._refresh()
 
+    def open_live_locations(self,code,on_selection):
+        """Optional four-marker Globus view; never sends RF on a map click.
+
+        Existing solo and World Conquest Globus owners take precedence.
+        Returns False on an older host (player can still answer A-D).
+        """
+        from .live_geography import map_points, PALETTE
+        if not self.available() or self.game is not None or self.bridge.world_globus.session_id:
+            return False
+        points=map_points(code)
+        if self.live_code and self.live_code != code:
+            self.stop_live_locations()
+        marks=[{"id":"live:"+row["letter"],"kind":"point",
+                "at":{"lat":row["lat"],"lon":row["lon"]},
+                "size":11,"colour":PALETTE[i],"label":row["letter"],
+                "tip":"Arcade Live location "+row["letter"]}
+               for i,row in enumerate(points)]
+        try:
+            self.plugin.globus_layer(LIVE_LAYER,'Live Geography A-D',marks,clicks=True)
+            self.plugin.globus_listen(True)
+            self.live_code=code
+            self.live_selected=on_selection
+            return True
+        except (ValueError,OSError,RuntimeError,TypeError) as exc:
+            self.plugin.log('Live geography Globus unavailable',str(exc))
+            self.stop_live_locations()
+            return False
+
+    def stop_live_locations(self):
+        self.live_code=None
+        self.live_selected=None
+        if self.available():
+            try:self.plugin.globus_remove(LIVE_LAYER)
+            except (OSError,RuntimeError,ValueError):pass
+            if self.game is None:
+                try:self.plugin.globus_listen(False)
+                except (OSError,RuntimeError,ValueError):pass
+
     def clicked(self, click):
+        if self.live_code and "arcade:live" in self.bridge.tabs.opened and self.game is None:
+            from .live_geography import marker_near
+            lat,lon=_click_position(click)
+            choice=marker_near(lat,lon,self.live_code)
+            if choice and self.live_selected:
+                self.live_selected(choice)
+            return
         if not self.game or self.game.phase != "question" or TAB not in self.bridge.tabs.opened:
             return
         lat,lon=_click_position(click)
@@ -217,6 +266,7 @@ class GeoChallengeRagtime:
             self._timer=None
 
     def stop(self):
+        self.stop_live_locations()
         self._stop_timer()
         if self.available():
             try:self.plugin.globus_listen(False)

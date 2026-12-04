@@ -12,7 +12,7 @@ CLIENT_TAB = 'arcade:live'
 # Separate game logic from client UI routing. All current A-D rounds share
 # the generic Live Games entrypoint; future map/drawing games may differ.
 TAB_ROUTES = {'trivia':CLIENT_TAB, 'minority':CLIENT_TAB,
-              'game_vote':CLIENT_TAB, 'band_vote':CLIENT_TAB}
+              'game_vote':CLIENT_TAB, 'band_vote':CLIENT_TAB, 'geography':CLIENT_TAB}
 
 
 def public_cue(snapshot):
@@ -41,6 +41,8 @@ def public_cue(snapshot):
          'state':'revealed' if revealed else 'open',
          'instruction':'Open Radio Arcade → Live Games, enter the four-hex game code, choose A–D',
          'client_action':'open_tab'}
+    if round_data.get('geo'):
+        cue['geography'] = round_data['geo']
     if revealed and 'winners' in round_data:
         cue['winning_choices']=[int(i) for i in round_data['winners']]
     return cue

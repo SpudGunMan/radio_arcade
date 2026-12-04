@@ -1,4 +1,4 @@
-from radio_arcade.live_games import LiveGames, submission
+from radio_arcade.live_games import LiveGames, submission, GAMES
 from radio_arcade.live_presentation import countdown, VoteMotion, AchievementFeed
 
 class Clock:
@@ -18,20 +18,20 @@ def test_countdowns_and_live_ballot_no_answer_leak(tmp_path):
     clock.advance(2);host.tick()
     data=host.snapshot()
     assert countdown(data,clock())==("VOTE CLOSES","01:00")
-    assert data["ballot"]["counts"]==[0,0] and data["ballot"]["leaders"]==[]
+    assert data["ballot"]["counts"]==[0]*len(GAMES) and data["ballot"]["leaders"]==[]
     motion=VoteMotion(clock)
     motion.update(data)
     p=submission("K1ABC",data["round"]["code"],"B")
     assert host.receive(p)
     assert not host.receive(p)
     data=host.snapshot()
-    assert data["ballot"]=={"counts":[0,1],"total":1,"leaders":[1]}
+    assert data["ballot"]=={"counts":[0,1,0],"total":1,"leaders":[1]}
     motion.update(data)
-    assert motion.pulse(1) and motion.values()==[0,0]
+    assert motion.pulse(1) and motion.values()==[0,0,0]
     clock.advance(.35)
     assert 0<motion.values()[1]<1
     clock.advance(1.5)
-    assert motion.values()==[0,1] and not motion.animating()
+    assert motion.values()==[0,1,0] and not motion.animating()
     assert "correct" not in data["round"]
     host.close()
 

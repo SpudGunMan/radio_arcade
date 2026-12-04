@@ -175,3 +175,39 @@ rather than silently accepting stale submissions. Continuous 24/7 hosting
 will eventually require a versioned rollover/longer-code extension; plan this
 before the namespace becomes crowded. The first hex digit has 15 available
 nonzero type values, four assigned today.
+
+## Globus Geography as an Arcade Live minigame
+
+Geography is now a third party/host minigame and appears on the next-game
+ballot. The first hex digit of its game code is **5**. Country-name and
+callsign-prefix prompts alternate randomly according to the code's mode bit.
+The four code-derived geographical markers A-D can be reconstructed *offline*
+on both players' clients with the bundled atlas. **The target marker is chosen
+separately and randomly by the receiving host**; the code itself does not
+identify the correct choice. As with other Arcade Live games, the streamer or
+net controller supplies the actual clue, receiver band, and deadline.
+
+A standalone player enters `5xxx`, sees a local map with four lettered pins,
+clicks a marker or its A-D button, and explicitly presses **Transmit answer**.
+On supported Ragtime hosts, opening the 5xxx prompt also places four local
+Globus markers; clicking one opens an A-D confirmation instead of sending RF.
+On older Ragtime installations, the normal A-D choice works without Globus.
+The host scores the correct letter as 100 points on reveal; game-vote and
+band-vote intermissions remain unchanged. This version is **multiple-choice
+map geography**, not arbitrary free-coordinate proximity scoring: it preserves
+the existing single-byte on-air answer and one submission per station.
+
+Run a synthetic geography stream board locally:
+
+```sh
+python3 -m radio_arcade.live_broadcast --demo --demo-game geography --windowed
+```
+
+The optional noVNC preview starts with Geography in its first round and cycles
+into the existing party vote afterwards. No RF is transmitted in demo mode.
+
+**Atlas compatibility:** the 5xxx locations depend on the bundled geography
+atlas and a stable local shuffling algorithm. Updating country/prefix data or
+point ordering may change the answer markers reconstructed from old codes.
+Tests pin sample code-to-marker mappings; treat changes as a versioned protocol
+migration rather than silently deploying incompatible host and client data.

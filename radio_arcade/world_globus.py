@@ -265,8 +265,9 @@ class WorldGlobus:
 
     def blocked_by_geography(self):
         """Only one interactive Globus game may own the globe at once."""
-        game = getattr(getattr(self.bridge, "geo_challenge", None), "game", None)
-        return game is not None and game.phase in ("question", "feedback")
+        geo = getattr(self.bridge, "geo_challenge", None)
+        game = getattr(geo, "game", None)
+        return bool(getattr(geo, "live_code", None)) or (game is not None and game.phase in ("question", "feedback"))
 
     def toggle(self, sid):
         if self.session_id == sid:

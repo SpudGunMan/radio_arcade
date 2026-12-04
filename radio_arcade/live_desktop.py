@@ -71,6 +71,11 @@ def show_live_games(parent):
         hint=code_hint(code)
         title=hint["title"] if hint else "Legacy / unrecognized game"
         activity=hint["activity"] if hint else "answer"
+        if hint and hint["game_key"]=="geography":
+            from .live_geo_client import show_live_geo_choices
+            answer=show_live_geo_choices(d,code)
+            if answer:action(lambda:e.submit_live_answer(code,answer))
+            return
         answer,ok=QInputDialog.getItem(d,title+" · "+code,
             "Select " + ("your vote" if activity=="vote" else "your answer") + " from the announced choices",list("ABCD"),0,False)
         if ok:action(lambda:e.submit_live_answer(code,answer))

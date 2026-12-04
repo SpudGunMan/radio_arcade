@@ -102,6 +102,40 @@ class NativeTabTests(unittest.TestCase):
         self.pb.stop()
         pump(self.a, self.b)
 
+    def test_globus_live_geography_map_click_selects_without_automatic_rf(self):
+        from radio_arcade.geo_challenge_ragtime import LIVE_LAYER
+        from radio_arcade.live_geography import map_points
+        self.ab.tabs.show_live_games()
+        pump(self.a,self.b)
+        baseline=len(self.b.sent)
+        self.ab.tabs._live_control('live-submit')
+        pump(self.a,self.b)
+        self.b.answer_ask({'code':'5ABC'})
+        pump(self.a,self.b)
+        self.assertIn(LIVE_LAYER,self.b.globus_layers)
+        marks=self.b.globus_layers[LIVE_LAYER]['marks']
+        self.assertEqual({mark['id'] for mark in marks},
+                         {'live:A','live:B','live:C','live:D'})
+        self.assertEqual(len(self.b.sent),baseline)
+        self.assertTrue(self.ab.world_globus.blocked_by_geography())
+        candidate=map_points('5ABC')[2]
+        self.assertTrue(self.b.globus_click(candidate['lat'],candidate['lon']))
+        pump(self.a,self.b)
+        self.assertIn('Globus Geography',str(self.b.asks[0]))
+        self.assertEqual(len(self.b.sent),baseline)
+        # A click only opens a confirmation; cancel cannot transmit.
+        self.b.cancel_ask()
+        pump(self.a,self.b)
+        self.assertEqual(len(self.b.sent),baseline)
+        self.assertTrue(self.b.globus_click(candidate['lat'],candidate['lon']))
+        pump(self.a,self.b)
+        self.b.answer_ask({'answer':'C'})
+        pump(self.a,self.b)
+        self.assertGreater(len(self.b.sent),baseline)
+        self.b.close_tab('arcade:live')
+        pump(self.a,self.b)
+        self.assertNotIn(LIVE_LAYER,self.b.globus_layers)
+
     def test_typed_four_digit_game_code_opens_vote_prompt_without_tx(self):
         self.ab.tabs.show_live_games()
         pump(self.a,self.b)

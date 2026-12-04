@@ -61,3 +61,46 @@ def test_cancel_and_invalid_code_cannot_transmit(monkeypatch):
     send.click()
     assert warned and engine.sent==[]
     dialog.close();parent.close()
+
+
+def test_standalone_geography_opens_map_and_requires_confirmation(monkeypatch):
+    from radio_arcade import live_geo_client
+    app=QApplication.instance() or QApplication([])
+    parent=QWidget();engine=StubEngine();parent.engine=engine
+    show_live_games(parent)
+    dialog=parent._live_dialog
+    sent=[]
+    monkeypatch.setattr(QInputDialog,'getText',lambda *a,**k:('5123',True))
+    def pick(d,code):
+        from radio_arcade.live_geography import map_points
+        assert [x['letter'] for x in map_points(code)]==list('ABCD')
+        assert not engine.sent
+        sent.append('opened')
+        return 'C'
+    monkeypatch.setattr(live_geo_client,'show_live_geo_choices',pick)
+    send=next(b for b in dialog.findChildren(QPushButton) if b.text()=='Submit answer / vote')
+    send.click()
+    assert sent==['opened'] and engine.sent==[('5123','C')]
+    monkeypatch.setattr(live_geo_client,'show_live_geo_choices',lambda *a:None)
+    send.click()
+    assert engine.sent==[('5123','C')]
+    dialog.close();parent.close()
+
+
+def test_geo_map_chooser_does_not_auto_transmit():
+    from radio_arcade.live_geo_client import GeoChoicesDialog
+    from radio_arcade.live_geo_map import point_xy,marker_from_xy
+    from radio_arcade.live_geography import map_points
+    app=QApplication.instance() or QApplication([])
+    dialog=GeoChoicesDialog('5ABC');dialog.show();app.processEvents()
+    assert dialog.choice is None and not dialog.send.isEnabled()
+    for i,letter in enumerate('ABCD'):
+        point=map_points('5ABC')[i]
+        xy=point_xy(point['lat'],point['lon'],dialog.map._rect())
+        assert marker_from_xy(xy.x(),xy.y(),dialog.map._rect(),dialog.map.markers)==letter
+    assert marker_from_xy(-50,-50,dialog.map._rect(),dialog.map.markers) is None
+    dialog.select('A')
+    assert dialog.choice=='A' and dialog.send.isEnabled()
+    dialog.reject()
+    assert dialog.result()==dialog.DialogCode.Rejected
+    dialog.close()

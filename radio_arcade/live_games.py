@@ -9,6 +9,7 @@ import threading
 import time
 from .wire import Kind, Packet
 from .live_round_codes import new_typed_code, next_candidate, NONCE_SIZE
+from .live_geography import clue_for, map_points, mode_for_code, markers_for_code
 
 TRIVIA = 20
 POINTS = 100
@@ -78,6 +79,7 @@ def minority_winners(correct, counts):
 GAMES = {
     "trivia": ("Amateur Radio Trivia", trivia_round, trivia_winners),
     "minority": ("Minority Rules", minority_round, minority_winners),
+    "geography": ("Globus Geography", None, trivia_winners),
 }
 MODES = ("fixed", "party", "manual")
 
@@ -137,7 +139,12 @@ class LiveGames:
 
     def _new_round(self, event, game_key, options=None):
         eid = event["id"]
-        if game_key in GAMES:
+        if game_key == "geography":
+            # Code first: its nibble/nonce reconstructs the four map markers
+            # in a receive-only standalone or Ragtime client without RF.
+            index, prompt, choices, correct = -1, "", [], -1
+            minutes = event["minutes"]
+        elif game_key in GAMES:
             seen = {r[0] for r in self.db.execute("SELECT question FROM live_rounds WHERE event=? AND game_key=?", (eid, game_key))}
             index, prompt, choices, correct = GAMES[game_key][1](seen)
             minutes = event["minutes"]
@@ -156,6 +163,14 @@ class LiveGames:
             code = next_candidate(code)
         else:
             raise ValueError("No unused four-character codes remain for this game type; create a fresh isolated event database after archiving the old one")
+        if game_key == "geography":
+            # The correct marker is deliberately NOT deterministically
+            # derivable from the code; the host selects it separately.
+            correct = secrets.randbelow(4)
+            marker_code = f'{code:04X}'
+            prompt = clue_for(marker_code,correct)
+            choices = ['Map location '+letter for letter in 'ABCD']
+            index = -1
         ordinal = self.db.execute("SELECT COALESCE(MAX(ordinal),0)+1 FROM live_rounds WHERE event=?", (eid,)).fetchone()[0]
         deadline = self.clock() + minutes*60
         if event["ends_at"] is not None:
@@ -362,6 +377,9 @@ class LiveGames:
                 result["round"] = dict(code=(f'{r["code"]:04X}' if r["code"]<=0xFFFF else f'{r["code"]:08X}'),question=r["prompt"] or QUESTIONS[r["question"]][0],
                     choices=json.loads(r["choices"]),deadline=r["deadline"],revealed=revealed,entries=entries,
                     game_key=key,title=GAMES[key][0] if key in GAMES else "Intermission",voting=voting,
+                    **({"geo":dict(mode=mode_for_code(f'{r["code"]:04X}'),
+                                   markers=map_points(f'{r["code"]:04X}'),
+                                   **({"answer":winners[0],"country":markers_for_code(f'{r["code"]:04X}')[winners[0]].answer} if revealed and len(winners)==1 else {}))} if key == 'geography' else {}),
                     **({"winners":winners,"correct":winners[0] if len(winners)==1 else -1,"counts":self._counts(r)} if revealed else {}))
             return result
 
