@@ -21,7 +21,7 @@ jobs:
             binary_extension: ''
             suffix: linux-x64
           - label: macOS x64
-            runner: macos-14
+            runner: macos-15-intel
             platform: macos
             binary_extension: ''
             suffix: macos-x64

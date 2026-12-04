@@ -13,7 +13,7 @@ browser if unavailable. No duplicate engine or Data2G connection is started.
 ### Native executable packaging
 
 `workflow_dispatch` in `.github/workflows/unified-plugin.yml` runs three native
-jobs (Linux x64, Intel macOS, Windows x64):
+jobs (Linux x64, Intel macOS (15), Windows x64):
 
 1. Freeze the Python **plugin backend** with PyInstaller into one binary. This
    eliminates the need for users to install Python for the plugin itself.
