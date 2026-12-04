@@ -155,10 +155,15 @@ class RagtimeTransport:
         self._notice = None
         self._reassembler = Reassembler()
         self._stopped = False
+        # The game outbox measures retries from local enqueue time. Give a
+        # delayed RF transmission time to elicit a response before retrying.
+        self._retry_grace_until = 0.0
         self._pending_cq = None
         self._pending_cq_started = None
         self._pending_cq_legacy = False
         self._cq_retry_timer = None
+        from .airtime_status import AirtimeWait
+        self._airtime_wait = AirtimeWait(plugin, lambda message: self.on_send_status(message))
         self._debug_file = None
         if os.environ.get("RAGTIME_ARCADE_DEBUG") == "1":
             self._debug_file = Path(os.environ.get("RAGTIME_DATA_DIR", ".")) / "bridge-transport.log"
@@ -181,9 +186,39 @@ class RagtimeTransport:
         link=self.plugin.transport
         if link is None or not link.broadcast_ready or not link.host_up:
             return False
+        # Only used for optional score gossip. Reserve airtime for moves
+        # and replies; do not gate interactive sends with this heuristic.
+        left = getattr(link, "seconds_left", None)
+        raw = getattr(link, "raw", {}) or {}
+        unrestricted = getattr(link, "unrestricted", raw.get("budget", {}).get("unrestricted", False))
+        if not unrestricted and left is not None and left <= 20:
+            return False
         with self._lock:
             return (not self._waiting and self._active is None
                     and self._pending_cq is None and not self._stopped)
+
+    def app_retries_ready(self):
+        """Do not spend reliable-game retry attempts while Ragtime owns a send.
+
+        Ragtime's queued/accepted send is not evidence of RF delivery; the
+        SQLite outbox increments attempts in due_outgoing(), even when this
+        adapter suppresses a duplicate frame. Only poll retries once the
+        adapter has finished transmitting the prior outstanding message.
+        """
+        link = self.plugin.transport
+        if not self.plugin.ready or link is None or not link.host_up or not link.broadcast_ready:
+            return False
+        left = getattr(link, "seconds_left", None)
+        budget = (getattr(link, "raw", {}) or {}).get("budget") or {}
+        unrestricted = getattr(link, "unrestricted", budget.get("unrestricted", False))
+        if not unrestricted and isinstance(left, (int, float)) and left < 10:
+            return False
+        clock = getattr(self.plugin, "_clock", time.monotonic)
+        if clock() < self._retry_grace_until:
+            return False
+        with self._lock:
+            return not (self._stopped or self._active is not None or
+                        self._waiting or self._pending_cq is not None)
 
     def send(self, frame: bytes) -> None:
         frame = bytes(frame)
@@ -461,7 +496,11 @@ class RagtimeTransport:
         # This is Ragtime's own state and budget estimate, not a fabricated
         # estimate based on Arcade's local queue. It applies to *every*
         # game message, not only the Hands CQ.
-        self.on_send_status(self._describe_send_state(outgoing))
+        if outgoing.state == "queued" and outgoing.why == "budget":
+            self._airtime_wait.queued(outgoing.after_s)
+        else:
+            self._airtime_wait.clear()
+            self.on_send_status(self._describe_send_state(outgoing))
         if outgoing.state == "rejected" or outgoing.lost:
             packet = decode(self._active)
             if (isinstance(packet, Packet) and packet.kind == Kind.ROLL_CALL
@@ -486,6 +525,9 @@ class RagtimeTransport:
                     "why": outgoing.why, "held": outgoing.held,
                     "after_s": outgoing.after_s})
         elif outgoing.gone:
+            if outgoing.state == "transmitted":
+                clock = getattr(self.plugin, "_clock", time.monotonic)
+                self._retry_grace_until = max(self._retry_grace_until, clock() + 30.0)
             pkt = decode(self._active)
             if isinstance(pkt, Packet) and pkt.kind == Kind.CQ_REQUEST:
                 self._hand_handler("plain", {"outcome": "on_air"})
@@ -499,6 +541,7 @@ class RagtimeTransport:
                 self._finish()
 
     def _finish(self):
+        self._airtime_wait.clear()
         with self._lock:
             if self._active is not None:
                 self._known.discard(self._active)
@@ -597,6 +640,7 @@ class RagtimeTransport:
             self.on_status("offline", None)
 
     def close(self) -> None:
+        self._airtime_wait.clear()
         with self._lock:
             self._stopped = True
             self._waiting.clear()
@@ -1453,6 +1497,8 @@ class RagtimeArcade:
 
     def _transport(self, state):
         self.transport.transport_changed(state)
+        if self.tabs.available():
+            self.plugin.call_soon(self.tabs.changed)
 
     def _station(self, call, locator):
         if self.engine and self.engine.callsign == call:
