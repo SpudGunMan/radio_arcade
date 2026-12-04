@@ -103,8 +103,14 @@ RAGTIME_TEST_SOURCE=/storage5/dev/ragtime-arcade-test-20261204 \
   docker compose -f compose.ragtime-test.yaml --profile live-preview up -d live-preview
 ```
 
-Open `http://10.168.1.109:6093/vnc.html`. The preview is a distinct window
-and does not change the real two-window test container.
+Open `http://10.168.1.109:6093/vnc.html`. The preview is an independent
+full-screen 16:9 Qt broadcast display. Press F11 to toggle fullscreen and
+Escape to close (restart only the optional `live-preview` service to reopen).
+The preview does not change the two-station fake-air Ragtime test container.
+The presentation uses measured text wrapping, distinct countdown/game-code
+cards, spacious voting rows with animated progress, a live leaderboard and
+achievement alerts. The 4-hex code is never painted over the clock; both fit
+at stream resolution and in the smaller 960x540 window test.
 
 ## Return-path / client-discovery design
 

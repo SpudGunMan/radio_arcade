@@ -12,7 +12,7 @@ import random
 import time
 from pathlib import Path
 from PySide6.QtCore import Qt, QRectF, QTimer
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPen, QBrush
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QRadialGradient, QPainter, QPainterPath, QPen, QBrush
 from PySide6.QtWidgets import QApplication, QWidget
 from .live_presentation import countdown, VoteMotion, AchievementFeed
 from .live_receivers import next_switch, read_status
@@ -180,7 +180,11 @@ class BroadcastCanvas(QWidget):
             painter=QPainter(self)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing,True)
             painter.setRenderHint(QPainter.RenderHint.TextAntialiasing,True)
-            painter.scale(self.width()/1920,self.height()/1080)
+            painter.fillRect(self.rect(),QColor(BG))
+            # Preserve 16:9 composition if a client resizes the window.
+            scale=min(self.width()/1920,self.height()/1080)
+            painter.translate((self.width()-1920*scale)/2,(self.height()-1080*scale)/2)
+            painter.scale(scale,scale)
             self.draw_board(painter,display,notice)
             painter.end()
         except Exception as exc:
@@ -191,126 +195,248 @@ class BroadcastCanvas(QWidget):
             p.end()
             self._last_draw_error=str(exc)
 
+    def glass(self,p,x,y,w,h,*,accent=None,glow=False,r=23,fill='#10253A'):
+        """Consistent dark-glass card with subtle shadow, rim and top sheen."""
+        if glow and accent:
+            for n in (13,8,4):
+                c=QColor(accent);c.setAlpha(10 if n==13 else 15 if n==8 else 20)
+                p.setPen(Qt.PenStyle.NoPen);p.setBrush(c)
+                p.drawRoundedRect(QRectF(x-n/2,y-n/2,w+n,h+n),r+n/3,r+n/3)
+        shadow=QColor('#01070C');shadow.setAlpha(90)
+        p.setPen(Qt.PenStyle.NoPen);p.setBrush(shadow)
+        p.drawRoundedRect(QRectF(x+1,y+7,w,h),r,r)
+        g=QLinearGradient(x,y,x+w*.45,y+h)
+        g.setColorAt(0,QColor(fill))
+        g.setColorAt(.54,QColor('#11273C'))
+        g.setColorAt(1,QColor('#0C2032'))
+        p.setBrush(QBrush(g))
+        rim=QColor(accent if accent else '#36536A')
+        rim.setAlpha(145 if accent else 175)
+        p.setPen(QPen(rim,1.3))
+        p.drawRoundedRect(QRectF(x,y,w,h),r,r)
+        sheen=QLinearGradient(x,y,x,y+57)
+        sheen.setColorAt(0,QColor(255,255,255,17))
+        sheen.setColorAt(1,QColor(255,255,255,0))
+        path=QPainterPath();path.addRoundedRect(QRectF(x+2,y+2,w-4,h-4),r-1,r-1)
+        p.save();p.setClipPath(path);p.fillRect(QRectF(x+2,y+2,w-4,57),QBrush(sheen));p.restore()
+
+    def pill(self,p,x,y,label,*,accent=MINT,fill='#153E3D',w=None,h=31,size=15):
+        font=QFont('DejaVu Sans',int(size));font.setBold(True)
+        metrics=QFontMetrics(font)
+        if w is None:w=metrics.horizontalAdvance(str(label))+32
+        self.box(p,x,y,w,h,fill,None,h/2)
+        self.text(p,x+16,y+(h-metrics.height())/2,label,size,accent,True,
+                  max_width=w-30)
+        return w
+
+    def fitted_text(self,p,x,y,value,width,*,size=64,min_size=18,color=INK,bold=True):
+        """Single-line type scaled to fit, never paint beyond the assigned card."""
+        for pt in range(size,min_size-1,-1):
+            font=QFont('DejaVu Sans',pt);font.setBold(bold)
+            if QFontMetrics(font).horizontalAdvance(str(value))<=width:
+                return self.text(p,x,y,value,pt,color,bold)
+        return self.text(p,x,y,value,min_size,color,bold,max_width=width)
+
+    def atmosphere(self,p):
+        bg=QLinearGradient(0,0,1920,1080)
+        bg.setColorAt(0,QColor('#071520'))
+        bg.setColorAt(.55,QColor('#071A29'))
+        bg.setColorAt(1,QColor('#11172C'))
+        p.fillRect(QRectF(0,0,1920,1080),QBrush(bg))
+        for cx,cy,r,color in ((1060,95,620,'#236E89'),(150,850,520,'#0B7568'),
+                               (1840,700,550,'#463C8A')):
+            glow=QRadialGradient(cx,cy,r)
+            a=QColor(color);a.setAlpha(65)
+            glow.setColorAt(0,a);a.setAlpha(0);glow.setColorAt(1,a)
+            p.setBrush(QBrush(glow));p.setPen(Qt.PenStyle.NoPen)
+            p.drawEllipse(QRectF(cx-r,cy-r,r*2,r*2))
+        p.setPen(QPen(QColor(83,132,166,20),1))
+        for x in range(0,1921,80):p.drawLine(x,0,x,1080)
+        for y in range(0,1081,80):p.drawLine(0,y,1920,y)
+        # Stable pinprick highlights; no random shimmer/flicker.
+        for x,y in ((680,40),(1224,70),(1750,157),(132,880),(1300,885)):
+            p.setPen(Qt.PenStyle.NoPen);p.setBrush(QColor(105,229,221,105))
+            p.drawEllipse(QRectF(x,y,3,3))
+
     def draw_board(self,p,d,notice):
-        grad=QLinearGradient(0,0,1920,1080)
-        grad.setColorAt(0,QColor('#071524'));grad.setColorAt(.65,QColor('#0B2033'))
-        grad.setColorAt(1,QColor('#121C36'))
-        p.fillRect(QRectF(0,0,1920,1080),QBrush(grad))
-        p.setPen(QPen(QColor('#193349'),1))
-        for x in range(0,1921,64):p.drawLine(x,0,x,1080)
-        for y in range(0,1081,64):p.drawLine(0,y,1920,y)
-        self.box(p,36,30,1848,118,'#10273C',STROKE,24)
-        self.box(p,61,53,13,72,MINT,None,6)
-        self.text(p,93,51,'RADIO',25,BLUE,True)
-        self.text(p,90,78,'ARCADE LIVE',42,INK,True)
-        self.text(p,950,55,'ON THE AIR  /  IN THE GAME',20,MUTED,True)
-        self.text(p,950,94,f'{d["mode"].upper()}  •  {d["title"].upper()}',19,MINT,True,max_width=670)
-        self.box(p,1690,63,160,51,'#273850',GOLD,15)
-        self.text(p,1770,74,'DEMO' if self.demo else 'LIVE BOARD',17,GOLD,True,align='right')
-        # Major event and phase countdown, always visible.
-        self.box(p,36,170,1256,259,SURFACE,STROKE,23)
+        self.atmosphere(p)
         phase=d['phase']
-        label=d['label']
-        seconds=self._seconds(d['timer'])
-        urgent=seconds is not None and seconds<=10 and phase in ('voting','accepting','reveal')
-        beat=.5+.5*math.sin(time.monotonic()*5) if urgent else 0
-        timer_colour=PINK if urgent and beat>.4 else GOLD
-        self.text(p,71,201,label,24,MINT,True)
-        self.text(p,70,234,d['timer'],108,timer_colour,True,max_width=800)
-        self.text(p,78,349,'GAME CODE  '+(d['code'] or '—'),22,MUTED,True)
-        instruction='VOTE' if d['voting'] else 'ANSWER'
-        self.text(p,78,392,f'{instruction} IN RADIO ARCADE  ›  LIVE GAMES  ›  A–D',18,MINT,True)
-        self.text(p,820,359,'VOTES' if d['voting'] else 'ENTRIES',15,MUTED,True)
-        self.text(p,1007,374,str(d['total'] if d['voting'] else d['submissions']),35,MINT,True,align='right')
-        # Right rail: rankings and special achievements.
-        self.box(p,1314,170,570,705,SURFACE,STROKE,23)
-        self.text(p,1351,203,'🏆  EVENT LEADERBOARD',27,GOLD,True)
+        is_vote=d['voting']
+        now=time.monotonic()
+        left,mid,right=40,762,1312
+        # Branding/nav: purposefully sparse so it reads at 720p.
+        self.glass(p,40,28,1840,112,r=24)
+        self.box(p,63,48,67,68,'#174B55',MINT,17)
+        p.setPen(QPen(QColor(MINT),3));p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(QRectF(79,65,35,24),5,5)
+        p.drawLine(87,77,97,77);p.drawLine(92,72,92,82)
+        p.setPen(Qt.PenStyle.NoPen);p.setBrush(QColor(GOLD))
+        p.drawEllipse(QRectF(109,71,5,5));p.drawEllipse(QRectF(114,78,5,5))
+        self.text(p,149,46,'RADIO ARCADE',36,INK,True)
+        self.pill(p,585,58,'LIVE',accent=BG,fill=MINT,w=90,size=17)
+        self.text(p,149,93,'THE ON-AIR GAME SHOW',16,MUTED,True)
+        self.text(p,1065,50,d['title'].upper(),20,MUTED,True,max_width=550)
+        self.text(p,1065,87,'PARTY TOURNAMENT  /  '+d['mode'].upper(),16,MINT,True,max_width=490)
+        self.pill(p,1656,61,'SIMULATION' if self.demo else 'LIVE BOARD',
+                  accent=GOLD,fill='#4B3B25',w=195,size=13)
+
+        # Two separate, non-overlapping hero cards. Code never shares timer
+        # typography region; their coordinates are deliberately disjoint.
+        timer_accent=PINK if (self._seconds(d['timer']) is not None and
+            self._seconds(d['timer'])<=10 and phase in ('voting','accepting','reveal')) else GOLD
+        self.glass(p,40,161,700,245,accent=timer_accent,glow=timer_accent==PINK)
+        self.text(p,78,184,d['label'].upper(),22,MINT,True)
+        self.fitted_text(p,72,225,d['timer'],624,size=84,min_size=58,
+                         color=timer_accent,bold=True)
+        # Fine progress accent at the base, visual indicator, not a fabricated
+        # percentage or time since start.
+        p.setPen(QPen(QColor('#42647B'),1))
+        p.drawLine(79,357,696,357)
+        self.text(p,78,371,'ROUND CLOCK',17,MUTED,True)
+        p.setPen(Qt.PenStyle.NoPen)
+        for j in range(10):
+            c=QColor(timer_accent if j==int(now*1.2)%10 else '#284D60')
+            p.setBrush(c);p.drawRoundedRect(QRectF(485+j*19,380,13,5),2,2)
+
+        self.glass(p,762,161,528,245,accent=BLUE,glow=True)
+        self.text(p,796,183,'YOUR GAME CODE',21,BLUE,True)
+        code=d['code'] or '----'
+        self.fitted_text(p,796,218,code,345,size=70,min_size=50,color=INK)
+        signals=d['total'] if is_vote else d['submissions']
+        self.pill(p,1166,246,str(signals)+' RX',accent=MINT,fill='#1A4B43',w=92,size=15)
+        p.setPen(QPen(QColor('#3B647B'),1))
+        p.drawLine(795,339,1253,339)
+        tag='VOTE  /  '+('NEXT GAME' if code.startswith('3') else 'NEXT BAND') if is_vote else 'PLAY  /  '+d['title'].upper()
+        self.fitted_text(p,797,346,tag,455,size=18,min_size=14,color=MINT)
+        self.fitted_text(p,797,377,'RADIO ARCADE  ›  LIVE GAMES  ›  A–D',448,
+                         size=17,min_size=13,color=MUTED)
+
+        # Top-right scoreboard with coherent row spacing and warm leader glow.
+        self.glass(p,1312,161,568,715,accent=None)
+        self.text(p,1350,189,'LEADERBOARD',28,INK,True)
+        self.pill(p,1746,185,'TOP 5',accent=GOLD,fill='#463A2B',w=93,size=14)
+        p.setPen(QPen(QColor('#36566A'),1));p.drawLine(1350,238,1843,238)
         scores=d['scores'][:5]
         if scores:
+            key=tuple((x.get('callsign'),x.get('points')) for x in scores)
+            if key!=tuple(self.last_scores):
+                self.last_scores=list(key);self.scores_start=now
             for i,row in enumerate(scores):
-                y=257+i*76
-                self.box(p,1347,y,510,65,'#18364A' if i==0 else '#142B3D',GOLD if i==0 else STROKE,12)
-                self.text(p,1362,y+12,f'{i+1:02d}',28,GOLD if i==0 else MUTED,True)
-                self.text(p,1422,y+13,row.get('callsign','?'),23,INK,True,max_width=280)
-                self.text(p,1823,y+12,str(row.get('points',0)),26,MINT,True,align='right')
+                y=259+i*73
+                leader=i==0
+                pulse=max(0,1-(now-self.scores_start)/2) if leader else 0
+                self.glass(p,1350,y,494,62,accent=GOLD if leader else None,
+                           glow=bool(leader and pulse>.1),r=13,fill='#1E3749' if leader else '#162C3F')
+                self.box(p,1364,y+12,42,38,'#4C3A29' if leader else '#1B3B4D',None,10)
+                self.text(p,1375,y+16,f'{i+1:02d}',20,GOLD if leader else MUTED,True)
+                self.text(p,1420,y+16,row.get('callsign','?'),21,INK,True,max_width=265)
+                self.text(p,1814,y+15,str(row.get('points',0)),23,MINT,True,align='right')
         else:
-            self.text(p,1380,310,'Your callsign could be first!',21,MUTED)
-            self.text(p,1380,348,'Earn points by playing rounds.',18,MUTED)
-        self.box(p,1348,669,502,174,'#18354A',STROKE,15)
-        self.text(p,1371,686,'✦  ACHIEVEMENT UNLOCKED',19,MINT,True)
+            self.text(p,1380,299,'The leaderboard awaits',23,INK,True)
+            self.wrapped(p,1380,346,'Get on the board with your first correct answer.',
+                         425,95,size=21,max_lines=3,color=MUTED,bold=False)
+            self.box(p,1380,464,415,8,'#244257',None,4)
+            self.box(p,1380,494,340,8,'#1B3649',None,4)
+
+        p.setPen(QPen(QColor('#36566A'),1));p.drawLine(1350,649,1844,649)
+        self.text(p,1350,671,'MOMENT OF GLORY',18,MINT,True)
         if notice:
-            # Soft entrance pulse lasts under half a second, never flashes.
-            self.box(p,1367,723,470,111,'#18483E',MINT,13,1+round(self.feed.emphasis()*3))
-            self.text(p,1381,728,notice.get('callsign','?'),25,INK,True,max_width=200)
-            self.text(p,1807,734,notice.get('title',''),16,GOLD,True,align='right')
-            self.wrapped(p,1382,776,notice.get('detail',''),435,50,size=17,
-                         min_size=13,max_lines=2,color=MUTED,bold=False)
+            pulse=self.feed.emphasis()
+            self.glass(p,1349,711,496,137,accent=MINT,glow=pulse>.08,r=17,fill='#173F40')
+            self.text(p,1370,729,notice.get('callsign','?'),25,INK,True,max_width=230)
+            self.pill(p,1613,730,notice.get('title','ACHIEVEMENT').upper(),
+                      accent=GOLD,fill='#3D3929',w=210,h=29,size=12)
+            self.wrapped(p,1371,774,notice.get('detail',''),447,66,
+                         size=19,min_size=14,max_lines=2,color=MUTED,bold=False)
         else:
-            self.text(p,1379,740,'New bands  •  New SDRs',20,MUTED)
-            self.text(p,1379,781,'Achievements appear as they happen.',17,MUTED)
-        # Round prompt and answer ballot.
-        self.box(p,36,448,1256,427,SURFACE,STROKE,23)
-        self.text(p,72,471,d['title'].upper(),23,PURPLE,True,max_width=1165)
-        # The question and choices have separate, measured wrapping regions.
-        # Never draw options across the tally/leaderboard column.
-        self.wrapped(p,72,506,d['prompt'],1178,92,size=27,min_size=16,
+            self.glass(p,1349,711,496,137,r=17,fill='#142F42')
+            self.text(p,1372,735,'NEW BAND  +  NEW SDR',19,INK,True)
+            self.wrapped(p,1372,780,'Player achievements shine here as they happen.',
+                         433,54,size=17,color=MUTED,bold=False,max_lines=2)
+
+        # Game question/voting section: dynamic choice heights use available
+        # space rather than leave the two-choice ballot mostly empty.
+        self.glass(p,40,426,1250,450)
+        self.pill(p,76,448,'LIVE VOTE' if is_vote else 'QUESTION',
+                  accent=BG,fill=PURPLE if is_vote else BLUE,w=154,size=14)
+        self.text(p,251,451,d['title'].upper(),20,MUTED,True,max_width=995)
+        self.wrapped(p,76,492,d['prompt'],1159,96,size=30,min_size=18,
                      max_lines=3,color=INK,bold=True)
-        if not d['choices']:
-            self.text(p,110,648,'NEXT ROUND STARTING SOON',33,MUTED,True)
+        p.setPen(QPen(QColor('#305266'),1));p.drawLine(77,595,1253,595)
+        options=d['choices'][:4]
+        if not options:
+            self.text(p,110,650,'NEXT ROUND STARTING SOON',31,MUTED,True)
         else:
-            options=d['choices'][:4]
-            active_vote=self.motion.values() if d['voting'] else []
+            n=len(options)
+            height=57 if n==4 else 74 if n==3 else 93 if n==2 else 129
+            gap=8 if n>=3 else 13
+            top=609
+            # The lower right is a reserved 200px tally/status column.
             for i,choice in enumerate(options):
-                y=606+i*63
+                y=top+i*(height+gap)
                 leading=i in d['leaders']
-                just_changed=d['voting'] and self.motion.pulse(i)
+                newvote=is_vote and self.motion.pulse(i)
                 accent=ACCENTS[i]
                 highlight=MINT if leading else accent
-                stroke=highlight if leading or just_changed else '#345164'
-                self.box(p,72,y,1182,58,'#1C354B' if leading else '#182D41',stroke,11,2 if leading or just_changed else 1)
-                if d['voting']:
-                    fraction=active_vote[i] if i<len(active_vote) else 0
-                    if fraction>0:self.box(p,75,y+4,max(3,1176*fraction),50,'#245B58' if leading else '#293F63',None,9)
-                self.box(p,82,y+9,41,40,highlight,None,9)
-                self.text(p,92,y+15,chr(65+i),19,BG,True)
-                # The answer takes its own space; markers and counts occupy
-                # a fixed, non-overlapping right-hand segment.
-                answer_width=757 if d['voting'] else 975
-                point_size,lines,line_height=self.fitted_lines(choice,answer_width,50,
-                                        size=19,min_size=13,max_lines=2,bold=True)
-                top=y+max(3,(58-len(lines)*line_height)/2)
-                for j,line in enumerate(lines):
-                    self.text(p,140,top+j*line_height,line,point_size,INK,True)
-                if d['voting']:
+                self.glass(p,76,y,1177,height,accent=highlight if leading else None,
+                           glow=False,r=12,fill='#1B3247' if leading else '#142D40')
+                bars=self.motion.values() if is_vote else []
+                fraction=bars[i] if i<len(bars) else 0
+                if is_vote and fraction>0:
+                    filled=min(1165,max(2,1165*fraction))
+                    p.save();p.setOpacity(.17)
+                    self.box(p,82,y+4,filled,height-8,
+                             MINT if leading else BLUE,None,9)
+                    p.restore()
+                    self.box(p,82,y+height-11,filled,7,
+                             MINT if leading else BLUE,None,3)
+                icon_y=y+(height-43)/2
+                self.box(p,90,icon_y,43,43,highlight,None,12)
+                self.text(p,101,icon_y+7,chr(65+i),21,BG,True)
+                reserved=840 if is_vote else 1020
+                self.wrapped(p,150,y+max(4,(height-51)/2),choice,reserved-150,
+                             height-8,size=23 if n<=2 else 20,min_size=13,
+                             max_lines=3 if n<=2 else 2,color=INK,bold=True)
+                if is_vote:
                     count=d['counts'][i] if i<len(d['counts']) else 0
-                    if leading or just_changed:
-                        badge='LEADING' if leading else 'NEW VOTE'
-                        self.box(p,914,y+15,111,27,'#164C45' if leading else '#5A4723',None,8)
-                        self.text(p,926,y+18,badge,12,MINT if leading else GOLD,True)
-                    # Always right aligned and bounded strictly after badge.
-                    self.text(p,1221,y+14,vote_tally_label(count,d['total']),18,highlight,True,align='right')
+                    if leading or newvote:
+                        self.pill(p,887,y+(height-30)/2,'LEADING' if leading else 'NEW VOTE',
+                                  accent=MINT if leading else GOLD,
+                                  fill='#164940' if leading else '#4A3C28',w=114,h=30,size=12)
+                    self.text(p,1224,y+(height-29)/2,vote_tally_label(count,d['total']),
+                              21,highlight,True,align='right')
                 elif d['revealed'] and leading:
-                    self.text(p,1221,y+15,'✓  WINNER',17,MINT,True,align='right')
-        # SDR status: only show a countdown if an upstream controller reports one.
-        self.box(p,36,895,1848,153,'#10283B',STROKE,24)
-        self.text(p,72,914,'RECEIVING ON',16,MUTED,True)
-        self.wrapped(p,72,940,d['receiver'],620,58,size=24,min_size=15,
+                    self.pill(p,1085,y+(height-32)/2,'WINNER',accent=MINT,
+                              fill='#164940',w=130,h=32,size=15)
+            if n<=2 and is_vote:
+                self.text(p,85,837,'LIVE RESULTS  /  VOTES COUNTED ONCE PER CALLSIGN',
+                          15,MUTED,True,max_width=1100)
+
+        # Bottom radio information: receiver identity and a distinct upcoming
+        # switch countdown, with no invented ETA when no schedule is reported.
+        self.glass(p,40,898,1840,147,r=24)
+        self.glass(p,57,914,673,114,r=16,fill='#142D41')
+        self.text(p,77,927,'LISTENING VIA SDR',16,MUTED,True)
+        self.wrapped(p,77,949,d['receiver'],595,53,size=24,min_size=16,
                      max_lines=2,color=INK,bold=True)
-        self.text(p,72,1007,(d['band'] or 'BAND NOT REPORTED')+'  •  '+d['rx_state'].replace('_',' ').upper(),16,MINT,True,max_width=640)
-        self.box(p,760,911,1091,117,'#173248',STROKE,17)
-        self.text(p,788,922,'NEXT SDR SWITCH  •  PLANNED',17,MUTED,True)
+        self.text(p,77,1004,(d['band'] or 'BAND UNKNOWN')+'  /  '+d['rx_state'].replace('_',' ').upper(),
+                  14,MINT,True,max_width=618)
+        self.glass(p,748,914,1114,114,r=16,fill='#142D41')
+        self.text(p,774,927,'UP NEXT  /  SDR SWITCH',16,MUTED,True)
         switch=d['switch']
         if switch:
-            self.text(p,789,950,switch['label'],46,GOLD,True)
-            self.wrapped(p,1090,954,switch['next'],718,60,size=22,
-                         min_size=14,max_lines=2,color=INK,bold=True)
+            self.fitted_text(p,774,952,switch['label'],290,size=50,min_size=34,
+                             color=GOLD)
+            self.wrapped(p,1090,960,switch['next'],733,55,size=24,min_size=15,
+                         max_lines=2,color=INK,bold=True)
+            self.pill(p,1707,930,'PLANNED',accent=GOLD,fill='#443B27',w=123,h=27,size=12)
         else:
-            self.text(p,788,960,'NO SWITCH SCHEDULE REPORTED',24,MUTED,True)
-        # Faint entrance line, not a fabricated transition deadline.
-        age=time.monotonic()-self.phase_time
-        if age<1.8:
-            p.setPen(QPen(QColor(MINT),4))
-            p.drawLine(38,440,38+round(1252*min(1,age/1.8)),440)
+            self.text(p,774,970,'NO SWITCH SCHEDULE REPORTED',23,MUTED,True)
+        # Subtle phase-transition underline, never obscures text.
+        age=now-self.phase_time
+        if age<1.3:
+            p.setPen(QPen(QColor(MINT),3))
+            p.drawLine(45,416,45+int(1240*min(1,age/1.3)),416)
 
     @staticmethod
     def _seconds(value):
