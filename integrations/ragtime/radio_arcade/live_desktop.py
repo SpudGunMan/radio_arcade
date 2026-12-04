@@ -70,9 +70,9 @@ def show_live_games(parent):
             return
         hint=code_hint(code)
         title=hint["title"] if hint else "Legacy / unrecognized game"
-        action=hint["activity"] if hint else "answer"
+        activity=hint["activity"] if hint else "answer"
         answer,ok=QInputDialog.getItem(d,title+" · "+code,
-            "Select " + ("your vote" if action=="vote" else "your answer") + " from the announced choices",list("ABCD"),0,False)
+            "Select " + ("your vote" if activity=="vote" else "your answer") + " from the announced choices",list("ABCD"),0,False)
         if ok:action(lambda:e.submit_live_answer(code,answer))
     host=QPushButton("Host event");host.clicked.connect(start);row.addWidget(host)
     send=QPushButton("Submit answer / vote");send.clicked.connect(submit);row.addWidget(send)
