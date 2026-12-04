@@ -12,6 +12,22 @@ def show_live_games(parent):
     if existing and existing.isVisible():
         existing.raise_();return
     d=QDialog(parent);parent._live_dialog=d
+    # Qt's system palette may be light even in the dark Ragtime desktop.
+    # Style the complete control window, not only the countdown and labels.
+    d.setStyleSheet("""
+        QDialog { background-color:#081B2B; color:#EAF7FD; }
+        QLabel { color:#EAF7FD; }
+        QTextBrowser { background:#10273A; color:#EAF7FD;
+            border:1px solid #385A70; border-radius:12px; padding:11px; }
+        QPushButton { background:#184156; color:#F1FBFF;
+            border:1px solid #47748A; border-radius:9px;
+            padding:9px 12px; font-weight:bold; }
+        QPushButton:hover { border-color:#46E7B6; background:#22546A; }
+        QPushButton:disabled { color:#7795A6; background:#152939; border-color:#2C4251; }
+        QScrollBar:vertical { background:#10273A; width:12px; }
+        QScrollBar::handle:vertical { background:#3B6778; border-radius:5px; }
+        QProgressBar { background:#0D2736; border:1px solid #385A70; border-radius:6px; }
+    """)
     from .live_feed_hosts import ShowHosts,selected_stream_url
     follower=ShowHosts(e)
     d.setWindowTitle("Radio Arcade · Live Games");d.resize(850,680)
@@ -20,6 +36,15 @@ def show_live_games(parent):
     heading=QLabel("RADIO ARCADE LIVE")
     heading.setStyleSheet("font-size:20px;font-weight:bold;color:#00cfa7")
     root.addWidget(heading)
+    # The spectator PIN is public by design; never display header credentials.
+    from .live_broadcast import configured_netbird_pin
+    pin=configured_netbird_pin()
+    if pin:
+        pin_label=QLabel('WEB VIEWER PIN  '+pin+'   ·   arcade-live.ag7su.com')
+        pin_label.setStyleSheet('color:#FFCF78;background:#3D3022;'
+            'border:1px solid #927144;border-radius:9px;padding:11px;'
+            'font-size:19px;font-weight:900')
+        root.addWidget(pin_label)
     from .live_presentation import countdown, VoteMotion, AchievementFeed
     motion=VoteMotion()
     feed=AchievementFeed()

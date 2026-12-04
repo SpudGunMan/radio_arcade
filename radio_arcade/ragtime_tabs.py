@@ -847,6 +847,11 @@ class NativeArcadeTabs:
                ui.button("live-feeds","Show sources"),
                ui.button("live-refresh","Refresh")]
         side=[]
+        from .live_broadcast import configured_netbird_pin
+        viewer_pin=configured_netbird_pin()
+        if viewer_pin:
+            side.append(ui.label('WEB VIEWER PIN  '+viewer_pin))
+            side.append(ui.label('arcade-live.ag7su.com · spectator login'))
         timing=data.get('timing') or {}
         if timing:
             from .live_presets import PRESETS

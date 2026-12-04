@@ -588,3 +588,29 @@ advertise it in the read-only state response using the existing
 for older or unavailable feeds. No RF or authentication header is sent by
 the browser-launch action. Other hosts without a stream URL leave the button
 disabled.
+
+### Streamer desktop styling and persistent window positions
+
+The standalone **Live Games** Qt control window uses the full dark Arcade
+color palette (including the document browser and buttons). Its public
+NetBird **WEB VIEWER PIN** banner is visible when the stream container
+sets `RADIO_ARCADE_LIVE_NETBIRD_PIN`; the native Ragtime Live tab sidebar
+shows the PIN as well. The 16:9 `BroadcastCanvas` keeps its own dark-glass
+PIN pill. Never display a private NetBird Header Auth credential here.
+
+The production Ragtime desktop can mount
+`scripts/stream-window-layout.py` at `/opt/window-layout.py` and start it
+in `launch-stream.sh` with `python3 /opt/window-layout.py &`. The watcher
+uses `wmctrl` to remember Ragtime, Data2G, Radio Arcade, Live Games, and
+the broadcast's `(x,y,width,height)` in
+`/state/arcade/window-layout.json`, which is on an existing persistent
+Docker volume. It restores each window once when that window appears, and
+then saves later user moves/resizes. The old unconditional startup
+`wmctrl` reset block must be removed to avoid overwriting saved layouts.
+Only coordinates and generic window identifiers are stored, not titles
+or user secrets. The layout watcher runs independently of game state or
+RF; no radio/stream protocols change.
+
+The 6092 two-client simulated test was refreshed for visual UI testing;
+changing the streaming container is independent of merging the integration
+branch into main.

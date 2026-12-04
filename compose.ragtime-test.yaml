@@ -41,6 +41,8 @@ services:
       # Do not paste a real credential into this compose file.
       RADIO_ARCADE_AG7SU_AUTH_HEADER: "${RADIO_ARCADE_LIVE_FEED_AUTH_HEADER:-}"
       RADIO_ARCADE_AG7SU_AUTH_VALUE: "${RADIO_ARCADE_LIVE_FEED_AUTH_VALUE:-}"
+      # Viewer PIN is operator-supplied; never store its value in Git.
+      RADIO_ARCADE_LIVE_NETBIRD_PIN: "${RADIO_ARCADE_LIVE_NETBIRD_PIN:-}"
       SCREEN_WIDTH: "1440"
       SCREEN_HEIGHT: "900"
       PYTHONDONTWRITEBYTECODE: "1"

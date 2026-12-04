@@ -230,3 +230,17 @@ def test_read_only_feed_join_uses_extended_code_without_automatic_transmit(monke
     assert seen==['2ABC-4000']
     assert engine.sent==[('2ABC-4000','C')]
     dialog.close();parent.close()
+
+
+def test_live_controls_use_dark_palette_and_public_pin(monkeypatch):
+    from PySide6.QtWidgets import QApplication,QLabel
+    app=QApplication.instance() or QApplication([])
+    monkeypatch.setenv('RADIO_ARCADE_LIVE_NETBIRD_PIN','246810')
+    parent=QWidget();engine=StubEngine();parent.engine=engine
+    show_live_games(parent)
+    dialog=parent._live_dialog
+    css=dialog.styleSheet()
+    assert 'QDialog { background-color:#081B2B' in css
+    assert 'QTextBrowser { background:#10273A' in css
+    assert any('WEB VIEWER PIN  246810' in label.text() for label in dialog.findChildren(QLabel))
+    dialog.close();parent.close()
