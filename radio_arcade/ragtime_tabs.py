@@ -852,9 +852,7 @@ class NativeArcadeTabs:
         r=data["round"]
         player=self._live_player
         tools=[ui.button("live-start","Host event",enabled=not data["active"]),
-               ui.entry('live-code',value=player['typing'],
-                   placeholder='4 / 8 hex game code',max=9,live=False),
-               ui.button('live-submit','Load game'),
+               ui.button('live-submit','Enter game code',tip='Load a 4 or 8 character code without transmitting'),
                ui.button("live-reveal","Reveal",enabled=bool(data["active"] and r and not r["revealed"])),
                ui.button("live-next","Next round",enabled=bool(data["active"] and data.get("mode")=="manual" and r and r["revealed"])),
                ui.button("live-end","End event",enabled=data["active"]),
@@ -1145,7 +1143,16 @@ class NativeArcadeTabs:
             if cue and cue.get('active'):
                 self._live_load_code(cue.get('extended_code') or cue.get('round_code'),follow=True)
         elif control=="live-submit":
-            self._live_load_code(self._live_player['typing'])
+            def load_manual(values):
+                if values is not None:
+                    code=str(values.get('code') or '').strip().upper()
+                    self._live_player['typing']=code
+                    self._live_load_code(code)
+            self.plugin.ask('Enter game code',fields=[
+                ui.text_field('code',label='4 or 8 hexadecimal characters',
+                              value=self._live_player['typing'],max=9)],
+                text='Works without a show feed. Loading a code does not transmit.',
+                ok='Load game',cancel='Cancel',tab='arcade:live',on_answer=load_manual)
         elif control=="live-reveal":self._perform(e.live_games.reveal)
         elif control=="live-next":
             from .live_games import GAMES

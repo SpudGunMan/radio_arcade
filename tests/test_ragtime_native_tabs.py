@@ -164,6 +164,29 @@ class NativeTabTests(unittest.TestCase):
         self.assertIn('Club One',self.ab.tabs._live_follower.profiles)
         self.assertEqual(self.ab.tabs._live_follower.selected,'')
 
+    def test_manual_code_dialog_survives_live_refresh_and_cancel(self):
+        from radio_arcade.live_games import LiveGames
+        tabs=self.ab.tabs
+        tabs.show_live_games();pump(self.a,self.b)
+        before=len(self.b.sent)
+        tabs.control('arcade:live','live-submit',None,'');pump(self.a,self.b)
+        tabs.changed();pump(self.a,self.b)
+        self.b.answer_ask({'code':'1abc'});pump(self.a,self.b)
+        assert tabs._live_player['code']=='1ABC'
+        tabs.control('arcade:live','live-submit',None,'');pump(self.a,self.b)
+        self.b.answer_ask(None);pump(self.a,self.b)
+        assert tabs._live_player['code']=='1ABC'
+        host=LiveGames(':memory:');host.start(1,game='trivia')
+        try:
+            code=host.snapshot()['round']['extended_code']
+            tabs.control('arcade:live','live-submit',None,'');pump(self.a,self.b)
+            tabs.changed();pump(self.a,self.b)
+            self.b.answer_ask({'code':code});pump(self.a,self.b)
+            assert tabs._live_player['code']==code
+            assert tabs._live_player['challenge']['prompt']==host.snapshot()['round']['question']
+            assert len(self.b.sent)==before
+        finally:host.close()
+
     def test_dx_checkin_prompts_grid_and_never_transmits_until_confirmation(self):
         self.ab.tabs.show_live_games();pump(self.a,self.b)
         before=len(self.b.sent)
