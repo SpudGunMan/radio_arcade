@@ -66,6 +66,8 @@ class ArcadeService:
         self.compact_turns = (bool(getattr(transport, "supports_compact", False))
                               if compact_turns is None else bool(compact_turns)) and not observer_mode
         self.store = store or SessionStore((SessionStore.default_observer_path() if observer_mode else None))
+        from .live_games import LiveGames
+        self.live_games = LiveGames(":memory:" if str(self.store.path)==":memory:" else str(self.store.path) + ".live.sqlite3")
         self._opaque_log = opaque_logger(self.store.path.parent)
         self.registry = registry or builtin_registry()
         self._lock = threading.RLock()
@@ -778,6 +780,14 @@ class ArcadeService:
             self._emit("station_identified", callsign=self.callsign, mode="ascii-data")
             self._emit("transmission_complete", **details)
             return True
+
+    def submit_live_answer(self, code, answer):
+        from .live_games import submission
+        if not self.tx_enabled or self.observer_mode:
+            raise ValueError("Enable TX in a player client to submit")
+        if self.live_games.snapshot()["active"]:
+            raise ValueError("Live game host does not transmit answers")
+        self._transmit(encode(submission(self.callsign,code.strip().upper(),answer)))
 
     def _transmit(self, frame: bytes) -> None:
         self._last_tx_activity = time.monotonic()
@@ -1727,6 +1737,9 @@ class ArcadeService:
                 packet = self._expand_compact(packet)
             if packet.source != self.callsign:
                 self._last_rx_activity = time.monotonic()
+            if packet.kind == Kind.LIVE_SUBMISSION:
+                if self.live_games.receive(packet): self._emit("live_games_updated")
+                return  # Never enter the normal game ACK / invite path.
             if self._score_witness is not None:
                 self._score_witness.receive(packet)  # observe public packets only; no RF side effects
             self._handle(packet,ref=ref)
@@ -2590,6 +2603,7 @@ class ArcadeService:
 
     def _retry_loop(self) -> None:
         while not self._stop.wait(0.5):
+            if self.live_games.tick(): self._emit("live_games_updated")
             if not self.tx_enabled:
                 continue
             if self.station_id_enabled:
@@ -2632,4 +2646,5 @@ class ArcadeService:
             self._send_station_id(force=True)
         self.transport.close()
         self._worker.join(timeout=2.0)
+        self.live_games.close()
         self.store.close()

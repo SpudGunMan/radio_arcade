@@ -194,7 +194,8 @@
           <label>Data2G host<input name="host" placeholder="127.0.0.1" autocomplete="off"></label>
           <label>Play mode<select name="transport"><option value="broadcast">Over-the-air multiplayer · broadcast</option><option value="connected">Over-the-air multiplayer · connected</option><option value="practice">Play against the computer</option></select></label>
           <button id="advanced-radio" class="button" type="button" aria-expanded="false">Advanced radio settings ▸</button>
-          <label>Broadcast group<input name="group" maxlength="10" value="RAGAMES"></label>
+          <label>Broadcast framing<select name="broadcast_framing"><option value="native">Native / legacy</option><option value="ragtime">Ragtime compatible (D2G)</option></select></label>
+          <label>Legacy broadcast group<input name="group" maxlength="10" value="RAGAMES"></label>
           <label>Broadcast modem mode<input name="broadcast_mode" placeholder="Default, or e.g. n10-qpsk-r1/5"></label>
           <label>Station identification<select name="station_id_mode"><option value="auto">Data2G CWID (with fallback)</option><option value="application">Radio Arcade data ID</option></select></label>
           <label>CW ID speed (WPM)<input name="cw_wpm" type="number" min="15" max="40" value="20"></label>

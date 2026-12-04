@@ -30,10 +30,12 @@ def main() -> None:
     parser.add_argument("--command-port", type=int, default=8300)
     parser.add_argument("--kiss-port", type=int, default=8100)
     parser.add_argument("--group", default="RAGAMES")
+    parser.add_argument("--broadcast-framing", choices=("native", "ragtime"), default="native")
     parser.add_argument("--station-id-mode", choices=("auto", "application"), default="auto")
     parser.add_argument("--cw-wpm", type=int, default=20)
     args = parser.parse_args()
     settings = Settings(args.callsign, args.host, args.transport, args.kiss_port, args.command_port, args.group)
+    settings.broadcast_framing = args.broadcast_framing
     settings.station_id_mode, settings.cw_wpm = args.station_id_mode, args.cw_wpm
     try:
         engine = create_service(settings)

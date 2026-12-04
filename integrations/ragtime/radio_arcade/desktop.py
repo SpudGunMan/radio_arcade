@@ -859,6 +859,11 @@ class SettingsDialog(QDialog):
         self.transport.addItem("Local practice · vs computer", "practice")
         self.transport.setCurrentIndex(max(0, self.transport.findData(settings.transport)))
         self.group = QLineEdit(settings.group)
+        self.broadcast_framing = QComboBox()
+        self.broadcast_framing.addItem("Native / legacy (RAGAMES)", "native")
+        self.broadcast_framing.addItem("Ragtime compatible (D2G)", "ragtime")
+        self.broadcast_framing.setCurrentIndex(max(
+            0, self.broadcast_framing.findData(settings.broadcast_framing)))
         self.broadcast_mode = QLineEdit(settings.broadcast_mode)
         self.broadcast_mode.setPlaceholderText("Blank = Data2G default · e.g. n10-qpsk-r1/5")
         self.station_id_mode = QComboBox()
@@ -893,7 +898,8 @@ class SettingsDialog(QDialog):
         form.addRow("Data2G host", self.host)
         self.advanced = QPushButton("Advanced radio settings ▸"); self.advanced.setCheckable(True)
         form.addRow(self.advanced)
-        form.addRow("Broadcast group", self.group)
+        form.addRow("Broadcast framing", self.broadcast_framing)
+        form.addRow("Legacy broadcast group", self.group)
         form.addRow("Broadcast modem mode", self.broadcast_mode)
         form.addRow("Station identification", self.station_id_mode)
         form.addRow("CW ID speed (WPM)", self.cw_wpm)
@@ -917,7 +923,7 @@ class SettingsDialog(QDialog):
             self.advanced.setText("Advanced radio settings ▾" if show_advanced else "Advanced radio settings ▸")
             for field in (self.command_port, self.station_id_mode, self.cw_wpm, self.dx_cluster_url):
                 form.setRowVisible(field, show_advanced)
-            for field in (self.group, self.broadcast_mode, self.kiss_port):
+            for field in (self.group, self.broadcast_framing, self.broadcast_mode, self.kiss_port):
                 form.setRowVisible(field, show_advanced and broadcast)
             if not broadcast:
                 self.observer.setChecked(False)
@@ -957,6 +963,7 @@ class SettingsDialog(QDialog):
         self.settings.observer_mode = self.observer.isChecked()
         self.settings.group = group
         self.settings.broadcast_mode = self.broadcast_mode.text().strip().lower()
+        self.settings.broadcast_framing = self.broadcast_framing.currentData()
         self.settings.station_id_mode = self.station_id_mode.currentData()
         self.settings.cw_wpm = self.cw_wpm.value()
         self.settings.command_port = self.command_port.value()
@@ -1103,6 +1110,11 @@ class ArcadeWindow(QMainWindow):
         self.global_scores_button.setToolTip("Heard-on-air Arcade Points leaderboard")
         self.global_scores_button.clicked.connect(self._show_arcade_scores)
         top_layout.addWidget(self.global_scores_button)
+        self.live_games_button = QPushButton("Live Games")
+        from .live_desktop import show_live_games
+        self.live_games_button.clicked.connect(lambda:show_live_games(self))
+        top_layout.addWidget(self.live_games_button)
+
         self.settings_button = QPushButton("⚙  Settings"); self.settings_button.setObjectName("settingsButton")
         self.settings_button.clicked.connect(self._edit_settings)
         top_layout.addWidget(self.settings_button)

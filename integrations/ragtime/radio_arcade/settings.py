@@ -19,6 +19,8 @@ class Settings:
     command_port: int = 8300
     group: str = "RAGAMES"
     broadcast_mode: str = ""
+    # Explicit opt-in until live on-air/Hands interoperability is verified.
+    broadcast_framing: str = "native"  # native, ragtime
     color_scheme: str = "midnight"
     sound_enabled: bool = False
     ai_difficulty: str = "standard"  # casual, standard, challenging; practice only

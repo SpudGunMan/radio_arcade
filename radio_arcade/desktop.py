@@ -1110,6 +1110,11 @@ class ArcadeWindow(QMainWindow):
         self.global_scores_button.setToolTip("Heard-on-air Arcade Points leaderboard")
         self.global_scores_button.clicked.connect(self._show_arcade_scores)
         top_layout.addWidget(self.global_scores_button)
+        self.live_games_button = QPushButton("Live Games")
+        from .live_desktop import show_live_games
+        self.live_games_button.clicked.connect(lambda:show_live_games(self))
+        top_layout.addWidget(self.live_games_button)
+
         self.settings_button = QPushButton("⚙  Settings"); self.settings_button.setObjectName("settingsButton")
         self.settings_button.clicked.connect(self._edit_settings)
         top_layout.addWidget(self.settings_button)

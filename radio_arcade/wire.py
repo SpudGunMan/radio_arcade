@@ -48,6 +48,7 @@ class Kind(IntEnum):
     STATION_ID = 18
     CQ_REQUEST = 19
     ROLL_CALL = 20  # versioned, opt-in Data2G Hand round; older peers ignore it
+    LIVE_SUBMISSION = 22  # one-way, no acknowledgment or session handshake
     SCORE_GOSSIP = 21  # opportunistic, unverified local high-score claims
 
 

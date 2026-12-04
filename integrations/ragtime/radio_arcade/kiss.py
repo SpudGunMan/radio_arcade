@@ -61,15 +61,21 @@ class KissConnection:
         self.thread = threading.Thread(target=self._read, daemon=True)
         self.thread.start()
 
-    def send(self, payload: bytes) -> None:
+    def send_port(self, payload: bytes, port: int) -> None:
         with self.lock:
-            self.sock.sendall(encode(payload, self.kiss_port))
+            self.sock.sendall(encode(payload, port))
 
-    def send_ackmode(self, payload: bytes, tag: int) -> None:
+    def send(self, payload: bytes) -> None:
+        self.send_port(payload, self.kiss_port)
+
+    def send_ackmode_port(self, payload: bytes, tag: int, port: int) -> None:
         if not 0 <= tag <= 65535:
             raise ValueError("invalid ACKMODE tag")
         with self.lock:
-            self.sock.sendall(encode(tag.to_bytes(2,"big")+payload, self.kiss_port,12))
+            self.sock.sendall(encode(tag.to_bytes(2,"big")+payload, port,12))
+
+    def send_ackmode(self, payload: bytes, tag: int) -> None:
+        self.send_ackmode_port(payload, tag, self.kiss_port)
 
     def enable_refs(self) -> None:
         with self.lock:
@@ -87,11 +93,14 @@ class KissConnection:
                                                 "end":float(pieces[2]),"offset":float(pieces[3])}
                         except (IndexError,ValueError):
                             self.current_ref = None
-                    elif command == 0 and port == self.kiss_port:
-                        if self.on_frame_with_ref is not None:
-                            self.on_frame_with_ref(payload,self.current_ref)
-                        else:
-                            self.on_frame(payload)
+                    elif command == 0 and port in getattr(self, "receive_ports", (self.kiss_port,)):
+                        converter = getattr(self, "_convert_received", None)
+                        frames = converter(port, payload) if converter is not None else [payload]
+                        for frame in frames:
+                            if self.on_frame_with_ref is not None:
+                                self.on_frame_with_ref(frame,self.current_ref)
+                            else:
+                                self.on_frame(frame)
         except OSError:
             pass
         finally:

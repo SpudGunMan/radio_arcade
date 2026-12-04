@@ -793,6 +793,90 @@ class NativeArcadeTabs:
         self.plugin.refresh(LOBBY)
         return True
 
+    def show_live_games(self):
+        if not self.available() or not self._engine(): return False
+        if "arcade:live" not in self.opened and len(self.opened) >= MAX_GAME_TABS+1:
+            return self._error("Close another Arcade tab first")
+        self._layout("arcade:live", self._live_layout(), focus=True)
+        self.plugin.refresh("arcade:live")
+        return True
+
+    def _live_layout(self):
+        engine=self._engine()
+        data=engine.live_games.snapshot() if engine else {"active":False,"round":None,"game":[],"all_time":[]}
+        r=data["round"]
+        tools=[ui.button("live-start","Host trivia",enabled=not data["active"]),
+               ui.button("live-submit","Submit answer",enabled=bool(engine and engine.tx_enabled and not engine.observer_mode and not data["active"])),
+               ui.button("live-reveal","Reveal",enabled=bool(data["active"] and r and not r["revealed"])),
+               ui.button("live-end","End game",enabled=data["active"]),
+               ui.button("live-refresh","Refresh")]
+        side=[ui.label("SUBMISSIONS")]
+        if r:
+            side.append(ui.table("live-entries",["Callsign","Result"],[
+                ui.cells(x["callsign"],x["callsign"],("✓ +100" if x["correct"] else "—") if r["revealed"] else "Received") for x in r["entries"]]))
+        for key,title in (("game","CURRENT GAME"),("all_time","ALL TIME")):
+            side.extend([ui.label(title),ui.table("live-"+key,["Callsign","Points"],[
+                ui.cells(x["callsign"],x["callsign"],str(x["points"])) for x in data[key]])])
+        return {"title":"Live Games · Trivia","toolbar":tools,"side":side,
+                "status":"Host receives only · players submit over RF · no RF acknowledgment",
+                "canvas":ui.canvas(background=ARCADE["bg"])}
+
+    def _live_control(self,control):
+        e=self._engine()
+        if not e:return
+        def start(values):
+            if values is not None:self._perform(lambda:e.live_games.start(int(values["minutes"])))
+        def submit(values):
+            if values is not None:self._perform(lambda:e.submit_live_answer(values["code"],values["answer"]))
+        if control=="live-start":
+            self.plugin.ask("Host amateur radio trivia",fields=[ui.text_field("minutes",label="Minutes per question",value="60",max=4)],
+                text="Choose a window spanning several receiver visits. Host game never transmits. Disable station TX for a receive-only stream.",
+                ok="Start hosting",cancel="Cancel",tab="arcade:live",on_answer=start)
+        elif control=="live-submit":
+            self.plugin.ask("Submit a live trivia answer",fields=[ui.text_field("code",label="Round code",max=8),
+                ui.choice_field("answer",[ui.option(x,x) for x in "ABCD"],label="Answer",value="A")],
+                text="Tune to the current stream receiver frequency. One public RF submission; check the stream for your callsign.",
+                ok="Transmit answer",cancel="Cancel",tab="arcade:live",on_answer=submit)
+        elif control=="live-reveal":self._perform(e.live_games.reveal)
+        elif control=="live-end":self._perform(e.live_games.end)
+        elif control=="live-refresh":self.changed()
+
+    def _paint_live(self,canvas):
+        import textwrap
+        e=self._engine()
+        data=e.live_games.snapshot() if e else {"round":None,"active":False}
+        r=data["round"]
+        w=canvas.width
+        canvas.font(24,bold=True);canvas.text_colour(ARCADE["mint"]);canvas.text(24,16,"RADIO ARCADE LIVE")
+        canvas.font(13);canvas.text_colour(ARCADE["muted"]);canvas.text(24,52,"AMATEUR RADIO TRIVIA · HOST RECEIVES ONLY")
+        if not r:
+            canvas.font(17);canvas.text_colour(ARCADE["text"]);canvas.text(24,105,"Host a game or submit an answer to a live stream.")
+            return
+        canvas.font(17,bold=True);canvas.text_colour(ARCADE["amber"])
+        canvas.text(24,88,"ROUND "+r["code"]+"  ·  "+("REVEALED" if r["revealed"] else "ACCEPTING ANSWERS"))
+        y=128
+        canvas.font(20,bold=True);canvas.text_colour(ARCADE["text"])
+        for line in textwrap.wrap(r["question"],width=max(14,(w-48)//12)):
+            canvas.text(24,y,line);y+=29
+        y+=12
+        for i,choice in enumerate(r["choices"]):
+            correct=r["revealed"] and i==r["correct"]
+            lines=textwrap.wrap(choice,width=max(12,(w-100)//9)) or [""]
+            height=max(42,len(lines)*22+14)
+            canvas.pen(ARCADE["mint"] if correct else ARCADE["line"],1)
+            canvas.brush("#145345" if correct else ARCADE["raised"])
+            canvas.rect(24,y,max(1,w-48),height)
+            canvas.font(17,bold=True);canvas.text_colour(ARCADE["mint"] if correct else ARCADE["text"])
+            canvas.text(36,y+8,chr(65+i)+(" ✓" if correct else ""))
+            canvas.font(15)
+            for j,line in enumerate(lines):canvas.text(88,y+8+j*22,line)
+            y+=height+8
+        canvas.font(14);canvas.text_colour(ARCADE["muted"])
+        canvas.text(24,y+10,str(len(r["entries"]))+" stations submitted · "+("100 points per correct answer" if r["revealed"] else "Answers hidden until reveal"))
+        if not r["revealed"]:
+            import datetime
+            canvas.text(24,y+35,"Closes "+datetime.datetime.fromtimestamp(r["deadline"],datetime.timezone.utc).strftime("%H:%M UTC")+" · receiver rotation continues")
+
     def show_game(self, sid, focus=True):
         if not self.available():
             return False
@@ -906,6 +990,9 @@ class NativeArcadeTabs:
         if LOBBY in self.opened:
             self._layout(LOBBY, self._lobby_layout())
             self.plugin.refresh(LOBBY)
+        if "arcade:live" in self.opened:
+            self._layout("arcade:live", self._live_layout())
+            self.plugin.refresh("arcade:live")
         if name == "chat_message" and sid:
             message = (data or {}).get("message", {})
             sender = message.get("sender") if isinstance(message, dict) else None
@@ -1023,6 +1110,7 @@ class NativeArcadeTabs:
                     ui.item("find", "Find players (CQ)…"),
                     ui.item("games", "Game library"),
                     ui.item("scores", "Heard high scores"),
+                    ui.item("live-games", "Live Games · Trivia"),
                     ui.item("geo-launch", "Globus Geography · Solo offline"),
                     ui.item("hidden", "Tables set aside"),
                     ui.item("refresh", "Refresh tables"),
@@ -1948,6 +2036,9 @@ class NativeArcadeTabs:
     def control(self, tab, control, value, what):
         if tab not in self.opened:
             return
+        if tab == "arcade:live":
+            self._live_control(control)
+            return
         if tab == "arcade:geo":
             self.bridge.geo_challenge.control(control,value,what)
             return
@@ -1984,7 +2075,7 @@ class NativeArcadeTabs:
                 self._error("Web interface unavailable; enable the built-in web view")
             return
         if tab == LOBBY and control in ("actions", "table-actions"):
-            if value in ("new", "find", "games", "scores", "geo-launch", "hidden", "refresh", "full", "web") and control == "actions":
+            if value in ("new", "find", "games", "scores", "live-games", "geo-launch", "hidden", "refresh", "full", "web") and control == "actions":
                 self.control(tab, value, None, "")
             elif value in ("open", "accept", "archive", "restore", "hide", "unhide") and control == "table-actions":
                 self.control(tab, value, None, "")
@@ -2003,6 +2094,8 @@ class NativeArcadeTabs:
                     self.plugin.refresh(LOBBY)
             elif control == "games":
                 self._open_game_library()
+            elif control == "live-games":
+                self.show_live_games()
             elif control == "geo-launch":
                 self.bridge.geo_challenge.open()
             elif control == "scores":
@@ -2379,6 +2472,9 @@ class NativeArcadeTabs:
         _arcade_backdrop(canvas)
         if tab == LOBBY:
             self._paint_lobby(canvas)
+            return
+        if tab == "arcade:live":
+            self._paint_live(canvas)
             return
         if tab == "arcade:geo":
             self.bridge.geo_challenge.paint(canvas)
