@@ -6,11 +6,11 @@ banks. Codes are not a secret or authorization credential: inspectable clients
 can see the answer in a bundled trivia bank. Version bits 01 (0x4000..7FFF).
 """
 from __future__ import annotations
-from itertools import permutations
+from .live_trivia_bank import TRIVIA_PERMUTATIONS, TRIVIA_BANK_CAPACITY
 
 VERSION = 0x4000
 MASK = 0x3FFF
-PERMUTATIONS = tuple(permutations(range(4)))
+PERMUTATIONS = TRIVIA_PERMUTATIONS
 BAND_BANK = ('40m','20m','2m','80m','10m','6m','70cm')
 
 
@@ -18,13 +18,13 @@ def make_descriptor(game, short_code, *, question_index=-1, choices=(), correct=
     """Create an optional versioned descriptor or None if not representable."""
     from .live_games import QUESTIONS,GAMES
     if game == 'trivia':
-        if not 0<=question_index<min(len(QUESTIONS),64):return None
+        if not 0<=question_index<min(len(QUESTIONS),TRIVIA_BANK_CAPACITY):return None
         raw=QUESTIONS[question_index][1:]
         try:
             order=tuple(raw.index(choice) for choice in choices)
             rank=PERMUTATIONS.index(order)
         except (ValueError,IndexError):return None
-        return VERSION | (question_index<<5) | rank
+        return VERSION | (question_index<<3) | rank
     if game == 'minority':
         return VERSION  # Built-in fixed prompt and choices, bank version 1.
     if game == 'geography':
@@ -60,12 +60,14 @@ def reconstruct(code):
     game=next((name for name,(kind,_) in GAME_CODES.items() if kind==int(short[0],16)),None)
     payload=descriptor&MASK
     if game=='trivia':
-        question_id=(payload>>5)&0x3F
-        rank=payload&31
-        if question_id>=len(QUESTIONS) or rank>=len(PERMUTATIONS) or (payload>>11):
-            raise ValueError('Invalid or incompatible Trivia question bank descriptor')
+        question_id=payload>>3
+        rank=payload&7
+        if question_id>=len(QUESTIONS):
+            raise ValueError('Invalid or incompatible NCVEC trivia bank descriptor')
         q=QUESTIONS[question_id];order=PERMUTATIONS[rank]
-        return dict(game=game,prompt=q[0],choices=[q[1+i] for i in order],question_id=question_id)
+        from .live_trivia_bank import trivia_identifier
+        return dict(game=game,prompt=q[0],choices=[q[1+i] for i in order],
+                    question_id=question_id,question_pool_id=trivia_identifier(question_id))
     if game=='minority':
         if payload:raise ValueError('Unknown Minority Rules variant')
         return dict(game=game,prompt='Choose the least popular option!',

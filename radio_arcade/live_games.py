@@ -18,39 +18,10 @@ TRIVIA = 20
 POINTS = 100
 DEFAULT_MINUTES = 60
 REVEAL_SECONDS = 90
-# Original amateur-license practice questions, not an official exam pool.
-QUESTIONS = (
-("What is the unit of electrical resistance?", "Ohm", "Volt", "Watt", "Ampere"),
-("What is the unit of frequency?", "Hertz", "Henry", "Farad", "Coulomb"),
-("What is the approximate wavelength of a 150 MHz signal?", "2 meters", "20 meters", "0.2 meters", "200 meters"),
-("What does a high SWR on a feed line indicate?", "An impedance mismatch", "Perfect matching", "High receiver sensitivity", "Low transmitter frequency"),
-("Which component stores energy in a magnetic field?", "Inductor", "Capacitor", "Resistor", "Diode"),
-("Which component stores energy in an electric field?", "Capacitor", "Inductor", "Fuse", "Transformer"),
-("What is the current through a 10-ohm resistor connected to 12 volts?", "1.2 A", "120 A", "0.12 A", "22 A"),
-("How much power is consumed by a device drawing 2 A at 12 V?", "24 W", "6 W", "14 W", "120 W"),
-("What happens to the total resistance of identical resistors connected in parallel?", "It decreases", "It increases", "It stays the same", "It becomes infinite"),
-("What does PTT stand for?", "Push to talk", "Power transmission test", "Peak tone tuning", "Phase tracking time"),
-("What does an attenuator do to signal level?", "Reduces it", "Increases it", "Changes its frequency", "Converts FM to AM"),
-("Which modulation varies the instantaneous frequency of a carrier?", "FM", "AM", "CW", "SSB"),
-("What is the primary purpose of a fuse?", "Protect against excessive current", "Increase supply voltage", "Improve antenna gain", "Filter RF noise"),
-("What does a dummy load allow you to do?", "Test a transmitter with minimal radiation", "Amplify a received signal", "Extend antenna coverage", "Decode digital signals"),
-("What is the impedance of most amateur transmitter coaxial systems?", "50 ohms", "5 ohms", "600 ohms", "1 kilohm"),
-("Which ionospheric region is commonly responsible for long-distance HF skywave?", "F region", "Troposphere", "Magnetosphere", "Ozone layer"),
-("What does a band-pass filter do?", "Passes a range of frequencies", "Passes all frequencies equally", "Blocks all frequencies", "Converts RF into DC"),
-("What is the approximate wavelength at 30 MHz?", "10 meters", "1 meter", "100 meters", "30 meters"),
-("What does a typical amateur FM repeater do?", "Receives and retransmits on different frequencies", "Stores electrical charge", "Measures antenna impedance", "Generates only Morse code"),
-("Which modulation is normally used for voice on amateur VHF FM repeaters?", "Frequency modulation", "Amplitude modulation", "On-off keying", "Single sideband"),
-("What is a common purpose of a balun?", "Transition between balanced and unbalanced circuits", "Increase DC battery voltage", "Measure frequency", "Generate a callsign"),
-("What is the approximate power ratio for a gain of 3 dB?", "2 to 1", "3 to 1", "10 to 1", "100 to 1"),
-("What does SSB stand for?", "Single sideband", "Short signal burst", "Station service band", "Synchronous signal beacon"),
-("What is the purpose of receiver squelch?", "Mute audio when no suitable signal is present", "Increase transmitter power", "Change antenna polarization", "Reduce feed-line resistance"),
-("What is the approximate frequency of the 2-meter amateur band?", "144 MHz", "14 MHz", "440 MHz", "3.5 MHz"),
-("What is the purpose of a heat sink?", "Transfer heat away from a component", "Increase current through a fuse", "Store electrical energy", "Match antenna impedance"),
-("Which instrument measures voltage?", "Voltmeter", "Ammeter", "Wattmeter", "Frequency counter"),
-("What does RF stand for?", "Radio frequency", "Resistance factor", "Repeater feed", "Receiver function"),
-("What is the power ratio for a gain of 10 dB?", "10 to 1", "2 to 1", "3 to 1", "100 to 1"),
-("Which antenna pattern radiates approximately equally in all azimuth directions?", "Omnidirectional", "Unidirectional", "Cardioid", "Bidirectional"),
-)
+# Pinned NCVEC public-domain pools, excluding figure-dependent questions.
+# The ordering is frozen because extended codes reconstruct questions offline.
+from .live_trivia_bank import trivia_questions,TRIVIA_PERMUTATIONS
+QUESTIONS = trivia_questions()
 
 def submission(source, code, answer):
     short,_descriptor=split_code(code)
@@ -62,8 +33,7 @@ def submission(source, code, answer):
 # knows only the round code and A-D choice; it does not know the game rules.
 def trivia_round(seen):
     index = random.choice([i for i in range(len(QUESTIONS)) if i not in seen] or list(range(len(QUESTIONS))))
-    order = list(range(4))
-    random.shuffle(order)
+    order = list(random.choice(TRIVIA_PERMUTATIONS))
     return index, QUESTIONS[index][0], [QUESTIONS[index][1+i] for i in order], order.index(0)
 
 def minority_round(seen):

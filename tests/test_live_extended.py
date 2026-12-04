@@ -58,7 +58,7 @@ def test_short_only_remains_playable_and_new_extended_codes_validate():
     for invalid in ('0000','DABC','FFFFFFFF','5ABC-3FFF','5ABC-8000',
                     '5ABC-FFFF','5ABC-0000','5ABC:4000','5ABC-4000-1111',''):
         with pytest.raises(ValueError):split_code(invalid)
-    for invalid in ('1ABC-7FFF','1ABC-43FF','2ABC-4001','5ABC-4004','6ABC-4001',
+    for invalid in ('1ABC-7FFF','2ABC-4001','5ABC-4004','6ABC-4001',
                     '3ABC-4000','4ABC-4000'):
         with pytest.raises(ValueError):reconstruct(invalid)
 

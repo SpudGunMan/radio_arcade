@@ -645,3 +645,49 @@ award nothing. `_scores()` without an event ID computes the **all-time** totals
 over the retained host SQLite database; starting another event resets the
 current-event leaderboard but not the all-time leaderboard. These are host
 scores and are **not automatically merged across unrelated operators' hosts**.
+
+### Official US amateur-radio licensing exam Trivia bank
+
+Arcade Live Trivia uses a pinned **NCVEC public-domain question pool** (not
+hand-written electronics quiz questions). The bundled bank contains:
+
+- 397 non-figure Technician questions from the 2026–2030 pool (in effect July
+  2026–June 2030)
+- 418 non-figure General questions from the 2023–2027 pool
+- 571 non-figure Amateur Extra questions from the 2024–2028 pool
+
+Total **1,386 questions**, with official `T/G/E` question IDs, the original
+question/answers, correct choice, and fixed per-pool provenance hashes in
+`radio_arcade/data/ncvec-2026-v1.json`. Figure-dependent questions are
+excluded because every standalone and Ragtime client must be able to play
+without seeing a schematic. During events, question selection avoids repeats
+until the available bank is exhausted. The bank is bundled in both standalone
+and Ragtime plugin packages, so an offline eight-character extended code can
+reconstruct the entire question and A–D options without HTTP or extra RF.
+A 14-bit descriptor now encodes an 11-bit bank index plus a 3-bit selection
+of eight balanced answer permutations. The 4-hex RF session code and the
+1-byte A–D reply are unchanged. This is an intentionally frozen protocol bank:
+updating, removing or reordering questions requires a *new bank version*;
+otherwise previously announced codes could silently resolve differently in
+clients using a different release. As with every publicly available test pool,
+answers can be inspected; the game is for fun and practice, not secure exams.
+
+NCVEC public sources and validity:
+- https://ncvec.org/index.php/2026-2030-technician-question-pool
+- https://ncvec.org/index.php/2023-2027-general-question-pool-release
+- https://ncvec.org/index.php/2024-2028-extra-class-question-pool-release
+
+The machine-readable data was obtained from
+`https://github.com/russolsen/ham_radio_question_pool` at commit
+`6122699c9541f26d88298db379b5e252885c42a2`; the exact input file SHA-256
+hashes are embedded in the generated manifest. To reproduce the frozen bank:
+
+```bash
+git clone https://github.com/russolsen/ham_radio_question_pool.git /tmp/ncvec-pools
+git -C /tmp/ncvec-pools checkout 6122699c9541f26d88298db379b5e252885c42a2
+python3 scripts/build_ncvec_trivia_bank.py /tmp/ncvec-pools
+python3 scripts/sync_ragtime_plugin.py
+```
+
+Do not regenerate from future upstream revisions without intentionally
+changing the bank/protocol version and verifying client interoperability.
