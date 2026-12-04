@@ -6,6 +6,47 @@ All submissions use the existing one-way live packet; there are no new framing
 formats, acknowledgments, or host game transmissions. A host dedicated to
 receive-only operation should disable station TX.
 
+## Round pacing presets (standalone + Ragtime plugin)
+
+| Host preset | Answer/window per question | Game/band voting window | Reveal/transition | Suggested use |
+|---|---:|---:|---:|---|
+| **Local Sprint** (`local`) | **3 min** | **1 min** | **15 sec** | One SDR, players present and able to respond immediately |
+| **Regional Relay** (`regional`) | **30 min** | **8 min** | **60 sec** | A stream rotating across regional SDRs, giving remote stations time to reach a useful receiver |
+| **Global Daily** (`global`) | **24 hours (1440 min)** | **20 min** | **90 sec** | A long-running stream, geographically dispersed players, and different time zones |
+
+**A 24-hour Global Daily game is a 24-hour question/answer window**, not a
+24-hour cap on the tournament. The 20-minute game vote (and optional band vote)
+plus their reveals happen **after** that window, so one full party cycle is
+longer than exactly one calendar day. You can optionally configure a separate
+total event duration; leaving it blank/zero means the tournament continues.
+Setting the total event duration to 24 hours will end the event at 24 hours,
+and therefore will **not** provide a subsequent game/band vote in the same
+24-hour event. Neither preset automatically pauses/synchronizes the game to
+local time zones or overnight SDR schedules.
+
+Choose a preset in **Host event**, then optionally override answer minutes,
+ballot minutes and reveal seconds. Standalone Radio Arcade provides one setup
+panel with editable timing controls; Ragtime's native dialog has the same
+preset selector and blank override fields. Defaults selected in the UI are
+Regional Relay, appropriate for the multi-SDR stream. Existing callers that
+do not select a preset retain the older 60-minute answer, 10-minute vote and
+90-second reveal timing. The host stores effective durations and the selected
+preset in SQLite, and recovers both after restart. No wire format changes.
+
+The presets are **guidelines, not guarantees of SDR coverage**. Measure the
+longest actual full cycle of available receiver visits, including tuning gaps,
+and make both answer and voting windows **longer** than that cycle when all
+participants need a chance to reach an accessible SDR. For example, Regional
+Relay's 8-minute vote is too short for a 15-minute receiver cycle; edit the
+vote to at least 16 minutes plus a margin. Selecting a winning band changes
+host game state, but **does not itself retune the external SDR rotator**.
+
+Host-mode behavior is unchanged: fixed-game mode repeats the selected game;
+party mode cycles through game and optional band ballots; net-controller mode
+waits for the operator to advance. All deadlines are enforced using the
+existing receive-only host clock. An answer received by several SDRs is still
+counted once per callsign and round, with optional coverage achievements.
+
 ## Host modes
 
 - Fixed: repeat one selected game until the optional event deadline.

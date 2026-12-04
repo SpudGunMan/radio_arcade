@@ -834,7 +834,16 @@ class NativeArcadeTabs:
                ui.button("live-next","Next round",enabled=bool(data["active"] and data.get("mode")=="manual" and r and r["revealed"])),
                ui.button("live-end","End event",enabled=data["active"]),
                ui.button("live-refresh","Refresh")]
-        side=[ui.label("SUBMISSIONS")]
+        side=[]
+        timing=data.get('timing') or {}
+        if timing:
+            from .live_presets import PRESETS
+            pace=timing.get('preset')
+            name=PRESETS[pace].label if pace in PRESETS else 'Custom'
+            side.extend([ui.label('PACE · '+name),
+                         ui.label('Round '+str(timing['round_minutes'])+'m / Vote '+str(timing['vote_minutes'])+'m'),
+                         ui.label('Reveal '+str(timing['reveal_seconds'])+' seconds')])
+        side.append(ui.label("SUBMISSIONS"))
         if r:
             side.append(ui.table("live-entries",["Callsign","Result"],[
                 ui.cells(x["callsign"],x["callsign"],("Voted" if r.get("voting") else "✓ +100" if x.get("correct") else "—") if r["revealed"] else "Received") for x in r["entries"]]))
@@ -868,9 +877,18 @@ class NativeArcadeTabs:
         if not e:return
         def start(values):
             if values is not None:
-                self._perform(lambda:e.live_games.start(int(values["minutes"]),mode=values["mode"],game=values["game"],
-                    duration_minutes=int(values["duration"]) if values["duration"].strip() else None,
-                    bands=[x.strip() for x in values["bands"].split(",") if x.strip()]))
+                from .live_presets import DEFAULT_PRESET
+                def optional_int(name):
+                    raw=str(values.get(name) or '').strip()
+                    return int(raw) if raw else None
+                def launch():
+                    e.live_games.start(optional_int('minutes'),mode=values['mode'],
+                        game=values['game'],preset=values.get('preset') or DEFAULT_PRESET,
+                        vote_minutes=optional_int('vote_minutes'),
+                        reveal_seconds=optional_int('reveal_seconds'),
+                        duration_minutes=optional_int('duration'),
+                        bands=[x.strip() for x in str(values.get('bands') or '').split(',') if x.strip()])
+                self._perform(launch)
         def choose_game_type(values):
             if values is None:return
             from .live_games import submission
@@ -898,13 +916,18 @@ class NativeArcadeTabs:
             self._live_answer_prompt(code,extra=extra)
         if control=="live-start":
             from .live_games import GAMES
+            from .live_presets import preset_options,DEFAULT_PRESET
             self.plugin.ask("Host Arcade Live",fields=[
-                ui.choice_field("mode",[ui.option("fixed","Scheduled game"),ui.option("party","Automated party"),ui.option("manual","Net controller")],label="Mode",value="fixed"),
+                ui.choice_field("mode",[ui.option("fixed","Scheduled game"),ui.option("party","Automated party"),ui.option("manual","Net controller")],label="Mode",value="party"),
                 ui.choice_field("game",[ui.option(k,v[0]) for k,v in GAMES.items()],label="First game",value="trivia"),
-                ui.text_field("minutes",label="Minutes per round",value="60",max=4),
-                ui.text_field("duration",label="Event minutes (blank = ongoing)",value="",max=5),
+                ui.choice_field("preset",[ui.option(k,label) for k,label in preset_options()]+[
+                    ui.option('custom','Custom / legacy 60m / 10m / 90s')],label="Timing preset",value=DEFAULT_PRESET),
+                ui.text_field("minutes",label="Round minutes override (blank = preset)",value="",max=4),
+                ui.text_field("vote_minutes",label="Vote minutes override (blank = preset)",value="",max=4),
+                ui.text_field("reveal_seconds",label="Reveal seconds override (blank = preset)",value="",max=4),
+                ui.text_field("duration",label="Total event minutes (blank = ongoing)",value="",max=5),
                 ui.text_field("bands",label="Available bands (comma separated, optional)",value="",max=60)],
-                text="Choose a window spanning several receiver visits. Host game never transmits. Disable station TX for a receive-only stream.",
+                text="Local: 3m answers / 1m vote. Regional: 30m answers / 8m vote. Global: each answer stays open 24 hours, not a 24-hour event cap. All values editable. SDR rotation remains external; host does not transmit.",
                 ok="Start hosting",cancel="Cancel",tab="arcade:live",on_answer=start)
         elif control=="live-submit":
             self.plugin.ask("Identify live game",fields=[ui.text_field("code",label="4-hex game code (8-hex legacy)",max=8)],

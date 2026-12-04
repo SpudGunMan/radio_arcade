@@ -102,6 +102,36 @@ class NativeTabTests(unittest.TestCase):
         self.pb.stop()
         pump(self.a, self.b)
 
+    def test_live_host_preset_selector_and_custom_overrides_without_rf(self):
+        self.aa.tabs.show_live_games()
+        pump(self.a,self.b)
+        baseline=len(self.a.sent)
+        self.aa.tabs._live_control('live-start')
+        pump(self.a,self.b)
+        self.assertIn('Host Arcade Live',str(self.a.asks[0]))
+        self.a.answer_ask({'mode':'party','game':'geography','preset':'global',
+            'minutes':'','vote_minutes':'','reveal_seconds':'','duration':'',
+            'bands':'20m,40m'})
+        pump(self.a,self.b)
+        snap=self.aa.engine.live_games.snapshot()
+        self.assertEqual(snap['timing'],{'preset':'global','round_minutes':1440,
+                                        'vote_minutes':20,'reveal_seconds':90})
+        self.assertEqual(snap['bands'],['20m','40m'])
+        self.assertEqual(snap['round']['game_key'],'geography')
+        self.assertEqual(len(self.a.sent),baseline)
+        self.aa.engine.live_games.end()
+        self.aa.tabs._live_control('live-start')
+        pump(self.a,self.b)
+        self.a.answer_ask({'mode':'fixed','game':'trivia','preset':'local',
+            'minutes':'7','vote_minutes':'2','reveal_seconds':'40',
+            'duration':'60','bands':'40m'})
+        pump(self.a,self.b)
+        custom=self.aa.engine.live_games.snapshot()
+        self.assertEqual(custom['timing'],{'preset':'local','round_minutes':7,
+                                          'vote_minutes':2,'reveal_seconds':40})
+        self.assertAlmostEqual(custom['ends_at']-self.aa.engine.live_games.clock(),3600,delta=5)
+        self.assertEqual(len(self.a.sent),baseline)
+
     def test_globus_live_geography_map_click_selects_without_automatic_rf(self):
         from radio_arcade.geo_challenge_ragtime import LIVE_LAYER
         from radio_arcade.live_geography import map_points

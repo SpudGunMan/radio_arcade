@@ -46,7 +46,7 @@ def presentation_model(data,receiver=None,now=None):
         receiver=rx.get('receiver') or 'Receiver not reported',
         band=rx.get('band') or data.get('band'),
         switch=switch, rx_state=rx.get('state') or 'idle',
-        mode=data.get('mode') or 'standby')
+        mode=data.get('mode') or 'standby', pace=(data.get('timing') or {}).get('preset'))
 
 
 
@@ -277,7 +277,11 @@ class BroadcastCanvas(QWidget):
         self.pill(p,585,58,'LIVE',accent=BG,fill=MINT,w=90,size=17)
         self.text(p,149,93,'THE ON-AIR GAME SHOW',16,MUTED,True)
         self.text(p,1065,50,d['title'].upper(),20,MUTED,True,max_width=550)
-        self.text(p,1065,87,'PARTY TOURNAMENT  /  '+d['mode'].upper(),16,MINT,True,max_width=490)
+        from .live_presets import PRESETS
+        pace=d.get('pace')
+        pace_label=PRESETS[pace].label.upper() if pace in PRESETS else 'CUSTOM TIMING'
+        self.fitted_text(p,1065,87,d['mode'].upper()+'  /  '+pace_label,535,
+                         size=17,min_size=14,color=MINT)
         self.pill(p,1656,61,'SIMULATION' if self.demo else 'LIVE BOARD',
                   accent=GOLD,fill='#4B3B25',w=195,size=13)
 

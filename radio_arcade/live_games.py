@@ -10,6 +10,7 @@ import time
 from .wire import Kind, Packet
 from .live_round_codes import new_typed_code, next_candidate, NONCE_SIZE
 from .live_geography import clue_for, map_points, mode_for_code, markers_for_code
+from .live_presets import resolve_timing
 
 TRIVIA = 20
 POINTS = 100
@@ -112,6 +113,7 @@ class LiveGames:
                 "band": "TEXT",
                 "vote_minutes": "INTEGER NOT NULL DEFAULT 10",
                 "reveal_seconds": "INTEGER NOT NULL DEFAULT 90",
+                "timing_preset": "TEXT NOT NULL DEFAULT 'custom'",
             })
             self._migrate("live_rounds", {
                 "game_key": "TEXT NOT NULL DEFAULT 'trivia'",
@@ -180,8 +182,16 @@ class LiveGames:
             VALUES(?,?,?,?,?,?,NULL,?,?,?,?)""",
             (code,eid,index,json.dumps(choices),correct,deadline,game_key,prompt,ordinal,json.dumps(options) if options else None))
 
-    def start(self, minutes=DEFAULT_MINUTES, *, mode="fixed", game="trivia",
-              duration_minutes=None, bands=(), vote_minutes=10, reveal_seconds=REVEAL_SECONDS):
+    def start(self, minutes=None, *, mode="fixed", game="trivia",
+              duration_minutes=None, bands=(), vote_minutes=None, reveal_seconds=None,
+              preset=None):
+        # Positional `minutes` and optional explicit times still behave as
+        # before. Only a caller opting into a preset changes the defaults.
+        timing=resolve_timing(preset,round_minutes=minutes,
+                              vote_minutes=vote_minutes,reveal_seconds=reveal_seconds)
+        minutes=timing['round_minutes']
+        vote_minutes=timing['vote_minutes']
+        reveal_seconds=timing['reveal_seconds']
         if mode not in MODES or game not in GAMES:
             raise ValueError("Unknown live game or host mode")
         if not 1 <= minutes <= 1440 or not 1 <= vote_minutes <= 1440 or not 1 <= reveal_seconds <= 3600:
@@ -198,10 +208,11 @@ class LiveGames:
             eid = secrets.token_hex(8)
             now = self.clock()
             self.db.execute("""INSERT INTO live_events
-                (id,started,ended,minutes,mode,game_key,ends_at,bands,band,vote_minutes,reveal_seconds)
-                VALUES(?,?,NULL,?,?,?,?,?,?,?,?)""",
+                (id,started,ended,minutes,mode,game_key,ends_at,bands,band,vote_minutes,reveal_seconds,timing_preset)
+                VALUES(?,?,NULL,?,?,?,?,?,?,?,?,?)""",
                 (eid,now,minutes,mode,game,now+duration_minutes*60 if duration_minutes is not None else None,
-                 json.dumps(bands),bands[0] if bands else None,vote_minutes,reveal_seconds))
+                 json.dumps(bands),bands[0] if bands else None,vote_minutes,reveal_seconds,
+                 preset or 'custom'))
             self._new_round(self._event(),game)
 
     def _counts(self, r):
@@ -351,6 +362,8 @@ class LiveGames:
                           all_time=self._scores(),game=self._scores(e["id"]) if e else [],
                           mode=e["mode"] if e else None,band=e["band"] if e else None,
                           bands=json.loads(e["bands"]) if e else [],ends_at=e["ends_at"] if e else None,
+                          timing=(dict(preset=e['timing_preset'],round_minutes=e['minutes'],
+                                       vote_minutes=e['vote_minutes'],reveal_seconds=e['reveal_seconds']) if e else None),
                           achievements=[dict(x) for x in self.db.execute(
                             "SELECT id,callsign,title,detail,created FROM live_achievements WHERE event=? ORDER BY id DESC LIMIT 20",
                             (e["id"],))][::-1] if e else [])
