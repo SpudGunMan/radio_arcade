@@ -106,6 +106,7 @@ class BroadcastConnection(KissConnection):
             if broadcast_framing == "ragtime" and ragtime_port is None:
                 raise RuntimeError("Ragtime D2G broadcast group is unavailable")
             self.ragtime_port = ragtime_port
+            self.modem_mode = modem_mode.strip().lower()
             self.receive_ports = {group_port} | ({ragtime_port} if ragtime_port is not None else set())
             self._legacy_port = group_port
             self._tx_port = ragtime_port if broadcast_framing == "ragtime" else group_port
@@ -274,6 +275,32 @@ class BroadcastConnection(KissConnection):
                 return False
             finally:
                 self._command_pending = None
+
+    def set_broadcast_mode(self, mode: str) -> str:
+        """Change this connection's TX mode without disconnecting games.
+
+        The receive thread owns command replies. Reuse its single-in-flight
+        queue and lock; never race a read on the command socket. The Data2G
+        mode change does not itself transmit RF or change the receive filter.
+        """
+        from .gearbox import valid_mode
+        mode=valid_mode(mode)
+        if self.closed.is_set():
+            raise RuntimeError('Data2G connection is offline')
+        with self._command_send_lock:
+            reply=Queue(maxsize=1)
+            self._command_pending=reply
+            try:
+                self._command.sendall(f'BCAST MODE {self._tx_port} {mode}\r'.encode('ascii'))
+                result=reply.get(timeout=3.0)
+            except Empty as exc:
+                raise RuntimeError('Data2G did not acknowledge the mode change') from exc
+            finally:
+                self._command_pending=None
+        if result!='OK':
+            raise RuntimeError('Data2G refused mode '+mode)
+        self.modem_mode=mode
+        return mode
 
     def send_hand(self, ref: int, tag: int, delay_s: float, channel: int, payload: int) -> bool:
         context = self._incoming_app_windows.pop(ref, None)

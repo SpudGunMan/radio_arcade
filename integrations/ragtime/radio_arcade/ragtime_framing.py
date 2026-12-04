@@ -4,6 +4,8 @@ Wire reference: baitisj/ragtime docs/PROTOCOL.md and core/src/protocol/Records.c
 Unsealed records do not consume item sequence numbers. The default sequence is 0
 for a standalone sender that never sends sealed items.
 """
+from __future__ import annotations
+
 from dataclasses import dataclass
 import time
 

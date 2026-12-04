@@ -128,9 +128,9 @@ def output_archive(output: Path | None, platform: str, ragtime: Path | None = No
     print(f"Radio Arcade {manifest['version']} @ {commit[:7]} · bundled Ragtime Python SDK")
     print("Install: Ragtime > Settings > Plugins > Install plugin... > select ZIP")
     if platform == "windows":
-        print("Windows archive requires the Python Launcher 'py' (Python 3.10+).")
+        print("Windows archive requires the Python Launcher 'py' (Python 3.9+).")
     else:
-        print("Archive requires Python 3.10+ available as 'python3'.")
+        print("Archive requires Python 3.9+ available as 'python3'.")
     return out
 
 

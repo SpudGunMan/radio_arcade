@@ -30,7 +30,15 @@ except ModuleNotFoundError as exc:
 
 try:
     from radio_arcade.ragtime_integration import RagtimeArcade
-except ModuleNotFoundError as exc:
+except Exception as exc:
+    # The macOS Ragtime plugin is launched via `python3`, which need not be
+    # the Python installed or reported in the user's interactive Terminal.
+    # Diagnostics go to stderr, NEVER the JSON-RPC stdout protocol stream.
+    print("Radio Arcade plugin startup failed: Python %s (%s); %s: %s" % (
+        sys.version.split()[0], sys.executable, type(exc).__name__, exc),
+        file=sys.stderr, flush=True)
+    if not isinstance(exc, ModuleNotFoundError):
+        raise
     if exc.name == "radio_arcade":
         raise incomplete_install("radio_arcade/") from exc
     raise
@@ -55,7 +63,8 @@ def main():
             app.exec()
             return 1 if plugin.failed else 0
         except ImportError:
-            plugin.log("PySide6 not installed; use Radio Arcade's local browser UI.")
+            plugin.log("PySide6 not installed; browser-only UI active (Python %s, %s)." % (
+                sys.version.split()[0], sys.executable))
     return plugin.run()
 
 

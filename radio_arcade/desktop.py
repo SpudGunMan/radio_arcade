@@ -14,7 +14,7 @@ from typing import Callable
 from PySide6.QtCore import QObject, QPoint, QPointF, QEasingCurve, QMimeData, QRectF, QRunnable, QSettings, QSize, Qt, QThread, QThreadPool, QTimer, QVariantAnimation, Signal, Slot
 from PySide6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QRadialGradient, QPen, QPixmap, QPolygonF, QKeySequence, QShortcut, QDrag
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFormLayout, QFrame,
-    QGridLayout, QGraphicsScene, QGraphicsView, QBoxLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QGridLayout, QFileDialog, QGraphicsScene, QGraphicsView, QBoxLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
     QSlider, QSplitter, QStackedWidget, QStyle, QSystemTrayIcon, QTabWidget, QVBoxLayout, QWidget)
 
@@ -1110,6 +1110,15 @@ class ArcadeWindow(QMainWindow):
         self.global_scores_button.setToolTip("Heard-on-air Arcade Points leaderboard")
         self.global_scores_button.clicked.connect(self._show_arcade_scores)
         top_layout.addWidget(self.global_scores_button)
+        # Standalone owns its own Qt shifter. The native Ragtime plugin
+        # intentionally continues using Ragtime's original Gear button.
+        self.gearshift_button=QPushButton('⚙ Gear')
+        self.gearshift_button.setObjectName('gearshiftButton')
+        self.gearshift_button.setToolTip('Data2G gear selection · Ragtime-style mode ladder')
+        self.gearshift_button.setEnabled(self._embedded_engine is None and
+                                        self.settings.transport=='broadcast')
+        self.gearshift_button.clicked.connect(self._show_gearshift)
+        top_layout.addWidget(self.gearshift_button)
         self.live_games_button = QPushButton("Live Games")
         from .live_desktop import show_live_games
         self.live_games_button.clicked.connect(lambda:show_live_games(self))
@@ -1512,6 +1521,8 @@ class ArcadeWindow(QMainWindow):
         self.status_label.setVisible(not compact)
         self.tx_activity.setVisible(not compact)
         self.settings_button.setText("⚙" if compact else "⚙  Settings")
+        self.gearshift_button.setText('⚙' if compact else '⚙ '+
+            (self.settings.broadcast_mode or 'Gear'))
         self.global_scores_button.setText("🏆" if compact else "🏆 Scores")
         self.global_scores_button.setToolTip("Heard-on-air Arcade Points leaderboard")
         self.global_scores_button.setMaximumHeight(28 if compact else 16777215)
@@ -5697,6 +5708,56 @@ class ArcadeWindow(QMainWindow):
                 return
             sid = self.selected_id; self._run(partial(self.engine.request_sync, sid))
 
+    def _show_gearshift(self):
+        if self._embedded_engine is not None or self.settings.transport!='broadcast':
+            return
+        from .gearshift_ui import GearshiftDialog
+        from .gearbox import parse_modes
+        from pathlib import Path
+        dialog=getattr(self,'_gearshift_dialog',None)
+        if dialog is not None and dialog.isVisible():
+            dialog.raise_();dialog.activateWindow();return
+        path=self._ui_settings.value('gearshift/thresholdFile','') or ''
+        modes={}
+        if path:
+            try:modes=parse_modes(path)
+            except (OSError,ValueError):pass
+        dialog=GearshiftDialog(self.settings.broadcast_mode,modes,self)
+        self._gearshift_dialog=dialog
+        if path and not modes:
+            dialog.explanation.setText('Previously selected thresholds unavailable: '+
+                str(Path(path).name)+' · Load an existing Data2G Submode Map.')
+        def capture_load():
+            filename,_=QFileDialog.getOpenFileName(dialog,'Open Data2G mode thresholds','','JSON (*.json)')
+            if filename:
+                try:
+                    dialog.load_modes(filename)
+                except (ValueError,OSError) as exc:
+                    QMessageBox.warning(dialog,'Invalid mode thresholds',str(exc));return
+                self._ui_settings.setValue('gearshift/thresholdFile',filename)
+        dialog.load_file.clicked.disconnect()
+        dialog.load_file.clicked.connect(capture_load)
+        def change_mode(mode):
+            if not self.engine or not hasattr(self.engine.transport,'set_broadcast_mode'):
+                QMessageBox.information(dialog,'Connect Data2G',
+                    'Connect to a Data2G broadcast station before shifting gear.')
+                return
+            dialog.apply.setEnabled(False)
+            def accepted(result):
+                # Only persist the choice when Data2G acknowledges it.
+                self.settings.broadcast_mode=result
+                self.settings.save()
+                dialog.set_current_mode(result)
+                dialog.apply.setEnabled(True)
+                self.gearshift_button.setText('⚙ '+result)
+            def failed(message):
+                dialog.apply.setEnabled(True)
+                QMessageBox.warning(dialog,'Gear shift rejected',message)
+            self._run(lambda:self.engine.transport.set_broadcast_mode(mode),
+                      on_done=accepted,on_error=failed)
+        dialog.mode_selected.connect(change_mode)
+        dialog.show()
+
     def _edit_settings(self):
         if self._embedded_engine is not None:
             QMessageBox.information(self, "Ragtime-managed radio",
@@ -5718,6 +5779,8 @@ class ArcadeWindow(QMainWindow):
             self._update_cq_visibility()
             self._populate_games()
             self._apply_style()
+            self.gearshift_button.setEnabled(self.settings.transport=='broadcast')
+            self.gearshift_button.setText('⚙ '+(self.settings.broadcast_mode or 'Gear'))
             self.connect_service()
 
     def closeEvent(self, event):

@@ -64,11 +64,42 @@ Download an archive from the
 
 Use the **same** Ragtime **Settings > Plugins > Install plugin...** dialog to
 select the release ZIP and enable it. The ZIP is built from the exact source
-plugin directory described above. Install Python 3.10+ first. Native Ragtime
+plugin directory described above. Python 3.9+ is supported for the native plugin and browser-only mode. Native Ragtime
 tabs need no GUI packages; optional **Full UI** launches a PySide6 desktop
 window if available, otherwise a localhost browser interface. Reinstalling
 from a newer checkout/ZIP replaces plugin code but retains Ragtime's separate
 per-plugin data directory.
+
+### Optional native full-game window (PySide6 on macOS)
+
+Installing the **Ragtime plugin** copies files, but does not run `pip` or
+install third-party Python packages into Ragtime's Python environment.
+This is intentional: Ragtime-native tabs and the local browser fallback need
+no PySide6. Only **Open full app** / the standalone Qt desktop needs it.
+
+For an optional Qt window on a Mac, use the **same interpreter Ragtime runs
+for this plugin**, which is configured as `python3 main.py` in the macOS ZIP:
+
+```sh
+# Check which python3 your current shell resolves, and whether it has Qt:
+python3 -c 'import sys; print(sys.executable); print(sys.version)'
+python3 -c 'from PySide6.QtWidgets import QApplication; print("Qt installed")'
+# If it's the right interpreter but Qt is missing:
+python3 -m pip install 'PySide6>=6.6'
+```
+
+Python installations may be managed by Homebrew, pyenv or virtualenv; some
+reject system-wide pip installs. Use a dedicated environment when appropriate
+and configure the plugin's `run` command to use that environment's Python.
+**Installing PySide6 into an unrelated Python does not help.** The updated
+plugin writes its actual interpreter and version to the plugin stderr/log
+when imports fail. On Python 3.14, the `str | None` annotation is normally
+valid; a persistent crash needs the complete plugin traceback, not a guess
+based on the terminal Python version.
+
+Alternatively, for the **standalone project source checkout** (not the Ragtime
+plugin), `python3 -m pip install -e '.[desktop]'` installs the desktop Qt
+extra as declared in `pyproject.toml`.
 
 If the Plugins log says `No module named 'ragtime_plugin'` or
 `No module named 'radio_arcade'`, you likely installed an older/incomplete
