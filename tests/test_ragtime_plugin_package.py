@@ -40,6 +40,10 @@ with tempfile.TemporaryDirectory() as root:
     print('PASS: isolated Ragtime handshake, native tab, and no RF')
     p.stop()
     f.pump()
+    # Windows won't remove the temporary fixture while the rotating opaque
+    # logger still owns an open file. The child has finished testing it.
+    import logging
+    logging.shutdown()
 """
 
 

@@ -31,6 +31,8 @@ jobs:
             binary_extension: '.exe'
             suffix: windows-x64
     runs-on: ${{ matrix.runner }}
+    env:
+      PYTHONPATH: ${{ github.workspace }}/integrations/ragtime
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

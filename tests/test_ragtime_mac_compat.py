@@ -53,7 +53,7 @@ def test_framing_encoding_frozen_across_typing_fix():
 
 def test_bundle_parses_python39_and_defers_framing_annotations():
     for file in PLUGIN.rglob('*.py'):
-        ast.parse(file.read_text(),filename=str(file),feature_version=(3,9))
+        ast.parse(file.read_text(encoding='utf-8'),filename=str(file),feature_version=(3,9))
     import radio_arcade.ragtime_framing as framing
     assert isinstance(framing.AppRecord.__annotations__['to'],str)
 
