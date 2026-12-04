@@ -30,6 +30,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Install source-test dependencies
+        run: python3 -m pip install pytest
       - name: Verify Ragtime source plugin is synchronized
         run: python3 scripts/sync_ragtime_plugin.py --check
       - name: Test direct source install, native tabs, and transport
