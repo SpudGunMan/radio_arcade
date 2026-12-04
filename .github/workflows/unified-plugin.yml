@@ -2,7 +2,7 @@ name: Unified Radio Arcade plugin packages
 
 on:
   push:
-    branches: [integration/production-20261204]
+    branches: [main, integration/production-20261204]
   workflow_dispatch:
 
 permissions:
