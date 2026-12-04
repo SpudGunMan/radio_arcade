@@ -37,7 +37,7 @@ def show_live_games(parent):
     heading.setStyleSheet("font-size:20px;font-weight:bold;color:#00cfa7")
     root.addWidget(heading)
     # The spectator PIN is public by design; never display header credentials.
-    from .live_broadcast import configured_netbird_pin
+    from .live_pin import configured_netbird_pin
     pin=configured_netbird_pin()
     if pin:
         pin_label=QLabel('WEB VIEWER PIN  '+pin+'   ·   arcade-live.ag7su.com')

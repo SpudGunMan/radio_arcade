@@ -23,20 +23,7 @@ BG="#07121F"; SURFACE="#102437"; PANEL="#152C42"; STROKE="#315066"
 INK="#EFF9FE"; MUTED="#92B1C7"; MINT="#46E7B6"; GOLD="#FFCB67"
 BLUE="#55B9FF"; PINK="#FF81AD"; PURPLE="#BDA5FF"
 ACCENTS=[MINT, BLUE, GOLD, PINK]
-NETBIRD_PIN_ENV='RADIO_ARCADE_LIVE_NETBIRD_PIN'
-
-
-def configured_netbird_pin(value=None):
-    """Only an operator-specified numeric *viewer* PIN may appear on air.
-
-    This does not create, set, or validate any PIN at NetBird itself.
-    """
-    value=os.getenv(NETBIRD_PIN_ENV,'') if value is None else value
-    value=str(value).strip()
-    if not value:return None
-    if not value.isascii() or not value.isdecimal() or not 4<=len(value)<=12:
-        raise ValueError('NetBird viewer PIN must be 4–12 ASCII digits')
-    return value
+from .live_pin import NETBIRD_PIN_ENV, configured_netbird_pin
 
 
 def presentation_model(data,receiver=None,now=None):

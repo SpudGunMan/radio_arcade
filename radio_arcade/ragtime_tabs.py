@@ -861,7 +861,7 @@ class NativeArcadeTabs:
                ui.button("live-feeds","Show sources"),
                ui.button("live-refresh","Refresh")]
         side=[]
-        from .live_broadcast import configured_netbird_pin
+        from .live_pin import configured_netbird_pin
         viewer_pin=configured_netbird_pin()
         if viewer_pin:
             side.append(ui.label('WEB VIEWER PIN  '+viewer_pin))

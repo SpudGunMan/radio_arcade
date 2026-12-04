@@ -4,6 +4,7 @@ import unittest
 from radio_arcade.ragtime_integration import RagtimeArcade
 from radio_arcade.discovery import Hand, Availability, encode_hand, ragtime_hand_value, decode_ragtime_hand
 from radio_arcade.wire import Kind, decode
+from radio_arcade.compact_cq import decode_compact_cq
 from ragtime_plugin import FakeRagtime, Plugin, pair, pump, advance
 
 class HandsTests(unittest.TestCase):
@@ -33,7 +34,9 @@ class HandsTests(unittest.TestCase):
         self.assertEqual(len(self.b.sent),0)
         self.a.control("arcade","call-cq"); pump(self.a,self.b)
         self.assertEqual(len(self.a.sent),1)
-        self.assertEqual(decode(self.a.sent[0].data).kind,Kind.ROLL_CALL)
+        # New Ragtime Hands uses a 3-byte CQ, not the legacy 26-byte
+        # full v6 ROLL_CALL envelope. This is the actual on-air format.
+        self.assertEqual(decode_compact_cq(self.a.sent[0].data),1)
         self.assertIsNotNone(self.a.sent[0].hands)
         self.assertEqual(len(self.ab.engine.cq_requests()),1)
         advance(17,self.a,self.b)
@@ -59,18 +62,21 @@ class HandsTests(unittest.TestCase):
         advance(17,self.a,self.b)
         self.assertFalse(self.b.raised)
         self.assertFalse(self.aa.engine.nearby_players())
-    def test_wait_for_host_and_accept_late_hand(self):
+    def test_no_hands_window_falls_back_without_fake_pending_retry(self):
         self.a.hands_here=False
         self.choose(self.a,"tic-tac-toe")
         self.ab.engine.set_match_preferences(["tic-tac-toe"])
         self.ab.engine.set_match_availability(True)
         self.a.control("arcade","call-cq"); pump(self.a,self.b)
-        self.assertIn("waiting", self.aa.tabs.cq_feedback.lower())
-        self.assertIsNotNone(self.aa.transport._pending_cq)
+        # If there is no real Hands window, send a normal CQ and say so.
+        # Do not pretend to wait for a future window or auto-retry RF.
+        self.assertIn("no hands window", self.aa.tabs.cq_feedback.lower())
+        self.assertIsNone(self.aa.transport._pending_cq)
+        sent=len(self.a.sent)
         self.a.hands_here=True
         advance(6,self.a,self.b)
         advance(17,self.a,self.b)
-        self.assertEqual([r["callsign"] for r in self.aa.engine.nearby_players()],["K7ABC"])
+        self.assertEqual(len(self.a.sent),sent)
         self.assertIsNone(self.aa.transport._pending_cq)
 
     def test_preferences_not_changed_by_search(self):
