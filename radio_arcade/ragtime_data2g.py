@@ -3,6 +3,8 @@ from .ragtime_framing import decode_frame, wrap, payload_room, FRAME_MARKER
 from .ragtime_integration import fragment, Reassembler
 from .ragtime_short import compact_game_packet, expand_game_packet, MAGIC
 from .wire import decode, encode, Packet, Kind
+from .compact_cq import CQ_MAGIC, decode_compact_cq
+from .discovery import encode_request
 
 class ArcadeFraming:
     def __init__(self, callsign):
@@ -23,15 +25,16 @@ class ArcadeFraming:
                      start=(packet.kind == Kind.INVITE and i == 0))
                 for i, part in enumerate(fragment(candidate, room))]
 
-    def rx(self, raw):
+    def rx(self, raw, *, allow_native=True):
         # Native game IDs can equal the frame marker. Validate native framing
         # first, rather than mistaking game ID 160 for a Ragtime frame.
-        try:
-            decode(raw)
-        except ValueError:
-            pass
-        else:
-            return [raw]
+        if allow_native:
+            try:
+                decode(raw)
+            except ValueError:
+                pass
+            else:
+                return [raw]
         if not raw or raw[0] != FRAME_MARKER:
             return []
         try:
@@ -40,10 +43,29 @@ class ArcadeFraming:
             return []
         result = []
         for record in records:
-            # Do not advertise Hands support until tags/windows are integrated.
-            if record.hands or not record.data:
+            if not record.data:
                 continue
             try:
+                if record.hands is not None:
+                    if record.to is not None or record.sealed:
+                        continue
+                    round_id, delay, channels = record.hands
+                    if record.data.startswith(CQ_MAGIC):
+                        game = decode_compact_cq(record.data)
+                        packet = Packet(game, Kind.ROLL_CALL, 0, round_id, 0,
+                                        record.sender, "*", encode_request(delay, channels))
+                        result.append(encode(packet))
+                    else:
+                        # Ragtime supports an explicit legacy full-v6 App CQ.
+                        packet = decode(record.data)
+                        if (not isinstance(packet, Packet) or packet.kind != Kind.ROLL_CALL
+                                or packet.source != record.sender or packet.destination != "*"
+                                or packet.session != 0 or packet.revision != 0
+                                or packet.sequence != round_id or
+                                packet.payload != encode_request(delay, channels)):
+                            continue
+                        result.append(record.data)
+                    continue
                 part = self.reassembly.receive(record.sender, record.data)
                 if part is None:
                     continue

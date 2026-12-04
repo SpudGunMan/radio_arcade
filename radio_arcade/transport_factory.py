@@ -12,6 +12,12 @@ from .connected import ConnectedConnection
 from .kiss import KissConnection
 from .service import ArcadeService, station_name
 from .settings import Settings
+from .ragtime_data2g import ArcadeFraming
+from .ragtime_framing import decode_frame, wrap
+from .ragtime_hands import app_tag, app_channel, pack_app_hand, unpack_app_hand
+from .compact_cq import encode_compact_cq
+from .discovery import decode_request, response_channel
+from .wire import decode, Packet, Kind
 
 
 def group_name(value: str) -> str:
@@ -28,8 +34,21 @@ class BroadcastConnection(KissConnection):
 
     def __init__(self, host: str, kiss_port: int, command_port: int, group: str,
                  modem_mode: str = "", *, callsign: str = "",
-                 station_id_mode: str = "application", cw_wpm: int = 20):
+                 station_id_mode: str = "application", cw_wpm: int = 20,
+                 broadcast_framing: str = "native"):
         group = group_name(group)
+        if broadcast_framing not in ("native", "ragtime"):
+            raise ValueError("broadcast framing must be 'native' or 'ragtime'")
+        if broadcast_framing == "ragtime" and not callsign:
+            raise ValueError("Ragtime broadcast TX requires a callsign")
+        self.broadcast_framing = broadcast_framing
+        self.supports_compact = broadcast_framing == "native"
+        self._compat = ArcadeFraming(callsign) if callsign else None
+        self.host_managed_hands = broadcast_framing == "ragtime"
+        self._active_hand_style = "native"
+        self._incoming_app_windows = {}
+        self._incoming_native_windows = {}
+        self._known_calls = {callsign} if callsign else set()
         if station_id_mode not in ("auto", "application") or type(cw_wpm) is not int or not 15 <= cw_wpm <= 40:
             raise ValueError("station ID must be auto/application and CW speed 15–40 WPM")
         if station_id_mode == "auto" and not callsign:
@@ -70,11 +89,31 @@ class BroadcastConnection(KissConnection):
                 self.supports_hands = False
             line = self._command_exchange(f"BCAST OPEN {group}", prefix="BCAST PORT ")
             group_port = int(line.rsplit(" ", 1)[1])
+            ragtime_port = group_port if group == "D2G" else None
+            if group != "D2G" and callsign:
+                try:
+                    line = self._command_exchange(
+                        f"BCAST OPEN D2G FROM {station_name(callsign)}",
+                        prefix="BCAST PORT ")
+                    ragtime_port = int(line.rsplit(" ", 1)[1])
+                    if ragtime_port == group_port:
+                        raise RuntimeError("Data2G returned the legacy port for D2G")
+                except (RuntimeError, ValueError):
+                    if broadcast_framing == "ragtime":
+                        raise
+                    # A legacy-only host may not support multiple BCAST groups.
+                    ragtime_port = None
+            if broadcast_framing == "ragtime" and ragtime_port is None:
+                raise RuntimeError("Ragtime D2G broadcast group is unavailable")
+            self.ragtime_port = ragtime_port
+            self.receive_ports = {group_port} | ({ragtime_port} if ragtime_port is not None else set())
+            self._legacy_port = group_port
+            self._tx_port = ragtime_port if broadcast_framing == "ragtime" else group_port
             if modem_mode:
                 modem_mode = modem_mode.strip().lower()
                 if not re.fullmatch(r"[a-z0-9][a-z0-9/-]{0,63}", modem_mode):
                     raise ValueError("broadcast modem mode must be a Data2G mode name")
-                self._command_exchange(f"BCAST MODE {group_port} {modem_mode}")
+                self._command_exchange(f"BCAST MODE {self._tx_port} {modem_mode}")
             self._command.settimeout(None)
             super().__init__(host, kiss_port, group_port)
             if self.supports_hands:
@@ -84,6 +123,58 @@ class BroadcastConnection(KissConnection):
         except Exception:
             self._command.close()
             raise
+
+    def _convert_received(self, port: int, payload: bytes) -> list[bytes]:
+        current_ref = getattr(self, "current_ref", None)
+        ref = current_ref.get("id") if isinstance(current_ref, dict) else None
+        if port == self.ragtime_port:
+            if self._compat is None:
+                return []
+            try:
+                records = decode_frame(payload, app=1)
+            except ValueError:
+                return []
+            for record in records:
+                self._known_calls.add(record.sender)
+                if len(self._known_calls) > 512:
+                    # Hash-only Hand resolution uses a bounded recent-call set.
+                    self._known_calls = {self._compat.callsign, record.sender}
+                if record.hands and ref is not None and not record.to and not record.sealed:
+                    round_id, delay, channels = record.hands
+                    if channels in (8,20,40) and 30 <= delay <= 200:
+                        self._incoming_app_windows[ref] = (
+                            record.sender, round_id, delay / 10.0, channels)
+                        if len(self._incoming_app_windows) > 128:
+                            self._incoming_app_windows.pop(next(iter(self._incoming_app_windows)))
+            return self._compat.rx(payload, allow_native=False)
+        # Legacy-group reception is unchanged; keep native Hand contexts for
+        # interoperability even if we're transmitting on Ragtime's D2G.
+        frames = self._compat.rx(payload, allow_native=True) if self._compat else [payload]
+        if ref is not None and frames:
+            try:
+                packet = decode(frames[0])
+                if isinstance(packet, Packet) and packet.kind == Kind.ROLL_CALL:
+                    delay, channels = decode_request(packet.payload)
+                    self._incoming_native_windows[ref] = (packet.sequence, channels)
+                    if len(self._incoming_native_windows) > 128:
+                        self._incoming_native_windows.pop(next(iter(self._incoming_native_windows)))
+            except (ValueError, IndexError):
+                pass
+        return frames
+
+    def send(self, payload: bytes) -> None:
+        if self.broadcast_framing == "ragtime":
+            frames = self._compat.tx(payload)
+            # Queue all fragments in order; each KISS frame remains within 255.
+            for frame in frames:
+                self.send_port(frame, self._tx_port)
+        else:
+            self.send_port(payload, self._tx_port)
+
+    def send_ackmode(self, payload: bytes, tag: int) -> None:
+        if self.broadcast_framing == "ragtime":
+            raise RuntimeError("Use App 1 send_roll_call for a Ragtime Hands window")
+        self.send_ackmode_port(payload, tag, self._tx_port)
 
     def _command_line(self) -> str:
         """Read one CR/LF-delimited reply, preserving extra notifications."""
@@ -123,13 +214,23 @@ class BroadcastConnection(KissConnection):
         if not pieces or pieces[0] != "HAND":return
         try:
             if len(pieces)>=5 and pieces[1].isdigit() and all(c in "0123456789abcdefABCDEF" for c in pieces[2]):
+                channel = int(pieces[1])
+                word = int(pieces[2], 16)
                 payload={"round":self._active_hand_round,"channels":self.hand_channels,
-                         "channel":int(pieces[1]),"payload":int(pieces[2],16),
+                         "channel":channel,"payload":word,
                          "snr":float(pieces[3]),"dt":float(pieces[4])}
+                if self._active_hand_style == "ragtime":
+                    sender, value = unpack_app_hand(word, tuple(self._known_calls))
+                    if not any(app_channel(sender, self._active_hand_round, width) == channel
+                               for width in (8,20,40) if width <= self.hand_channels):
+                        return
+                    payload["sender"] = sender
+                    payload["value"] = value
                 self._hand_handler("heard",payload)
             elif len(pieces)>=2 and pieces[1] == "END":
                 round_id=self._active_hand_round
                 self._active_hand_round=None
+                self._active_hand_style = "native"
                 self._hand_handler("end",{"round":round_id})
             elif len(pieces)>=3 and pieces[1] in ("SENT","DROPPED"):
                 self._hand_handler(pieces[1].lower(),{"channel":int(pieces[2])})
@@ -175,13 +276,71 @@ class BroadcastConnection(KissConnection):
                 self._command_pending = None
 
     def send_hand(self, ref: int, tag: int, delay_s: float, channel: int, payload: int) -> bool:
+        context = self._incoming_app_windows.pop(ref, None)
+        if context is not None:
+            caller, round_id, delay_s, channels = context
+            width = min(channels, self.hand_channels)
+            try:
+                word = pack_app_hand(self._compat.callsign, payload)
+                channel = app_channel(self._compat.callsign, round_id, width)
+                tag = app_tag(caller, round_id)
+            except (ValueError, TypeError):
+                return False
+            return self._hand_command(
+                f"HAND SEND {ref} {tag} {delay_s:.1f} {channel} {word:016x}", timeout=1.0)
+        native = self._incoming_native_windows.pop(ref, None)
+        if native is not None:
+            round_id, channels = native
+            try:
+                channel = response_channel(self._compat.callsign, round_id,
+                                           min(channels, self.hand_channels))
+            except (ValueError, TypeError):
+                return False
+        elif self.broadcast_framing == "ragtime":
+            return False  # no reference to an actually heard window
         if not 0 <= channel < self.hand_channels or not 0 <= payload < 1<<63:
             return False
         return self._hand_command(
             f"HAND SEND {ref} {tag} {delay_s:.1f} {channel} {payload:016x}", timeout=1.0)
 
-    def send_roll_call(self, frame: bytes, tag: int, channels: int, *, delay_s: float = 3.0) -> None:
-        from .wire import decode
+    def send_roll_call(self, frame: bytes, tag: int, channels: int, *,
+                       delay_s: float = 3.0, legacy: bool = False) -> None:
+        if self.broadcast_framing == "ragtime":
+            packet = decode(frame)
+            if (not isinstance(packet, Packet) or packet.kind != Kind.ROLL_CALL
+                    or packet.source != self._compat.callsign
+                    or packet.destination != "*" or packet.session != 0
+                    or packet.revision != 0 or packet.sequence == 0):
+                raise ValueError("invalid App 1 CQ packet")
+            delay, requested_channels = decode_request(packet.payload)
+            if requested_channels != channels or abs(delay_s * 10 - delay) > 0.05:
+                raise ValueError("App 1 CQ window disagrees with discovery request")
+            if not self.supports_hands or self._active_hand_round is not None:
+                raise RuntimeError("Data2G Hand listening is unavailable or already in use")
+            if channels > self.hand_channels or channels not in (8, 20, 40):
+                raise ValueError("App 1 Hands exceed the host's channel map")
+            data = frame if legacy else encode_compact_cq(packet.game)
+            wire = wrap(data, app=1, sender=self._compat.callsign,
+                        hands=(packet.sequence, delay, channels))
+            self._ack_tag = (self._ack_tag % 65535) + 1
+            ack = self._ack_tag
+            seed = app_tag(packet.source, packet.sequence)
+            self._active_hand_round = packet.sequence
+            self._active_hand_style = "ragtime"
+            command = (f"HAND LISTEN {delay_s:.1f} {seed} {ack:04x} " +
+                       " ".join(map(str, range(channels))))
+            if not self._hand_command(command, timeout=2.0):
+                self._active_hand_round = None
+                self._active_hand_style = "native"
+                raise RuntimeError("Data2G refused App 1 Hand listening window")
+            try:
+                self.send_ackmode_port(wire, ack, self._tx_port)
+            except Exception:
+                self._hand_command("HAND CANCEL")
+                self._active_hand_round = None
+                self._active_hand_style = "native"
+                raise
+            return
         packet = decode(frame)
         if not self.supports_hands or self._active_hand_round is not None:
             raise RuntimeError("Data2G Hand listening is unavailable or already in use")
@@ -230,7 +389,8 @@ def create_service(settings: Settings) -> ArcadeService:
     if settings.transport == "broadcast":
         transport = BroadcastConnection(settings.host, settings.kiss_port, settings.command_port,
                                         settings.group, settings.broadcast_mode, callsign=call,
-                                        station_id_mode=modem_id_mode, cw_wpm=settings.cw_wpm)
+                                        station_id_mode=modem_id_mode, cw_wpm=settings.cw_wpm,
+                                        broadcast_framing=settings.broadcast_framing)
     elif settings.transport == "connected":
         transport = ConnectedConnection(settings.host, settings.command_port, call,
                                        station_id_mode=modem_id_mode, cw_wpm=settings.cw_wpm)

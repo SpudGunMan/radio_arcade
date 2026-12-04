@@ -3577,7 +3577,7 @@ function submitAction(bytes) {
 function openSettings(mode) {
   const form = $("#settings-form");
   if (state.snapshot) {
-    for (const key of ["callsign", "host", "transport", "group", "broadcast_mode", "station_id_mode", "cw_wpm", "command_port", "kiss_port", "color_scheme", "ai_difficulty", "dx_cluster_url"]) {
+    for (const key of ["callsign", "host", "transport", "group", "broadcast_mode", "broadcast_framing", "station_id_mode", "cw_wpm", "command_port", "kiss_port", "color_scheme", "ai_difficulty", "dx_cluster_url"]) {
       if (form.elements[key]) form.elements[key].value = state.snapshot[key] ?? "";
     }
     form.elements.observer_mode.checked = Boolean(state.snapshot.observer_mode);
@@ -3600,7 +3600,7 @@ function updateSettingsMode(){
   const show=(name,visible)=>{f.elements[name].closest("label").hidden=!visible;};
   show("host",radio);show("observer_mode",broadcast);show("ai_difficulty",practice);
   for(const name of ["command_port","station_id_mode","cw_wpm","dx_cluster_url"])show(name,advanced);
-  for(const name of ["group","broadcast_mode","kiss_port"])show(name,advanced&&broadcast);
+  for(const name of ["group","broadcast_mode","broadcast_framing","kiss_port"])show(name,advanced&&broadcast);
   $("#advanced-radio").hidden=!radio;$("#advanced-radio").textContent=advanced?"Advanced radio settings ▾":"Advanced radio settings ▸";
   if(!broadcast)f.elements.observer_mode.checked=false;
   f.elements.callsign.required=radio;f.elements.callsign.placeholder=practice?"PLAYER (optional)":"N0CALL";

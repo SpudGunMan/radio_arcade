@@ -33,7 +33,7 @@ class CommandSocket:
         elif command.startswith("CWID ") and self.reject_cwid:
             reply = "WRONG\r"
         elif command.startswith("BCAST OPEN "):
-            reply = "BCAST PORT 2\r"
+            reply = "BCAST PORT 3\r" if "D2G" in command else "BCAST PORT 2\r"
         else:
             reply = "OK\r"
         self.pending.extend(reply.encode("ascii"))
@@ -76,18 +76,18 @@ class CwidIntegrationTests(unittest.TestCase):
         self.assertTrue(link.cwid_active)
         self.assertIsNone(link.cwid_warning)
         self.assertEqual(commands, ["MYCALL AG7SU", "DATA2G ON", "CWID ONLY 20",
-                                    "VERSION", "BCAST OPEN RAGAMES"])
+                                    "VERSION", "BCAST OPEN RAGAMES", "BCAST OPEN D2G FROM AG7SU"])
 
     def test_broadcast_cwid_rejection_keeps_application_id_fallback(self):
         link, commands = self.broadcast(reject=True)
         self.assertFalse(link.cwid_active)
         self.assertIn("using Radio Arcade IDs", link.cwid_warning)
-        self.assertEqual(commands[-1], "BCAST OPEN RAGAMES")
+        self.assertEqual(commands[-1], "BCAST OPEN D2G FROM AG7SU")
 
     def test_opt_out_does_not_modify_modem_cwid_configuration(self):
         link, commands = self.broadcast(mode="application")
         self.assertFalse(link.cwid_active)
-        self.assertEqual(commands, ["VERSION", "BCAST OPEN RAGAMES"])
+        self.assertEqual(commands, ["VERSION", "BCAST OPEN RAGAMES", "BCAST OPEN D2G FROM AG7SU"])
 
     def connected(self, reject=False, mode="auto"):
         commands = []

@@ -128,6 +128,7 @@ class WebController:
             "transport": self.settings.transport,
             "group": self.settings.group,
             "broadcast_mode": self.settings.broadcast_mode,
+            "broadcast_framing": self.settings.broadcast_framing,
             "command_port": self.settings.command_port,
             "kiss_port": self.settings.kiss_port,
             "color_scheme": self.settings.color_scheme,
@@ -196,12 +197,16 @@ class WebController:
         difficulty = data.get("ai_difficulty", self.settings.ai_difficulty)
         if type(difficulty) is not str or difficulty not in ("casual","standard","challenging"):
             raise ValueError("Choose Casual, Standard or Challenging AI difficulty")
+        broadcast_framing = data.get("broadcast_framing", self.settings.broadcast_framing)
+        if broadcast_framing not in ("native", "ragtime"):
+            raise ValueError("broadcast framing must be native or ragtime")
         candidate = Settings(
             callsign=station_name(str(data.get("callsign", self.settings.callsign)).strip() or ("PLAYER" if transport == "practice" else "")),
             host=str(data.get("host", self.settings.host)).strip() or "127.0.0.1",
             transport=transport,
             group=group_name(str(data.get("group", self.settings.group))),
             broadcast_mode=str(data.get("broadcast_mode", self.settings.broadcast_mode)).strip().lower(),
+            broadcast_framing=broadcast_framing,
             command_port=integer("command_port"),
             kiss_port=integer("kiss_port"),
             color_scheme=scheme,

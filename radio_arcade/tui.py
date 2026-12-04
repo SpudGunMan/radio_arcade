@@ -171,7 +171,11 @@ class SettingsScreen(ModalScreen[Settings | None]):
             yield Label("TRANSPORT", classes="setting-label")
             yield Select((("Broadcast · KISS", "broadcast"), ("Connected · VARA-like", "connected"), ("Local practice · vs computer", "practice")),
                          value=self.settings.transport, allow_blank=False, id="transport")
-            yield Label("BROADCAST GROUP", classes="setting-label")
+            yield Label("BROADCAST FRAMING", classes="setting-label")
+            yield Select((("Native / legacy", "native"),
+                          ("Ragtime compatible (D2G)", "ragtime")),
+                         value=self.settings.broadcast_framing, allow_blank=False, id="broadcast-framing")
+            yield Label("LEGACY BROADCAST GROUP", classes="setting-label")
             yield Input(self.settings.group, placeholder="RAGAMES", id="group")
             yield Label("BROADCAST MODEM MODE · blank keeps Data2G default", classes="setting-label")
             yield Input(self.settings.broadcast_mode, placeholder="blank = default · e.g. n10-qpsk-r1/5", id="broadcast-mode")
@@ -224,6 +228,7 @@ class SettingsScreen(ModalScreen[Settings | None]):
         self.settings.observer_mode = observing
         self.settings.group, self.settings.transport = group, str(transport)
         self.settings.broadcast_mode = self.query_one("#broadcast-mode", Input).value.strip().lower()
+        self.settings.broadcast_framing = str(self.query_one("#broadcast-framing", Select).value)
         self.settings.command_port, self.settings.kiss_port = command_port, kiss_port
         self.settings.color_scheme = str(self.query_one("#color-scheme", Select).value)
         self.settings.sound_enabled = self.query_one("#sound-enabled", Switch).value
