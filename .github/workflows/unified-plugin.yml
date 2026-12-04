@@ -25,6 +25,11 @@ jobs:
             platform: macos
             binary_extension: ''
             suffix: macos-x64
+          - label: macOS Apple Silicon
+            runner: macos-15
+            platform: macos
+            binary_extension: ''
+            suffix: macos-arm64
           - label: Windows x64
             runner: windows-latest
             platform: windows
@@ -38,6 +43,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Verify native macOS build architecture
+        if: matrix.platform == 'macos'
+        shell: python
+        run: |
+          import platform
+          expected = 'arm64' if '${{ matrix.suffix }}' == 'macos-arm64' else 'x86_64'
+          assert platform.machine() == expected, (platform.machine(), expected)
       - name: Install build dependencies
         run: python -m pip install --upgrade pip pyinstaller pytest
       - name: Check bundled plugin mirror and distribution tests
