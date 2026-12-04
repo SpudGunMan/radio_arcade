@@ -2573,6 +2573,21 @@ class ArcadeService:
             except (OSError,ValueError,RuntimeError) as exc:
                 self._emit("score_gossip_cancelled", reason=str(exc))
 
+    def _due_retry_outgoing(self):
+        """Avoid consuming persistent retry attempts before Ragtime has sent.
+
+        Other transports keep their existing behavior; Ragtime implements an
+        optional backpressure hook. This changes no packet format.
+        """
+        ready = getattr(self.transport, "app_retries_ready", None)
+        if callable(ready) and not ready():
+            return []
+        retry_target = getattr(self.transport, "retry_target", None)
+        target = retry_target() if callable(retry_target) else None
+        if callable(retry_target) and target is None:
+            return []
+        return self.store.due_outgoing(target=target)
+
     def _retry_loop(self) -> None:
         while not self._stop.wait(0.5):
             if not self.tx_enabled:
@@ -2589,12 +2604,7 @@ class ArcadeService:
                     self._send_station_id(force=True)
                 elif active and self._last_id_at is not None and self._sent_since_id:
                     self._send_station_id()
-            retry_target = getattr(self.transport, "retry_target", None)
-            target = retry_target() if callable(retry_target) else None
-            if callable(retry_target) and target is None:
-                due = []
-            else:
-                due = self.store.due_outgoing(target=target)
+            due = self._due_retry_outgoing()
             for item in due:
                 if item["session"] not in self._sessions:
                     continue  # never retransmit outbox packets for a retired game

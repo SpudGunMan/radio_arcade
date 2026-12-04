@@ -79,6 +79,23 @@ class FakeAirTests(unittest.TestCase):
         self.pb.stop()
         pump(self.a, self.b)
 
+    def test_queued_budget_countdown_tracks_ragtime_without_resubmitting(self):
+        self.a.auto = False  # Otherwise FakeRagtime transmits during pump.
+        self.aa.transport.send(packet())
+        pump(self.a, self.b)
+        self.assertEqual(len(self.a.sent), 1)
+        pending = self.a.sent[0]
+        self.a.notify("send.state", {"id": pending.id, "state": "queued",
+                                     "why": "budget", "after_s": 65})
+        pump(self.a, self.b)
+        self.assertIn("01:05", self.aa.tabs.send_feedback)
+        self.a.advance(1)
+        self.assertIn("01:04", self.aa.tabs.send_feedback)
+        self.assertEqual(len(self.a.sent), 1, "countdown must not create RF")
+        self.a.transmit()
+        pump(self.a, self.b)
+        self.assertNotIn("01:04", self.aa.tabs.send_feedback)
+
     def test_invitation_creates_remote_game_and_actionable_ragtime_card(self):
         self.assertEqual(len(self.a.menu), 5)
         self.assertIn("web", [item["id"] for item in self.a.menu])

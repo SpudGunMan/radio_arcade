@@ -1047,6 +1047,8 @@ class NativeArcadeTabs:
                 value=self.lobby_view,
             )
         ]
+        from .airtime_status import airtime_status
+        side.append(ui.label(airtime_status(self.plugin.transport)))
         if self.send_feedback:
             side.append(ui.label("RADIO · " + self.send_feedback))
         if self.lobby_view == "scores":
@@ -1862,6 +1864,8 @@ class NativeArcadeTabs:
             )
         if row.get("archived"):
             status += "  ·  Archived locally"
+        from .airtime_status import airtime_status
+        status += "  ·  " + airtime_status(self.plugin.transport)
         if not replay and self.send_feedback:
             status += "  ·  " + self.send_feedback
         gossip=self._engine().score_gossip_status()
