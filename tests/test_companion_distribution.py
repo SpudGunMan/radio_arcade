@@ -177,3 +177,11 @@ def test_ragtime_full_app_uses_browser_when_companion_unavailable(monkeypatch,tm
         assert web.call_args.args[0].startswith('http://127.0.0.1:')
     assert not host.sent
     plugin.stop();host.pump()
+
+
+def test_small_swift_macos_executable_can_be_packaged(tmp_path):
+    binary=tmp_path/'RadioArcadeViewer'
+    binary.write_bytes(b'SWIFT' * 8000)
+    output=output_archive(tmp_path/'macos.zip','macos',companion_binary=binary)
+    with ZipFile(output) as z:
+        assert z.read('radio-arcade/companion/RadioArcadeViewer.app/Contents/MacOS/RadioArcadeViewer')==binary.read_bytes()

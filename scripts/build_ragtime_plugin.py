@@ -135,9 +135,13 @@ def output_archive(output: Path | None, platform: str, ragtime: Path | None = No
         # Keep the packaging script runnable from scripts/ without project
         # editable installation or PYTHONPATH.
         companion_binary = Path(companion_binary)
+        # Swift's native WebKit/Cocoa binary links the OS frameworks and can
+        # be smaller than one megabyte. The Linux/Windows frozen launchers
+        # embed Python and must be much larger.
+        minimum = 30_000 if platform == 'macos' else 1_000_000
         if (companion_binary.is_symlink() or not companion_binary.is_file()
-                or not 1_000_000 <= companion_binary.stat().st_size <= 550_000_000):
-            raise ValueError('Companion must be a self-contained, regular executable (1–550 MB)')
+                or not minimum <= companion_binary.stat().st_size <= 550_000_000):
+            raise ValueError('Companion must be a regular executable (%d–550 MB)' % minimum)
         relative = ('companion/RadioArcadeViewer.app/Contents/MacOS/RadioArcadeViewer'
                     if platform == 'macos' else
                     'companion/RadioArcadeViewer.exe' if platform == 'windows'
