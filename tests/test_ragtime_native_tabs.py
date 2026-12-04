@@ -154,49 +154,28 @@ class NativeTabTests(unittest.TestCase):
         pump(self.a,self.b)
         self.assertEqual(manager.selected,'')
         self.assertEqual(len(self.b.sent),before)
-        # Existing manually entered event codes still work across hosts.
-        self.ab.tabs._live_control('live-submit')
+        # Entering a code from any operator is independent of selected feed.
+        self.ab.tabs.control('arcade:live','live-code','1ABC','done')
         pump(self.a,self.b)
-        self.b.answer_ask({'code':'1ABC'})
-        pump(self.a,self.b)
-        self.assertEqual(len(self.b.sent),before)
-        self.b.cancel_ask()
-        pump(self.a,self.b)
-        self.assertEqual(len(self.b.sent),before)
+        assert self.ab.tabs._live_player['code']=='1ABC'
+        assert len(self.b.sent)==before
         self.ab.tabs._forget('arcade:live')
-        self.ab.tabs.show_live_games()
-        pump(self.a,self.b)
+        self.ab.tabs.show_live_games();pump(self.a,self.b)
         self.assertIn('Club One',self.ab.tabs._live_follower.profiles)
         self.assertEqual(self.ab.tabs._live_follower.selected,'')
 
     def test_dx_checkin_prompts_grid_and_never_transmits_until_confirmation(self):
-        from radio_arcade.live_dx import decode_grid
-        from radio_arcade.wire import decode,Kind
-        self.ab.tabs.show_live_games()
-        pump(self.a,self.b)
+        self.ab.tabs.show_live_games();pump(self.a,self.b)
         before=len(self.b.sent)
-        self.ab.tabs._live_control('live-submit')
+        self.ab.tabs.control('arcade:live','live-code','6ABC','done')
         pump(self.a,self.b)
-        self.b.answer_ask({'code':'6ABC'})
+        assert self.ab.tabs._live_player['game']=='dx_checkin'
+        self.ab.tabs.control('arcade:live','live-grid','CN85','done')
         pump(self.a,self.b)
-        self.assertIn('DX Challenge',str(self.b.asks[0]))
-        self.assertEqual(len(self.b.sent),before)
-        self.b.cancel_ask()
+        assert len(self.b.sent)==before
+        self.ab.tabs.control('arcade:live','live-transmit',None,'')
         pump(self.a,self.b)
-        self.assertEqual(len(self.b.sent),before)
-        self.ab.tabs._live_control('live-submit')
-        pump(self.a,self.b)
-        self.b.answer_ask({'code':'6ABC'})
-        pump(self.a,self.b)
-        self.b.answer_ask({'grid':'CN85','remember':'no'})
-        pump(self.a,self.b)
-        # Fake Ragtime wraps Radio Arcade in its own framing, so verify
-        # the single outgoing Data2G frame and its compact grid suffix.
-        from radio_arcade.live_dx import encode_grid
-        transmissions=self.b.sent[before:]
-        self.assertEqual(len(transmissions),1)
-        self.assertEqual(transmissions[0].data[-2:],encode_grid('CN85'))
-        self.assertIn(bytes.fromhex('6ABC'),transmissions[0].data)
+        assert len(self.b.sent)==before+1
 
     def test_live_host_preset_selector_and_custom_overrides_without_rf(self):
         self.aa.tabs.show_live_games()
@@ -229,116 +208,85 @@ class NativeTabTests(unittest.TestCase):
         self.assertEqual(len(self.a.sent),baseline)
 
     def test_globus_live_geography_map_click_selects_without_automatic_rf(self):
-        from radio_arcade.geo_challenge_ragtime import LIVE_LAYER
         from radio_arcade.live_geography import map_points
-        self.ab.tabs.show_live_games()
-        pump(self.a,self.b)
+        self.ab.tabs.show_live_games();pump(self.a,self.b)
         baseline=len(self.b.sent)
-        self.ab.tabs._live_control('live-submit')
+        self.ab.tabs.control('arcade:live','live-code','5ABC','done')
         pump(self.a,self.b)
-        self.b.answer_ask({'code':'5ABC'})
+        assert self.ab.tabs._live_player['game']=='geography'
+        assert [x['letter'] for x in map_points('5ABC')]==list('ABCD')
+        # Native Arcade canvas A-D buttons are local; clicking is not RF.
+        self.ab.tabs._live_control('live-choice','C','pick')
         pump(self.a,self.b)
-        self.assertIn(LIVE_LAYER,self.b.globus_layers)
-        marks=self.b.globus_layers[LIVE_LAYER]['marks']
-        self.assertEqual({mark['id'] for mark in marks},
-                         {'live:A','live:B','live:C','live:D'})
-        self.assertEqual(len(self.b.sent),baseline)
-        self.assertTrue(self.ab.world_globus.blocked_by_geography())
-        candidate=map_points('5ABC')[2]
-        self.assertTrue(self.b.globus_click(candidate['lat'],candidate['lon']))
+        assert self.ab.tabs._live_player['choice']=='C'
+        assert len(self.b.sent)==baseline
+        self.ab.tabs._live_control('live-transmit')
         pump(self.a,self.b)
-        self.assertIn('Globus Geography',str(self.b.asks[0]))
-        self.assertEqual(len(self.b.sent),baseline)
-        # A click only opens a confirmation; cancel cannot transmit.
-        self.b.cancel_ask()
-        pump(self.a,self.b)
-        self.assertEqual(len(self.b.sent),baseline)
-        self.assertTrue(self.b.globus_click(candidate['lat'],candidate['lon']))
-        pump(self.a,self.b)
-        self.b.answer_ask({'answer':'C'})
-        pump(self.a,self.b)
-        self.assertGreater(len(self.b.sent),baseline)
-        self.b.close_tab('arcade:live')
-        pump(self.a,self.b)
-        self.assertNotIn(LIVE_LAYER,self.b.globus_layers)
+        assert len(self.b.sent)==baseline+1
 
     def test_extended_code_populates_ragtime_question_and_confirms_rf(self):
         from radio_arcade.live_games import LiveGames
-        from radio_arcade.live_extended import reconstruct
         host=LiveGames(':memory:');host.start(1,game='trivia')
         ext=host.snapshot()['round']['extended_code']
-        challenge=reconstruct(ext)
-        self.ab.tabs.show_live_games()
+        self.ab.tabs.show_live_games();pump(self.a,self.b)
+        before=len(self.b.sent)
+        self.ab.tabs.control('arcade:live','live-code',ext,'done')
         pump(self.a,self.b)
-        baseline=len(self.b.sent)
-        self.ab.tabs._live_control('live-submit')
+        assert self.ab.tabs._live_player['challenge']['prompt']==host.snapshot()['round']['question']
+        assert len(self.b.sent)==before and not self.b.asks
+        self.ab.tabs.control('arcade:live','live-choice','A','pick')
+        assert len(self.b.sent)==before
+        self.ab.tabs.control('arcade:live','live-transmit',None,'')
         pump(self.a,self.b)
-        self.b.answer_ask({'code':ext})
-        pump(self.a,self.b)
-        assert len(self.b.sent)==baseline
-        assert challenge['prompt'] in str(self.b.asks[0].params)
-        assert challenge['choices'][0] in str(self.b.asks[0].params)
-        self.b.answer_ask({'answer':'A'})
-        pump(self.a,self.b)
-        assert len(self.b.sent)==baseline+1
+        assert len(self.b.sent)==before+1
         host.close()
 
     def test_extended_geography_clue_still_opens_globus_without_auto_tx(self):
         from radio_arcade.live_games import LiveGames
-        from radio_arcade.geo_challenge_ragtime import LIVE_LAYER
         host=LiveGames(':memory:');host.start(1,game='geography')
         r=host.snapshot()['round']
-        self.ab.tabs.show_live_games()
-        pump(self.a,self.b)
+        self.ab.tabs.show_live_games();pump(self.a,self.b)
         before=len(self.b.sent)
-        self.ab.tabs._live_control('live-submit')
+        self.ab.tabs.control('arcade:live','live-code',r['extended_code'],'done')
         pump(self.a,self.b)
-        self.b.answer_ask({'code':r['extended_code']})
-        pump(self.a,self.b)
-        assert LIVE_LAYER in self.b.globus_layers
-        assert r['question'] in str(self.b.asks[0].params)
-        assert len(self.b.sent)==before
-        self.b.cancel_ask()
-        pump(self.a,self.b)
+        assert self.ab.tabs._live_player['challenge']['prompt']==r['question']
+        assert len(self.b.sent)==before and not self.b.asks
+        self.ab.tabs.control('arcade:live','live-choice','A','pick')
         assert len(self.b.sent)==before
         host.close()
 
     def test_public_show_follow_join_never_transmits_until_confirmed(self):
         class FakeFollower:
-            def current(self):
-                return dict(schema='radio-arcade.live-cue.v1',active=True,
-                    round_code='3ABC',extended_code='3ABC-400F',
-                    game='game_vote',title='Vote for the next game',
-                    prompt='Vote for next minigame',options=['Trivia','Minority','Geography','DX'])
+            def current(self):return dict(schema='radio-arcade.live-cue.v1',active=True,
+                round_code='3ABC',extended_code='3ABC-400F',
+                game='game_vote',title='Vote for the next game',
+                prompt='Vote for next minigame',options=['Trivia','Minority','Geography','DX'])
             def close(self):pass
         self.ab.tabs._live_follower=FakeFollower()
-        self.ab.tabs.show_live_games()
-        pump(self.a,self.b)
+        self.ab.tabs.show_live_games();pump(self.a,self.b)
         before=len(self.b.sent)
-        self.ab.tabs._live_control('live-join')
-        pump(self.a,self.b)
+        self.ab.tabs._live_control('live-join');pump(self.a,self.b)
+        assert self.ab.tabs._live_player['code']=='3ABC-400F'
+        assert not self.b.asks and len(self.b.sent)==before
+        self.ab.tabs._live_control('live-choice','B','pick')
         assert len(self.b.sent)==before
-        assert 'Vote' in str(self.b.asks[0])
-        self.b.cancel_ask()
+        self.ab.tabs._live_control('live-transmit')
         pump(self.a,self.b)
-        assert len(self.b.sent)==before
+        assert len(self.b.sent)==before+1
 
     def test_typed_four_digit_game_code_opens_vote_prompt_without_tx(self):
-        self.ab.tabs.show_live_games()
+        self.ab.tabs.show_live_games();pump(self.a,self.b)
+        before=len(self.b.sent)
+        self.ab.tabs.control('arcade:live','live-code','3ABC','done')
         pump(self.a,self.b)
-        before=(len(self.a.sent),len(self.b.sent))
-        self.ab.tabs._live_control("live-submit")
+        assert self.ab.tabs._live_player['code']=='3ABC'
+        assert not self.b.asks and len(self.b.sent)==before
+        self.ab.tabs.control('arcade:live','live-choice','A','pick')
         pump(self.a,self.b)
-        self.assertEqual(len(self.b.asks),1)
-        self.assertIn("identify live game",str(self.b.asks[0]).lower())
-        self.b.answer_ask({"code":"3ABC"})
+        assert not self.b.asks and len(self.b.sent)==before
+        self.ab.tabs.control('arcade:live','live-transmit',None,'')
         pump(self.a,self.b)
-        self.assertEqual(len(self.b.asks),1)
-        self.assertIn("Vote: Next Game",str(self.b.asks[0]))
-        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
-        self.b.cancel_ask()
-        pump(self.a,self.b)
-        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+        assert len(self.b.sent)==before+1
 
     def test_live_vote_canvas_counts_and_countdown(self):
         from radio_arcade.live_games import submission

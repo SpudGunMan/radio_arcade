@@ -8,6 +8,7 @@ class StubEngine:
     callsign='K7ABC'
     tx_enabled=True
     observer_mode=False
+    store=type('Store',(),{'path':':memory:'})()
     def __init__(self):
         self.sent=[]
         self.live_games=self
@@ -23,68 +24,49 @@ class StubEngine:
     ('4f1c','Vote: Next Band','A'),
 ])
 def test_standalone_live_client_submits_once_after_explicit_confirmation(monkeypatch,code,expected_title,answer):
+    from radio_arcade.live_player_panel import LivePlayerPanel
     app=QApplication.instance() or QApplication([])
     parent=QWidget();engine=StubEngine();parent.engine=engine
-    show_live_games(parent)
-    dialog=parent._live_dialog
-    prompts=[]
-    def get_text(*args,**kwargs):return code,True
-    def get_item(*args,**kwargs):
-        prompts.append((args[1],args[2]))
-        return answer,True
-    monkeypatch.setattr(QInputDialog,'getText',get_text)
-    monkeypatch.setattr(QInputDialog,'getItem',get_item)
-    send=next(btn for btn in dialog.findChildren(QPushButton) if btn.text()=='Submit answer / vote')
-    assert send.isEnabled()
+    show_live_games(parent);dialog=parent._live_dialog
+    panel=dialog.findChild(LivePlayerPanel)
+    assert panel and not panel.send.isEnabled()
+    panel.input.setText(code)
+    panel.load_button.click()
+    assert expected_title in panel.heading.text()
     assert engine.sent==[]
-    send.click()
-    assert expected_title in prompts[0][0]
+    panel.select(answer)
+    assert engine.sent==[] and panel.send.isEnabled()
+    panel.send.click()
     assert engine.sent==[(code.upper(),answer)]
     dialog.close();parent.close()
 
-
 def test_cancel_and_invalid_code_cannot_transmit(monkeypatch):
-    from PySide6.QtWidgets import QMessageBox
+    from radio_arcade.live_player_panel import LivePlayerPanel
     app=QApplication.instance() or QApplication([])
     parent=QWidget();engine=StubEngine();parent.engine=engine
-    show_live_games(parent)
-    dialog=parent._live_dialog
-    send=next(btn for btn in dialog.findChildren(QPushButton) if btn.text()=='Submit answer / vote')
-    monkeypatch.setattr(QInputDialog,'getText',lambda *a,**k:('3ABC',True))
-    monkeypatch.setattr(QInputDialog,'getItem',lambda *a,**k:('A',False))
-    send.click()
-    assert engine.sent==[]
-    warned=[]
-    monkeypatch.setattr(QInputDialog,'getText',lambda *a,**k:('ZZZZ',True))
-    monkeypatch.setattr(QMessageBox,'warning',lambda *a,**k:warned.append(a))
-    send.click()
-    assert warned and engine.sent==[]
+    show_live_games(parent);dialog=parent._live_dialog
+    panel=dialog.findChild(LivePlayerPanel)
+    panel.input.setText('ZZZZ');panel.load_button.click()
+    assert not panel.code and not panel.send.isEnabled() and not engine.sent
+    panel.load('3ABC')
+    assert panel.code=='3ABC' and not panel.send.isEnabled() and not engine.sent
     dialog.close();parent.close()
-
 
 def test_standalone_geography_opens_map_and_requires_confirmation(monkeypatch):
-    from radio_arcade import live_geo_client
+    from radio_arcade.live_player_panel import LivePlayerPanel
+    from radio_arcade.live_geography import map_points
     app=QApplication.instance() or QApplication([])
     parent=QWidget();engine=StubEngine();parent.engine=engine
-    show_live_games(parent)
-    dialog=parent._live_dialog
-    sent=[]
-    monkeypatch.setattr(QInputDialog,'getText',lambda *a,**k:('5123',True))
-    def pick(d,code):
-        from radio_arcade.live_geography import map_points
-        assert [x['letter'] for x in map_points(code)]==list('ABCD')
-        assert not engine.sent
-        sent.append('opened')
-        return 'C'
-    monkeypatch.setattr(live_geo_client,'show_live_geo_choices',pick)
-    send=next(b for b in dialog.findChildren(QPushButton) if b.text()=='Submit answer / vote')
-    send.click()
-    assert sent==['opened'] and engine.sent==[('5123','C')]
-    monkeypatch.setattr(live_geo_client,'show_live_geo_choices',lambda *a:None)
-    send.click()
+    show_live_games(parent);dialog=parent._live_dialog
+    panel=dialog.findChild(LivePlayerPanel)
+    assert panel.load('5123')
+    assert panel.map and [x['letter'] for x in panel.map.markers]==list('ABCD')
+    assert not engine.sent
+    panel.map.change('C')
+    assert panel.choice=='C' and engine.sent==[]
+    panel.send.click()
     assert engine.sent==[('5123','C')]
     dialog.close();parent.close()
-
 
 def test_geo_map_chooser_does_not_auto_transmit():
     from radio_arcade.live_geo_client import GeoChoicesDialog
@@ -106,27 +88,20 @@ def test_geo_map_chooser_does_not_auto_transmit():
 
 
 def test_standalone_dx_checkin_requires_explicit_opt_in(monkeypatch):
-    from radio_arcade import live_dx_client
+    from radio_arcade.live_player_panel import LivePlayerPanel
     app=QApplication.instance() or QApplication([])
     parent=QWidget();engine=StubEngine();parent.engine=engine
     engine.checkins=[]
     engine.submit_live_checkin=lambda code,grid:engine.checkins.append((code,grid))
     show_live_games(parent);dialog=parent._live_dialog
-    monkeypatch.setattr(QInputDialog,'getText',lambda *a,**k:('6B7E',True))
-    called=[]
-    def pick(d,code,e):
-        called.append(code)
-        assert engine.checkins==[]
-        return 'CN85',False
-    monkeypatch.setattr(live_dx_client,'ask_dx_checkin',pick)
-    send=next(x for x in dialog.findChildren(QPushButton) if x.text()=='Submit answer / vote')
-    send.click()
-    assert called==['6B7E'] and engine.checkins==[('6B7E','CN85')]
-    monkeypatch.setattr(live_dx_client,'ask_dx_checkin',lambda *a:None)
-    send.click()
+    panel=dialog.findChild(LivePlayerPanel)
+    assert panel.load('6B7E')
+    assert not panel.send.isEnabled() and not engine.checkins
+    panel.grid_entry.setText('CN85')
+    assert panel.send.isEnabled() and not engine.checkins
+    panel.send.click()
     assert engine.checkins==[('6B7E','CN85')]
     dialog.close();parent.close()
-
 
 def test_dx_client_grid_input_and_explicit_remember(tmp_path,monkeypatch):
     from types import SimpleNamespace
@@ -160,52 +135,44 @@ def test_dx_client_grid_input_and_explicit_remember(tmp_path,monkeypatch):
 
 
 def test_extended_trivia_uses_local_question_and_big_choice_buttons(monkeypatch):
-    from radio_arcade import live_choice_client
-    from radio_arcade.live_extended import reconstruct
+    from radio_arcade.live_player_panel import LivePlayerPanel
     from radio_arcade.live_games import LiveGames
     app=QApplication.instance() or QApplication([])
     host=LiveGames(':memory:');host.start(1,game='trivia')
-    extended=host.snapshot()['round']['extended_code']
+    ext=host.snapshot()['round']['extended_code']
     parent=QWidget();engine=StubEngine();parent.engine=engine
-    show_live_games(parent)
-    dialog=parent._live_dialog
-    monkeypatch.setattr(QInputDialog,'getText',lambda *args,**kwargs:(extended,True))
-    called=[]
-    def choose(parent,code,challenge):
-        assert code==extended
-        assert challenge==reconstruct(extended)
-        called.append(challenge['prompt'])
-        assert engine.sent==[]
-        return 'B'
-    monkeypatch.setattr(live_choice_client,'ask_live_choice',choose)
-    send=next(b for b in dialog.findChildren(QPushButton) if b.text()=='Submit answer / vote')
-    send.click()
-    assert called and engine.sent==[(extended,'B')]
+    show_live_games(parent);dialog=parent._live_dialog
+    panel=dialog.findChild(LivePlayerPanel)
+    assert panel.load(ext)
+    assert panel.prompt.text()==host.snapshot()['round']['question']
+    assert host.snapshot()['round']['choices'][0] in panel.buttons[0].text()
+    assert not engine.sent
+    panel.buttons[1].click()
+    assert not engine.sent and panel.choice=='B'
+    panel.send.click()
+    assert engine.sent==[(ext,'B')]
     dialog.close();parent.close();host.close()
 
-
 def test_extended_geo_shows_clue_in_local_map_without_extra_rf(monkeypatch):
-    from radio_arcade import live_geo_client
+    from radio_arcade.live_player_panel import LivePlayerPanel
     from radio_arcade.live_games import LiveGames
     app=QApplication.instance() or QApplication([])
     host=LiveGames(':memory:');host.start(1,game='geography')
-    extended=host.snapshot()['round']['extended_code']
+    r=host.snapshot()['round'];ext=r['extended_code']
     parent=QWidget();engine=StubEngine();parent.engine=engine
     show_live_games(parent);dialog=parent._live_dialog
-    monkeypatch.setattr(QInputDialog,'getText',lambda *a,**k:(extended,True))
-    seen=[]
-    def choose(parent,short,prompt):
-        seen.append((short,prompt));return 'A'
-    monkeypatch.setattr(live_geo_client,'show_live_geo_choices',choose)
-    send=next(b for b in dialog.findChildren(QPushButton) if b.text()=='Submit answer / vote')
-    send.click()
-    assert seen==[(extended[:4],host.snapshot()['round']['question'])]
-    assert engine.sent==[(extended,'A')]
+    panel=dialog.findChild(LivePlayerPanel)
+    assert panel.load(ext) and panel.map
+    assert panel.prompt.text()==r['question']
+    panel.map.change('A')
+    assert not engine.sent
+    panel.send.click()
+    assert engine.sent==[(ext,'A')]
     dialog.close();parent.close();host.close()
 
-
 def test_read_only_feed_join_uses_extended_code_without_automatic_transmit(monkeypatch):
-    from radio_arcade import live_choice_client,live_feed_client
+    from radio_arcade import live_feed_client
+    from radio_arcade.live_player_panel import LivePlayerPanel
     app=QApplication.instance() or QApplication([])
     class Follower:
         def current(self):return dict(active=True,round_code='2ABC',
@@ -215,22 +182,16 @@ def test_read_only_feed_join_uses_extended_code_without_automatic_transmit(monke
     monkeypatch.setenv('RADIO_ARCADE_LIVE_FEED_URL','http://127.0.0.1:8767')
     monkeypatch.setattr(live_feed_client,'follower_from_env',lambda:Follower())
     parent=QWidget();engine=StubEngine();parent.engine=engine
-    show_live_games(parent)
-    dialog=parent._live_dialog
+    show_live_games(parent);dialog=parent._live_dialog
     join=next(b for b in dialog.findChildren(QPushButton) if b.text()=='Join current show')
-    assert join.isEnabled()
-    assert engine.sent==[]
-    seen=[]
-    def choose(parent,code,challenge):
-        seen.append(code)
-        assert engine.sent==[]
-        return 'C'
-    monkeypatch.setattr(live_choice_client,'ask_live_choice',choose)
+    assert join.isEnabled() and engine.sent==[]
     join.click()
-    assert seen==['2ABC-4000']
+    panel=dialog.findChild(LivePlayerPanel)
+    assert panel.code=='2ABC-4000' and not engine.sent
+    panel.select('C');assert engine.sent==[]
+    panel.send.click()
     assert engine.sent==[('2ABC-4000','C')]
     dialog.close();parent.close()
-
 
 def test_live_controls_use_dark_palette_and_public_pin(monkeypatch):
     from PySide6.QtWidgets import QApplication,QLabel

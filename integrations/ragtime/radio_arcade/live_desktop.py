@@ -80,53 +80,42 @@ def show_live_games(parent):
             band,ok=QInputDialog.getItem(d,"Next round","Band",bands,0,False)
             if not ok:return
         action(lambda:e.live_games.next_round(game,band))
+    from .live_player_panel import LivePlayerPanel
+    from PySide6.QtWidgets import QScrollArea
+    player=LivePlayerPanel(e,d)
+    player_scroll=QScrollArea(d)
+    player_scroll.setObjectName('arcade-player-scroll')
+    player_scroll.setWidgetResizable(True)
+    player_scroll.setWidget(player)
+    player_scroll.setMinimumHeight(280)
+    player_scroll.setMaximumHeight(495)
+    player_scroll.setStyleSheet('QScrollArea{border:0;background:#081B2B}')
+    follow_show=[False]
+    # The first thing a player sees is the playable controller, not a popup.
+    root.insertWidget(3,player_scroll)
     def submit(code_override=None):
-        from .live_games import submission
-        from .live_round_codes import code_hint,split_code
-        from .live_extended import reconstruct
+        # Retain the public button name for existing workflows, but it only
+        # loads a game into the panel. It does not transmit over RF.
         if code_override:
-            code,ok=code_override,True
+            follow_show[0]=True
+            player.load(code_override)
         else:
-            code,ok=QInputDialog.getText(d,"Identify live game","4 hex digits, or optional 8-digit extended code")
-        if not ok:return
-        code=code.strip().upper()
-        try:
-            short,descriptor=split_code(code)
-            challenge=reconstruct(code) if descriptor is not None else None
-            submission(e.callsign,code,"A")
-        except ValueError as exc:
-            QMessageBox.warning(d,"Invalid game code",str(exc))
-            return
-        hint=code_hint(code)
-        title=hint["title"] if hint else "Legacy / unrecognized game"
-        activity=hint["activity"] if hint else "answer"
-        if hint and hint['game_key']=='dx_checkin':
-            from .live_dx_client import ask_dx_checkin
-            from .live_dx_profile import save_grid
-            result=ask_dx_checkin(d,code,e)
-            if result:
-                grid,remember=result
-                def checkin():
-                    if remember:save_grid(e,grid)
-                    e.submit_live_checkin(code,grid)
-                action(checkin)
-            return
-        if hint and hint["game_key"]=="geography":
-            from .live_geo_client import show_live_geo_choices
-            answer=(show_live_geo_choices(d,short,challenge['prompt']) if challenge else
-                    show_live_geo_choices(d,short))
-            if answer:action(lambda:e.submit_live_answer(code,answer))
-            return
-        if challenge and challenge.get('choices'):
-            from .live_choice_client import ask_live_choice
-            answer=ask_live_choice(d,code,challenge)
-            if answer:action(lambda:e.submit_live_answer(code,answer))
-            return
-        answer,ok=QInputDialog.getItem(d,title+" · "+code,
-            "Select " + ("your vote" if activity=="vote" else "your answer") + " from the announced choices",list("ABCD"),0,False)
-        if ok:action(lambda:e.submit_live_answer(code,answer))
+            follow_show[0]=False
+            player.input.setFocus()
+            if player.input.text().strip():player.load()
+    def transmit(code,answer,remember):
+        from .live_dx_profile import save_grid
+        def send():
+            if answer in 'ABCD' and len(answer)==1:
+                e.submit_live_answer(code,answer)
+            else:
+                if remember:save_grid(e,answer)
+                e.submit_live_checkin(code,answer)
+            player.sent()
+        action(send)
+    player.transmit.connect(transmit)
     host=QPushButton("Host event");host.clicked.connect(start);row.addWidget(host)
-    send=QPushButton("Submit answer / vote");send.clicked.connect(lambda:submit());row.addWidget(send)
+    send=QPushButton("Load game code");send.clicked.connect(lambda:submit());row.addWidget(send)
     join=QPushButton('Join current show');join.clicked.connect(lambda:submit(
         (follower.current().get('extended_code') or follower.current().get('round_code'))
         if follower and follower.current() and follower.current().get('active') else None))
@@ -134,6 +123,7 @@ def show_live_games(parent):
     def open_sources():
         from .live_feed_settings_ui import configure_show_hosts
         configure_show_hosts(d,follower)
+        follow_show[0]=False
         refresh()
     sources=QPushButton('Show sources…')
     sources.clicked.connect(open_sources)
@@ -180,8 +170,15 @@ def show_live_games(parent):
                 label_widget.setStyleSheet("font-size:16px;font-weight:bold;color:"+("#36c99a" if lead or winner else "#ffcb66" if motion.pulse(i) else "palette(text)"))
                 bar.setStyleSheet("QProgressBar{background:#172a38;border:1px solid #456074;border-radius:5px;}QProgressBar::chunk{background:"+("#36c99a" if lead or winner else "#ffcb66")+";border-radius:4px;}")
                 bar.setValue(round(bars[i]*1000))
-        host.setEnabled(not data["active"]);send.setEnabled(e.tx_enabled and not e.observer_mode and not data["active"])
+        host.setEnabled(not data["active"])
+        send.setEnabled(True)
+        player._ready()
+        player.send.setEnabled(player.send.isEnabled() and e.tx_enabled and not e.observer_mode)
         remote=follower.current() if follower else None
+        if follow_show[0] and remote and remote.get('active'):
+            show_code=remote.get('extended_code') or remote.get('round_code')
+            if show_code and show_code!=player.code:
+                player.load(show_code)  # new round: clear selection, never auto-RF
         stream_url=selected_stream_url(follower)
         watch.setEnabled(bool(stream_url))
         watch.setToolTip(stream_url or "Selected host has not advertised a stream link")

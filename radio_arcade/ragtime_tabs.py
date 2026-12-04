@@ -443,6 +443,10 @@ class NativeArcadeTabs:
         self._live_feed = AchievementFeed()
         self._live_timer = None
         self._live_follower = None
+        self._live_auto_follow = False
+        self._live_player = {'code':'','typing':'','choice':None,'challenge':None,
+                             'game':None,'status':'Enter a game code or join a show · no RF yet',
+                             'grid':'','remember':False}
         self.selected_move_revisions = {}
         self.dots_selected = {}
         # Unread chat is keyed by session, so it survives closing/reopening a
@@ -769,6 +773,7 @@ class NativeArcadeTabs:
             if self._live_follower is not None:
                 self._live_follower.close()
                 self._live_follower=None
+            self._live_auto_follow=False
             if self._live_timer is not None:
                 self._live_timer.cancel()
                 self._live_timer = None
@@ -831,6 +836,12 @@ class NativeArcadeTabs:
     def _live_tick(self):
         self._live_timer=None
         if "arcade:live" not in self.opened or not self.available():return
+        if self._live_auto_follow and self._live_follower:
+            cue=self._live_follower.current()
+            if cue and cue.get('active'):
+                code=cue.get('extended_code') or cue.get('round_code')
+                if code and code!=self._live_player['code']:
+                    self._live_load_code(code,follow=True)
         self._layout("arcade:live",self._live_layout())
         self.plugin.refresh("arcade:live")
         self._schedule_live()
@@ -839,8 +850,11 @@ class NativeArcadeTabs:
         engine=self._engine()
         data=engine.live_games.snapshot() if engine else {"active":False,"round":None,"game":[],"all_time":[]}
         r=data["round"]
+        player=self._live_player
         tools=[ui.button("live-start","Host event",enabled=not data["active"]),
-               ui.button("live-submit","Submit answer",enabled=bool(engine and engine.tx_enabled and not engine.observer_mode and not data["active"])),
+               ui.entry('live-code',value=player['typing'],
+                   placeholder='4 / 8 hex game code',max=9,live=False),
+               ui.button('live-submit','Load game'),
                ui.button("live-reveal","Reveal",enabled=bool(data["active"] and r and not r["revealed"])),
                ui.button("live-next","Next round",enabled=bool(data["active"] and data.get("mode")=="manual" and r and r["revealed"])),
                ui.button("live-end","End event",enabled=data["active"]),
@@ -877,6 +891,25 @@ class NativeArcadeTabs:
                              ui.button('live-join','Join current show'),
                              ui.label(str(cue.get('prompt') or '')[:160])])
             else:side.append(ui.label('Connecting / no show currently on air'))
+        side.append(ui.label('🎮 YOUR GAME CONTROLLER'))
+        side.append(ui.label(player['status'][:135]))
+        if player['code']:
+            side.append(ui.label('ROUND '+player['code']))
+            if player['game']=='dx_checkin':
+                side.append(ui.entry('live-grid',value=player['grid'],
+                    placeholder='Your 4-char Maidenhead grid',max=4,live=False))
+                side.append(ui.check('live-remember-grid','Remember approximate grid locally',
+                    checked=player['remember']))
+                can_send=bool(len(player['grid'])==4)
+            else:
+                choices=player['challenge'].get('choices',[]) if player['challenge'] else []
+                side.append(ui.choice('live-choice',[
+                    ui.option(ch,ch+' · '+str(choices[i])[:45] if i<len(choices) else ch)
+                    for i,ch in enumerate('ABCD')],value=player['choice'],
+                    tip='Selecting an answer does not transmit'))
+                can_send=player['choice'] in 'ABCD' if player['choice'] else False
+            side.append(ui.button('live-transmit','Transmit '+('DX check-in' if player['game']=='dx_checkin' else 'answer / vote'),
+                enabled=bool(can_send and engine and engine.tx_enabled and not engine.observer_mode)))
         side.append(ui.label("SUBMISSIONS"))
         if r:
             side.append(ui.table("live-entries",["Callsign","Result"],[
@@ -887,6 +920,60 @@ class NativeArcadeTabs:
         return {"title":"Arcade Live","toolbar":tools,"side":side,
                 "status":"Host receives only · players submit over RF · no RF acknowledgment",
                 "canvas":ui.canvas(background=ARCADE["bg"])}
+
+    def _live_load_code(self,code,*,follow=False):
+        """All preparation happens in the Live tab, never by RF or a popup."""
+        from .live_round_codes import split_code,code_hint
+        from .live_extended import reconstruct
+        from .live_dx_profile import remembered_grid
+        player=self._live_player
+        code=str(code or '').strip().upper()
+        try:
+            _short,descriptor=split_code(code)
+            challenge=reconstruct(code) if descriptor is not None else None
+            hint=code_hint(code)
+        except ValueError as ex:
+            player.update(code='',choice=None,challenge=None,game=None,
+                          status='Invalid code: '+str(ex)[:100])
+            self.changed()
+            return False
+        self._live_auto_follow=follow
+        player.update(code=code,typing=code,choice=None,challenge=challenge,
+                      game=hint['game_key'],status='Ready: choose A–D, then explicitly transmit')
+        geo=getattr(self.bridge,'geo_challenge',None)
+        if geo is not None:
+            geo.stop_live_locations()
+        if hint['game_key']=='geography' and geo is not None:
+            if geo.open_live_locations(_short,
+                lambda letter:self._live_control('live-choice',letter,'pick')):
+                player['status']='Choose on Globus or the Arcade Live board · no automatic RF'
+        if hint['game_key']=='dx_checkin':
+            player['grid']=remembered_grid(self._engine())
+            player['status']='DX Challenge: enter your grid, then confirm RF check-in'
+        self.changed()
+        return True
+
+    def _live_transmit(self):
+        p=self._live_player
+        e=self._engine()
+        if not e or not e.tx_enabled or e.observer_mode or not p['code']:
+            return
+        if p['game']=='dx_checkin':
+            from .live_dx import normalize_grid
+            from .live_dx_profile import save_grid
+            try:grid=normalize_grid(p['grid'])
+            except ValueError as exc:
+                p['status']=str(exc);self.changed();return
+            def send():
+                if p['remember']:save_grid(e,grid)
+                e.submit_live_checkin(p['code'],grid)
+            ok=self._perform(send)
+        elif p['choice'] in 'ABCD' if p['choice'] else False:
+            ok=self._perform(lambda:e.submit_live_answer(p['code'],p['choice']))
+        else:return
+        if ok:
+            p['status']='RF submission requested · host reception not confirmed'
+            self.changed()
 
     def _live_answer_prompt(self,code,selected='A',extra=None,challenge=None):
         from .live_round_codes import code_hint
@@ -994,7 +1081,7 @@ class NativeArcadeTabs:
                             label='Saved host')],
             ok='Select',cancel='Cancel',tab='arcade:live',on_answer=chosen)
 
-    def _live_control(self,control):
+    def _live_control(self,control,value=None,what=None):
         e=self._engine()
         if not e:return
         def start(values):
@@ -1011,62 +1098,24 @@ class NativeArcadeTabs:
                         duration_minutes=optional_int('duration'),
                         bands=[x.strip() for x in str(values.get('bands') or '').split(',') if x.strip()])
                 self._perform(launch)
-        def choose_game_type(values):
-            if values is None:return
-            from .live_games import submission
-            from .live_round_codes import code_hint
-            code=str(values.get("code","")).strip().upper()
-            try:
-                # No transmit or game lookup: the code is self-describing.
-                submission(e.callsign,code,"A")
-            except ValueError as exc:
-                self._error(exc)
-                return
-            hint=code_hint(code)
-            from .live_round_codes import split_code
-            from .live_extended import reconstruct
-            try:
-                short,descriptor=split_code(code)
-                challenge=reconstruct(code) if descriptor is not None else None
-            except ValueError as exc:
-                self._error(exc);return
-            if hint and hint['game_key']=='dx_checkin':
-                from .live_dx_profile import remembered_grid,save_grid
-                from .live_dx import normalize_grid
-                def send_checkin(details):
-                    if details is None:return
-                    try:
-                        grid=normalize_grid(details['grid'])
-                        remember=details.get('remember')=='yes'
-                    except (ValueError,KeyError) as exc:
-                        self._error(exc);return
-                    def send():
-                        if remember:save_grid(e,grid)
-                        e.submit_live_checkin(code,grid)
-                    self._perform(send)
-                self.plugin.ask('DX Challenge · '+code,fields=[
-                    ui.text_field('grid',label='Your approximate Maidenhead grid (4 characters)',
-                                  value=remembered_grid(e),max=4),
-                    ui.choice_field('remember',[
-                        ui.option('no','Do not remember'),ui.option('yes','Remember on this device')],
-                        label='Save grid locally?',value='no')],
-                    text='Opt in to share your approximate 4-character grid (2 RF payload bytes). The host measures distance to the SDR that actually hears you. Self-reported positions are not verified. No TX until confirmation.',
-                    ok='Transmit check-in',cancel='Cancel',tab='arcade:live',on_answer=send_checkin)
-                return
-            geo=getattr(self.bridge,'geo_challenge',None)
-            if geo:
-                geo.stop_live_locations()
-            extra=None
-            if hint and hint['game_key']=='geography':
-                from .live_geography import mode_for_code
-                extra='Look for the '+('CALLSIGN PREFIX' if mode_for_code(short)=='prefix' else 'COUNTRY')+' announced by the stream.'
-                if geo and geo.open_live_locations(short,
-                    lambda letter:self._live_answer_prompt(code,letter,extra=extra)):
-                    extra+=' Four lettered markers are on Globus; click one to select it (no automatic transmit).'
-                else:
-                    extra+=' Select A-D from the stream map; Globus is optional.'
-            self._live_answer_prompt(code,extra=extra,challenge=challenge)
-        if control=='live-feeds':
+        if control=='live-code':
+            self._live_player['typing']=str(value or '').strip().upper()[:9]
+            if what=='done':self._live_load_code(self._live_player['typing'])
+            else:self.changed()
+        elif control=='live-choice':
+            if self._live_player['code'] and isinstance(value,str) and len(value)==1 and value in 'ABCD':
+                self._live_player['choice']=value
+                self._live_player['status']=value+' selected locally · click Transmit to send'
+                self.changed()
+        elif control=='live-grid':
+            self._live_player['grid']=str(value or '').strip().upper()[:4]
+            self.changed()
+        elif control=='live-remember-grid':
+            self._live_player['remember']=bool(value)
+            self.changed()
+        elif control=='live-transmit':
+            self._live_transmit()
+        elif control=='live-feeds':
             self._live_feed_sources()
         elif control=="live-start":
             from .live_games import GAMES
@@ -1094,11 +1143,9 @@ class NativeArcadeTabs:
         elif control=='live-join':
             cue=self._live_follower.current() if self._live_follower else None
             if cue and cue.get('active'):
-                choose_game_type({'code':cue.get('extended_code') or cue.get('round_code')})
+                self._live_load_code(cue.get('extended_code') or cue.get('round_code'),follow=True)
         elif control=="live-submit":
-            self.plugin.ask("Identify live game",fields=[ui.text_field("code",label="4-hex game code or 8-hex extended",max=9)],
-                text="The code identifies the current game or vote. Tune to the announced band; the code does not select an SDR.",
-                ok="Choose A–D",cancel="Cancel",tab="arcade:live",on_answer=choose_game_type)
+            self._live_load_code(self._live_player['typing'])
         elif control=="live-reveal":self._perform(e.live_games.reveal)
         elif control=="live-next":
             from .live_games import GAMES
@@ -1123,6 +1170,30 @@ class NativeArcadeTabs:
         canvas.font(24,bold=True);canvas.text_colour(ARCADE["mint"]);canvas.text(24,16,"RADIO ARCADE LIVE")
         canvas.font(13);canvas.text_colour(ARCADE["muted"]);canvas.text(24,52,((r["title"] if r else "HOST RECEIVES ONLY")+" · "+str(data.get("mode") or "ready")+((" · "+data["band"]) if data.get("band") else "")).upper())
         if not r:
+            player=self._live_player
+            if player['code']:
+                challenge=player['challenge'] or {}
+                canvas.font(15,bold=True);canvas.text_colour(ARCADE['mint'])
+                canvas.text(24,95,'PLAYING  '+player['code'])
+                canvas.font(19,bold=True);canvas.text_colour(ARCADE['text'])
+                canvas.text(24,132,(challenge.get('prompt') or 'Choose from the announced answer choices')[:110])
+                if player['game']=='dx_checkin':
+                    canvas.font(16);canvas.text_colour(ARCADE['amber'])
+                    canvas.text(24,185,'Enter your 4-character grid in the side panel · confirm to transmit')
+                else:
+                    choices=challenge.get('choices',[])
+                    for i,letter in enumerate('ABCD'):
+                        label=letter+('  '+str(choices[i]) if i<len(choices) else '  Select '+letter)
+                        self._canvas_button(canvas,'arcade:live','live-pick:'+letter,
+                            label[:55],24+(i%2)*max(150,(w-48)//2),205+(i//2)*80,
+                            max(144,(w-64)//2),64,
+                            variant='primary' if player['choice']==letter else 'secondary')
+                    self._canvas_button(canvas,'arcade:live','live-send',
+                        'TRANSMIT '+str(player['choice'] or '—'),24,388,max(220,w-48),49,
+                        variant='primary' if player['choice'] else 'secondary')
+                canvas.font(13);canvas.text_colour(ARCADE['muted'])
+                canvas.text(24,465,player['status'][:100])
+                return
             cue=self._live_follower.current() if self._live_follower else None
             if cue and cue.get('active'):
                 canvas.font(17,bold=True);canvas.text_colour(ARCADE['mint'])
@@ -2339,7 +2410,7 @@ class NativeArcadeTabs:
         if tab not in self.opened:
             return
         if tab == "arcade:live":
-            self._live_control(control)
+            self._live_control(control,value,what)
             return
         if tab == "arcade:geo":
             self.bridge.geo_challenge.control(control,value,what)
@@ -2638,6 +2709,11 @@ class NativeArcadeTabs:
     def _activate_canvas_action(self, tab, action):
         """Use the same authoritative controls as native menus, not paint state."""
         command, sid = action["id"], action["sid"]
+        if tab == 'arcade:live':
+            if command.startswith('live-pick:'):
+                self._live_control('live-choice',command.rsplit(':',1)[1],'pick')
+            elif command=='live-send':self._live_control('live-transmit')
+            return
         if tab == LOBBY:
             if command.startswith("filter:"):
                 return self._select_lobby_filter(command.split(":", 1)[1])

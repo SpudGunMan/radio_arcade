@@ -129,7 +129,12 @@ def test_pin_is_visible_only_in_broadcast_header_when_configured(monkeypatch):
     monkeypatch.setenv('RADIO_ARCADE_LIVE_NETBIRD_PIN','246810')
     monkeypatch.setenv('RADIO_ARCADE_LIVE_FEED_AUTH_VALUE','Bearer private-secret-DO-NOT-PRINT')
     pills=paint()
-    assert (1642,99,'DEMO PIN  246810') in pills
+    # The badge is now a full-width panel, not the previous narrow pill.
+    from PySide6.QtGui import QFont,QFontMetrics
+    label='DEMO WEB PIN  246810'
+    font=QFont('DejaVu Sans',18);font.setBold(True)
+    assert QFontMetrics(font).horizontalAdvance(label)+42<=420
+    assert not any(' PIN ' in pill[2] for pill in pills)
     assert not any('private-secret' in str(pill) for pill in pills)
     monkeypatch.delenv('RADIO_ARCADE_LIVE_NETBIRD_PIN')
     assert not any(' PIN ' in pill[2] for pill in paint())

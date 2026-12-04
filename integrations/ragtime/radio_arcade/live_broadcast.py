@@ -306,8 +306,14 @@ class BroadcastCanvas(QWidget):
         # Optional public-viewer NetBird proxy PIN. Intentionally distinct
         # from the game's 4/8-hex code and the clients' private header token.
         if self.netbird_pin:
-            self.pill(p,1642,99,('DEMO PIN  ' if self.demo else 'WEB PIN  ')+self.netbird_pin,
-                      accent=GOLD,fill='#493627',w=211,h=32,size=17)
+            # Full-width readable viewer badge: no clipping in a narrow pill.
+            # Reserve the upper-right band, leaving title and code separate.
+            badge=('DEMO WEB PIN  ' if self.demo else 'WEB VIEWER PIN  ')+self.netbird_pin
+            font=QFont('DejaVu Sans',18);font.setBold(True)
+            required=QFontMetrics(font).horizontalAdvance(badge)+42
+            width=min(420,max(245,required))
+            self.box(p,1880-width,115,width,39,'#493627','#D7A950',11,1)
+            self.text(p,1900-width,120,badge,18,GOLD,True,max_width=width-32)
 
         # Two separate, non-overlapping hero cards. Code never shares timer
         # typography region; their coordinates are deliberately disjoint.

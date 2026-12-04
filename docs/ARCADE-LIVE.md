@@ -614,3 +614,34 @@ RF; no radio/stream protocols change.
 The 6092 two-client simulated test was refreshed for visual UI testing;
 changing the streaming container is independent of merging the integration
 branch into main.
+
+### Embedded player interface and long-running scores
+
+The standalone **Radio Arcade → Live Games** window and native Ragtime
+**Arcade Live** tab both contain a permanent game controller. Players may
+enter a 4-hex code (uses stream/net-controller context) or an extended 8-hex
+code (reconstructs offline challenge content and answer choices). No
+per-question modal popup is needed. The standalone window includes an inline
+Globus Geography map and larger answer buttons, plus a four-character grid
+field for voluntary DX check-ins. Ragtime's native tab includes its own
+4-/8-character code entry in the toolbar, canvas/side-panel answer controls,
+and the existing Globus location layer when supported. Selection is **local**:
+only the explicitly labeled Transmit button requests an RF packet. An
+optional read-only feed makes **Join current show** a one-click load and
+keeps the joined player's challenge current across subsequent rounds, resetting
+the answer choice each time; it does not automatically transmit. Players
+can manually type codes for games hosted elsewhere, independently of the
+selected web feed. The on-air payload/framing and RF budget are unchanged.
+
+The 16:9 **Broadcast View** has a measured-width, full-text Web Viewer PIN
+panel in its upper-right header, no longer the clipped 211-pixel pill. The
+background and all answer controls stay in the existing dark Arcade style.
+
+**Scoring:** `LiveGames._scores(event_id)` sums earned points over **all
+revealed scoring rounds in the event** (not just the most recent question).
+Trivia, Minority Rules and Geography award 100 points per correct/winning
+answer; DX Challenge awards its recorded distance-based points. Voting rounds
+award nothing. `_scores()` without an event ID computes the **all-time** totals
+over the retained host SQLite database; starting another event resets the
+current-event leaderboard but not the all-time leaderboard. These are host
+scores and are **not automatically merged across unrelated operators' hosts**.
