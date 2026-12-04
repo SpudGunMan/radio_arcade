@@ -23,6 +23,20 @@ BG="#07121F"; SURFACE="#102437"; PANEL="#152C42"; STROKE="#315066"
 INK="#EFF9FE"; MUTED="#92B1C7"; MINT="#46E7B6"; GOLD="#FFCB67"
 BLUE="#55B9FF"; PINK="#FF81AD"; PURPLE="#BDA5FF"
 ACCENTS=[MINT, BLUE, GOLD, PINK]
+NETBIRD_PIN_ENV='RADIO_ARCADE_LIVE_NETBIRD_PIN'
+
+
+def configured_netbird_pin(value=None):
+    """Only an operator-specified numeric *viewer* PIN may appear on air.
+
+    This does not create, set, or validate any PIN at NetBird itself.
+    """
+    value=os.getenv(NETBIRD_PIN_ENV,'') if value is None else value
+    value=str(value).strip()
+    if not value:return None
+    if not value.isascii() or not value.isdecimal() or not 4<=len(value)<=12:
+        raise ValueError('NetBird viewer PIN must be 4–12 ASCII digits')
+    return value
 
 
 def presentation_model(data,receiver=None,now=None):
@@ -74,6 +88,7 @@ class BroadcastCanvas(QWidget):
         self.snapshot=snapshot
         self.receiver=receiver or (lambda:{})
         self.demo=demo
+        self.netbird_pin=configured_netbird_pin()
         self.motion=VoteMotion()
         self.feed=AchievementFeed()
         self.phase_key=None
@@ -288,6 +303,11 @@ class BroadcastCanvas(QWidget):
                          size=17,min_size=14,color=MINT)
         self.pill(p,1656,61,'SIMULATION' if self.demo else 'LIVE BOARD',
                   accent=GOLD,fill='#4B3B25',w=195,size=13)
+        # Optional public-viewer NetBird proxy PIN. Intentionally distinct
+        # from the game's 4/8-hex code and the clients' private header token.
+        if self.netbird_pin:
+            self.pill(p,1642,99,('DEMO PIN  ' if self.demo else 'WEB PIN  ')+self.netbird_pin,
+                      accent=GOLD,fill='#493627',w=211,h=32,size=17)
 
         # Two separate, non-overlapping hero cards. Code never shares timer
         # typography region; their coordinates are deliberately disjoint.

@@ -446,3 +446,62 @@ For `https://arcade-live.ag7su.com`, terminate TLS at the user's existing
 reverse proxy and route `/` and `/api/live/v1/state` to the published host
 port `8767`. DNS alone does not create the proxy route. Keep the demo sites
 on `:6093/:6094` and their HTTP companions on `:6097/:6096` separate.
+
+### NetBird PIN for spectators + header authentication for player clients
+
+NetBird's HTTP reverse proxy has **two different authentication flows** that
+may be enabled *together* for one public service:
+
+- **PIN Code:** the spectator enters the operator-configured PIN into the
+  NetBird browser authentication page. This is a regular form login, **not**
+  an API request header. It grants access to the public read-only companion
+  site only if that site is the configured proxy upstream.
+- **Header Auth:** the native Arcade Live client sends a static custom header
+  (`X-Arcade-Feed-Key: ...`) or `Authorization: Bearer ...` on each HTTP
+  read of the public show state. NetBird verifies it at the proxy and strips
+  the credential before forwarding to our backend. The client never sends
+  PIN-login form submissions and never uses the header for RF transmission.
+
+Configure this on **NetBird → Networking → Reverse Proxy → Services →
+arcade-live.ag7su.com → Authentication**. Add PIN Code and Header Auth
+with separate credentials, then confirm the service forwards to
+`http://HOST:8767` and its HTTPS certificate is valid. In the player client:
+
+```sh
+RADIO_ARCADE_LIVE_FEED_URL=https://arcade-live.ag7su.com
+RADIO_ARCADE_LIVE_FEED_AUTH_HEADER=X-Arcade-Feed-Key
+RADIO_ARCADE_LIVE_FEED_AUTH_VALUE='a-long-random-secret-configured-in-NetBird'
+# Or use AUTH_HEADER=Authorization with AUTH_VALUE='Bearer <secret>'
+```
+
+The HTTP follower attaches the configured header only to its selected feed
+origin, refuses insecure non-loopback HTTP with credentials, disables all
+redirect following to prevent cross-origin header leaks, rejects unsafe
+header names and control characters, and **never displays/logs the secret**.
+When configured auth is invalid, the UI still supports manual offline codes;
+it simply does not connect to the feed. Credentials must be configured by the
+operator; the test/demo clients leave them empty.
+
+To show the browser PIN on the Arcade Live stream, configure the **broadcast**
+process (not the HTTP server) with the same numeric PIN you entered in NetBird:
+
+```sh
+RADIO_ARCADE_LIVE_NETBIRD_PIN=123456 # replace with actual NetBird PIN
+```
+
+The upper-right overlay displays **WEB PIN 123456** while the broadcast runs.
+The PIN must be 4–12 ASCII digits; it is never generated from a private header
+credential and is never published through the public feed API. The isolated
+6093/6094 simulation previews show **DEMO PIN 246810** by default, which is
+illustrative only and *does not authenticate with NetBird*. To disable the
+badge in the previews, explicitly set `ARCADE_LIVE_NETBIRD_PIN` to an empty
+value and recreate the preview containers. The real stream must be launched
+using the `radio_arcade.live_broadcast` renderer for this overlay to appear;
+an unrelated Twitch streaming container does not automatically inherit it.
+
+**Security tradeoff:** putting the PIN on public Twitch makes it accessible to
+every viewer. Only enable it for the intentionally public **read-only** Arcade
+Live companion; don't reuse that PIN for an admin interface, private service,
+or a permanent authentication secret. PIN rotation must be performed in
+NetBird and the broadcast environment together. The website itself remains
+read-only regardless of which NetBird auth method the viewer uses.

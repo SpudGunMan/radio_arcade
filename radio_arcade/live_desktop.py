@@ -12,7 +12,10 @@ def show_live_games(parent):
         existing.raise_();return
     d=QDialog(parent);parent._live_dialog=d
     from .live_feed_client import follower_from_env
-    follower=follower_from_env()
+    try:follower=follower_from_env()
+    except ValueError:
+        # Bad auth config must not break manual/air-only gameplay.
+        follower=None
     d.setWindowTitle("Radio Arcade · Live Games");d.resize(850,680)
     root=QVBoxLayout(d)
     row=QHBoxLayout();root.addLayout(row)

@@ -33,6 +33,9 @@ services:
       RAGTIME_ARCADE_AUTO_SHOW: "0"
       # Optional spectator cue feed; player submissions still use fake RF.
       RADIO_ARCADE_LIVE_FEED_URL: "http://10.168.1.109:${ARCADE_LIVE_FEED_PREVIEW_PORT:-6097}"
+      # Native client NetBird header auth (use HTTPS when enabled).
+      RADIO_ARCADE_LIVE_FEED_AUTH_HEADER: "${ARCADE_LIVE_CLIENT_AUTH_HEADER:-}"
+      RADIO_ARCADE_LIVE_FEED_AUTH_VALUE: "${ARCADE_LIVE_CLIENT_AUTH_VALUE:-}"
       SCREEN_WIDTH: "1440"
       SCREEN_HEIGHT: "900"
       PYTHONDONTWRITEBYTECODE: "1"
@@ -93,6 +96,8 @@ services:
       RADIO_ARCADE_LIVE_FEED_ENABLED: "1"
       RADIO_ARCADE_LIVE_FEED_BIND: "0.0.0.0"
       RADIO_ARCADE_LIVE_FEED_PORT: "8767"
+      # Synthetic example only: this demo PIN is NOT provisioned in NetBird.
+      RADIO_ARCADE_LIVE_NETBIRD_PIN: "${ARCADE_LIVE_NETBIRD_PIN:-246810}"
       RADIO_ARCADE_LIVE_STREAM_URL: "${ARCADE_LIVE_STREAM_URL:-http://10.168.1.109:6093/vnc.html?autoconnect=1&resize=scale}"
       RADIO_ARCADE_LIVE_STREAM_LABEL: "Watch Live Preview"
       PYTHONPATH: /workspace
@@ -118,6 +123,8 @@ services:
       RADIO_ARCADE_LIVE_FEED_ENABLED: "1"
       RADIO_ARCADE_LIVE_FEED_BIND: "0.0.0.0"
       RADIO_ARCADE_LIVE_FEED_PORT: "8767"
+      # Synthetic example only: this demo PIN is NOT provisioned in NetBird.
+      RADIO_ARCADE_LIVE_NETBIRD_PIN: "${ARCADE_LIVE_NETBIRD_PIN:-246810}"
       RADIO_ARCADE_LIVE_STREAM_URL: "${ARCADE_DX_STREAM_URL:-http://10.168.1.109:6094/vnc.html?autoconnect=1&resize=scale}"
       RADIO_ARCADE_LIVE_STREAM_LABEL: "Watch DX Preview"
       PYTHONPATH: /workspace

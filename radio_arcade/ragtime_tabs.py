@@ -811,7 +811,10 @@ class NativeArcadeTabs:
         if not self.available() or not self._engine(): return False
         if self._live_follower is None:
             from .live_feed_client import follower_from_env
-            self._live_follower=follower_from_env()
+            try:self._live_follower=follower_from_env()
+            except ValueError:
+                # Still allow short and extended offline-code play.
+                self._live_follower=None
         if "arcade:live" not in self.opened and len(self.opened) >= MAX_GAME_TABS+1:
             return self._error("Close another Arcade tab first")
         self._layout("arcade:live", self._live_layout(), focus=True)

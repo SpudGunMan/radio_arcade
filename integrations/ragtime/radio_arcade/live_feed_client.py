@@ -6,11 +6,46 @@ joining still requires the player's deliberate existing submit flow.
 from __future__ import annotations
 import json
 import os
+import re
 import threading
 from urllib.parse import urlsplit
-from urllib.request import Request,urlopen
+from urllib.request import Request,build_opener,HTTPRedirectHandler
 
 FEED_URL_ENV='RADIO_ARCADE_LIVE_FEED_URL'
+AUTH_HEADER_ENV='RADIO_ARCADE_LIVE_FEED_AUTH_HEADER'
+AUTH_VALUE_ENV='RADIO_ARCADE_LIVE_FEED_AUTH_VALUE'
+_HEADER_RE=re.compile(r'[A-Za-z][A-Za-z0-9-]{0,80}\Z')
+_FORBIDDEN_HEADERS={'host','cookie','set-cookie','content-length',
+    'proxy-authorization','x-netbird-user','x-netbird-groups','connection',
+    'transfer-encoding','origin'}
+
+
+def auth_header_from_env(url):
+    """Optional exact NetBird Header Auth credential. Never the PIN.
+
+    Require HTTPS unless the target is literal loopback, to avoid silently
+    sending static API keys over a LAN or the public internet in cleartext.
+    """
+    name=os.getenv(AUTH_HEADER_ENV,'').strip()
+    value=os.getenv(AUTH_VALUE_ENV,'')
+    if not name and not value:return {}
+    if not name or not value:
+        raise ValueError('Both client feed authentication header and value must be configured')
+    if not _HEADER_RE.fullmatch(name) or name.lower() in _FORBIDDEN_HEADERS:
+        raise ValueError('Invalid or unsafe client feed authentication header name')
+    if len(value)>4096 or any(ord(c)<32 or ord(c)==127 for c in value):
+        raise ValueError('Invalid client feed authentication value')
+    target=urlsplit(url)
+    if target.scheme!='https' and target.hostname not in ('localhost','127.0.0.1','::1'):
+        raise ValueError('Client feed header authentication requires HTTPS (or local loopback)')
+    return {name:value}
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    """Do not forward a privileged header via redirects, even same-host."""
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        return None
+
 
 
 def normalize_url(value):
@@ -33,6 +68,8 @@ class LiveFeedFollower:
         self.url=normalize_url(url)
         if not self.url:raise ValueError('Use an http(s) Arcade Live server URL')
         self.interval=interval
+        self._auth=auth_header_from_env(self.url)
+        self._opener=build_opener(_NoRedirect())
         self._stop=threading.Event()
         self._lock=threading.Lock()
         self._current=None
@@ -43,8 +80,8 @@ class LiveFeedFollower:
     def _run(self):
         while not self._stop.is_set():
             try:
-                req=Request(self.url,headers={'Accept':'application/json','User-Agent':'RadioArcadeLive/1'})
-                with urlopen(req,timeout=1.5) as response:
+                req=Request(self.url,headers={'Accept':'application/json','User-Agent':'RadioArcadeLive/1',**self._auth})
+                with self._opener.open(req,timeout=1.5) as response:
                     raw=response.read(128001)
                     if response.status!=200 or len(raw)>128000:raise ValueError('Unusable feed response')
                 data=json.loads(raw)
