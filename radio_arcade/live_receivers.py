@@ -6,6 +6,7 @@ encode an SDR identity into the one-way game packet.
 from __future__ import annotations
 import json
 import math
+import re
 import time
 from pathlib import Path
 
@@ -23,6 +24,31 @@ def band_of(frequency_khz):
     except (TypeError,ValueError): return None
     if not math.isfinite(value): return None
     return next((band for low,high,band in BANDS_KHZ if low<=value<=high),None)
+
+
+GRID_RE = re.compile(r'[A-R]{2}[0-9]{2}(?:[A-X]{2}(?:[0-9]{2})?)?\Z')
+
+
+def sdr_grid(value, lat=None, lon=None):
+    """Use validated director grid; fall back to trusted director GPS.
+
+    The fallback produces a coarse 4-character Maidenhead locator. It never
+    infers a callsign's QTH or guesses a country from broad regions.
+    """
+    if isinstance(value,str):
+        clean=value.strip().upper()
+        if GRID_RE.fullmatch(clean):
+            return clean
+    from .live_dx import valid_position
+    coords=valid_position(lat,lon)
+    if coords is None:return None
+    latitude,longitude=coords
+    # Clamp the extrema to the last grid cell rather than creating invalid
+    # Maidenhead fields on the exact 90/180 degree boundaries.
+    x=min(359.999999,max(0,longitude+180))
+    y=min(179.999999,max(0,latitude+90))
+    return (chr(65+int(x//20))+chr(65+int(y//10))+
+            str(int((x%20)//2))+str(int(y%10)))
 
 
 def read_status(path, now=None):
@@ -46,6 +72,10 @@ def read_status(path, now=None):
     location=valid_position(info.get('lat'),info.get('lon'))
     if location is not None:
         data['lat'],data['lon']=location
+    current_grid=sdr_grid(info.get('grid'),*(location if location else (None,None)))
+    if current_grid is not None:data['grid']=current_grid
+    next_grid=sdr_grid(info.get('next_grid'))
+    if next_grid is not None:data['next_grid']=next_grid
     for key in ('jump_at','started_at'):
         try:
             value=float(info[key])
@@ -57,10 +87,12 @@ def read_status(path, now=None):
         data.pop('jump_at',None)
         data.pop('next_receiver',None)
         data.pop('next_country',None)
+        data.pop('next_grid',None)
     elif data.get('jump_at',0)<=now:
         data.pop('jump_at',None)
         data.pop('next_receiver',None)
         data.pop('next_country',None)
+        data.pop('next_grid',None)
     return data
 
 
@@ -84,4 +116,6 @@ def next_switch(data, now=None):
     remaining=max(0,math.ceil(due-now))
     return {'seconds':remaining,'label':f'{remaining//60:02d}:{remaining%60:02d}',
             'next':data.get('next_receiver') or 'Receiver selection',
+            **({'country':data['next_country']} if data.get('next_country') else {}),
+            **({'grid':data['next_grid']} if data.get('next_grid') else {}),
             'planned':True}

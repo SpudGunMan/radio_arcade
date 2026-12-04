@@ -444,6 +444,44 @@ class LiveGames:
                 totals[call]=totals.get(call,0)+entry['points']
         return [dict(callsign=c,points=n) for c,n in sorted(totals.items(),key=lambda x:(-x[1],x[0]))[:100]]
 
+    def _last_revealed_result(self, event_id):
+        """Last completed *game* answer for the stream, not intermission votes.
+
+        Never read the unrevealed correct index, or leave a stale answer from
+        a previous event on a newly started tournament.
+        """
+        if not event_id:
+            return None
+        r=self.db.execute("""SELECT * FROM live_rounds
+            WHERE event=? AND revealed IS NOT NULL
+              AND game_key NOT IN ('game_vote','band_vote')
+            ORDER BY ordinal DESC,deadline DESC LIMIT 1""",(event_id,)).fetchone()
+        if r is None:
+            return None
+        key=r['game_key']
+        if key not in GAMES:
+            return None
+        choices=json.loads(r['choices'])
+        winners=self._winners(r)
+        code=f'{r["code"]:04X}' if r['code']<=0xFFFF else f'{r["code"]:08X}'
+        question=r['prompt'] or (QUESTIONS[r['question']][0] if 0<=r['question']<len(QUESTIONS) else '')
+        if key=='dx_checkin':
+            leaders=self._dx_leaders(r['code'])
+            answer=(f"{leaders[0]['callsign']} · {leaders[0]['km']:,.0f} km via {leaders[0]['receiver']}"
+                    if leaders else 'No scored check-ins this round')
+        elif key=='geography' and winners:
+            index=winners[0]
+            answer=f'{chr(65+index)} · {markers_for_code(code)[index].answer}'
+        elif winners:
+            labels=[f'{chr(65+i)} · {choices[i]}' for i in winners if 0<=i<len(choices)]
+            answer=' / '.join(labels) if labels else 'No winning answer'
+        elif key=='minority':
+            answer='No minority winner (tie or too few choices)'
+        else:
+            answer='No winning answer'
+        return dict(code=code,game_key=key,title=GAMES[key][0],question=question,
+                    answer=answer,revealed_at=r['revealed'])
+
     def snapshot(self):
         with self.lock:
             e,r = self._active()
@@ -451,6 +489,7 @@ class LiveGames:
                           all_time=self._scores(),game=self._scores(e["id"]) if e else [],
                           mode=e["mode"] if e else None,band=e["band"] if e else None,
                           bands=json.loads(e["bands"]) if e else [],ends_at=e["ends_at"] if e else None,
+                          last_result=self._last_revealed_result(e['id']) if e else None,
                           timing=(dict(preset=e['timing_preset'],round_minutes=e['minutes'],
                                        vote_minutes=e['vote_minutes'],reveal_seconds=e['reveal_seconds']) if e else None),
                           achievements=[dict(x) for x in self.db.execute(

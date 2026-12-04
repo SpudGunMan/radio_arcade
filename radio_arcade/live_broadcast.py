@@ -15,8 +15,9 @@ from PySide6.QtCore import Qt, QRectF, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QRadialGradient, QPainter, QPainterPath, QPen, QBrush
 from PySide6.QtWidgets import QApplication, QWidget
 from .live_presentation import countdown, VoteMotion, AchievementFeed
-from .live_receivers import next_switch, read_status
+from .live_receivers import next_switch, read_status, sdr_grid
 from .live_geo_map import paint_geo_map
+from .live_sdr_minimap import paint_sdr_minimap
 
 BG="#07121F"; SURFACE="#102437"; PANEL="#152C42"; STROKE="#315066"
 INK="#EFF9FE"; MUTED="#92B1C7"; MINT="#46E7B6"; GOLD="#FFCB67"
@@ -42,8 +43,11 @@ def presentation_model(data,receiver=None,now=None):
         voting=voting, revealed=r.get('revealed',False), counts=counts,
         leaders=leaders, total=sum(counts),
         scores=data.get('game',[]), all_time=data.get('all_time',[]),
+        last_result=data.get('last_result'),
         achievements=data.get('achievements',[]), submissions=len(r.get('entries',[])),
         receiver=rx.get('receiver') or 'Receiver not reported',
+        receiver_country=rx.get('country'),receiver_grid=rx.get('grid'),
+        receiver_lat=rx.get('lat'),receiver_lon=rx.get('lon'),
         band=rx.get('band') or data.get('band'),
         switch=switch, rx_state=rx.get('state') or 'idle',
         mode=data.get('mode') or 'standby', pace=(data.get('timing') or {}).get('preset'))
@@ -329,15 +333,15 @@ class BroadcastCanvas(QWidget):
             if key!=tuple(self.last_scores):
                 self.last_scores=list(key);self.scores_start=now
             for i,row in enumerate(scores):
-                y=259+i*73
+                y=251+i*53
                 leader=i==0
                 pulse=max(0,1-(now-self.scores_start)/2) if leader else 0
-                self.glass(p,1350,y,494,62,accent=GOLD if leader else None,
+                self.glass(p,1350,y,494,48,accent=GOLD if leader else None,
                            glow=bool(leader and pulse>.1),r=13,fill='#1E3749' if leader else '#162C3F')
-                self.box(p,1364,y+12,42,38,'#4C3A29' if leader else '#1B3B4D',None,10)
-                self.text(p,1375,y+16,f'{i+1:02d}',20,GOLD if leader else MUTED,True)
-                self.text(p,1420,y+16,row.get('callsign','?'),21,INK,True,max_width=265)
-                self.text(p,1814,y+15,str(row.get('points',0)),23,MINT,True,align='right')
+                self.box(p,1364,y+7,39,34,'#4C3A29' if leader else '#1B3B4D',None,10)
+                self.text(p,1372,y+10,f'{i+1:02d}',18,GOLD if leader else MUTED,True)
+                self.text(p,1417,y+10,row.get('callsign','?'),20,INK,True,max_width=265)
+                self.text(p,1814,y+10,str(row.get('points',0)),21,MINT,True,align='right')
         else:
             self.text(p,1380,299,'The leaderboard awaits',23,INK,True)
             self.wrapped(p,1380,346,'Get on the board with your first correct answer.',
@@ -345,20 +349,34 @@ class BroadcastCanvas(QWidget):
             self.box(p,1380,464,415,8,'#244257',None,4)
             self.box(p,1380,494,340,8,'#1B3649',None,4)
 
-        p.setPen(QPen(QColor('#36566A'),1));p.drawLine(1350,649,1844,649)
-        self.text(p,1350,671,'MOMENT OF GLORY',18,MINT,True)
+        # The most recently revealed game answer stays visible throughout the
+        # next question AND both game/band voting intermissions. It never
+        # includes answers to the current still-open game.
+        previous=d.get('last_result')
+        self.glass(p,1349,526,496,161,accent=BLUE if previous else None,
+                   r=16,fill='#122F41')
+        self.text(p,1370,537,'PREVIOUS ANSWER',17,MINT if previous else MUTED,True)
+        if previous:
+            self.pill(p,1745,534,previous['code'],accent=GOLD,fill='#453A2B',w=84,h=27,size=13)
+            self.wrapped(p,1370,567,previous.get('question',''),449,56,
+                         size=17,min_size=12,max_lines=3,color=INK,bold=False)
+            self.wrapped(p,1370,631,previous.get('answer',''),450,47,
+                         size=20,min_size=13,max_lines=2,color=GOLD,bold=True)
+        else:
+            self.text(p,1370,582,'No completed questions yet',19,MUTED)
+        self.text(p,1350,702,'MOMENT OF GLORY',18,MINT,True)
         if notice:
             pulse=self.feed.emphasis()
-            self.glass(p,1349,711,496,137,accent=MINT,glow=pulse>.08,r=17,fill='#173F40')
-            self.text(p,1370,729,notice.get('callsign','?'),25,INK,True,max_width=230)
-            self.pill(p,1613,730,notice.get('title','ACHIEVEMENT').upper(),
+            self.glass(p,1349,731,496,117,accent=MINT,glow=pulse>.08,r=17,fill='#173F40')
+            self.text(p,1370,746,notice.get('callsign','?'),23,INK,True,max_width=230)
+            self.pill(p,1613,746,notice.get('title','ACHIEVEMENT').upper(),
                       accent=GOLD,fill='#3D3929',w=210,h=29,size=12)
-            self.wrapped(p,1371,774,notice.get('detail',''),447,66,
+            self.wrapped(p,1371,788,notice.get('detail',''),447,52,
                          size=19,min_size=14,max_lines=2,color=MUTED,bold=False)
         else:
-            self.glass(p,1349,711,496,137,r=17,fill='#142F42')
-            self.text(p,1372,735,'NEW BAND  +  NEW SDR',19,INK,True)
-            self.wrapped(p,1372,780,'Player achievements shine here as they happen.',
+            self.glass(p,1349,731,496,117,r=17,fill='#142F42')
+            self.text(p,1372,750,'NEW BAND  +  NEW SDR',19,INK,True)
+            self.wrapped(p,1372,792,'Player achievements shine here as they happen.',
                          433,54,size=17,color=MUTED,bold=False,max_lines=2)
 
         # Game question/voting section: dynamic choice heights use available
@@ -452,18 +470,28 @@ class BroadcastCanvas(QWidget):
         self.glass(p,40,898,1840,147,r=24)
         self.glass(p,57,914,673,114,r=16,fill='#142D41')
         self.text(p,77,927,'LISTENING VIA SDR',16,MUTED,True)
-        self.wrapped(p,77,949,d['receiver'],595,53,size=24,min_size=16,
-                     max_lines=2,color=INK,bold=True)
-        self.text(p,77,1004,(d['band'] or 'BAND UNKNOWN')+'  /  '+d['rx_state'].replace('_',' ').upper(),
-                  14,MINT,True,max_width=618)
+        self.fitted_text(p,77,953,d['receiver'],429,size=23,min_size=14,color=INK)
+        current_meta='  ·  '.join((d.get('receiver_country') or 'Country not reported',
+                                  'GRID '+(d.get('receiver_grid') or 'not reported')))
+        self.fitted_text(p,77,987,current_meta,424,size=17,min_size=12,color=GOLD)
+        self.text(p,77,1009,(d['band'] or 'BAND UNKNOWN')+'  /  '+d['rx_state'].replace('_',' ').upper(),
+                  13,MINT,True,max_width=422)
+        # Reuse the geography game's simplified landmass with no gridlines.
+        # The dot is drawn ONLY from valid current-SDR coordinates supplied
+        # by the receive-side director; the next site is a plan, not active.
+        paint_sdr_minimap(p,QRectF(519,924,200,90),
+                          d.get('receiver_lat'),d.get('receiver_lon'),
+                          seconds=time.monotonic())
         self.glass(p,748,914,1114,114,r=16,fill='#142D41')
         self.text(p,774,927,'UP NEXT  /  SDR SWITCH',16,MUTED,True)
         switch=d['switch']
         if switch:
             self.fitted_text(p,774,952,switch['label'],290,size=50,min_size=34,
                              color=GOLD)
-            self.wrapped(p,1090,960,switch['next'],733,55,size=24,min_size=15,
-                         max_lines=2,color=INK,bold=True)
+            self.fitted_text(p,1090,958,switch['next'],733,size=23,min_size=14,color=INK)
+            next_meta='  ·  '.join((switch.get('country') or 'Country not reported',
+                                  'GRID '+(switch.get('grid') or 'not reported')))
+            self.fitted_text(p,1090,991,next_meta,731,size=17,min_size=12,color=GOLD)
             self.pill(p,1707,930,'PLANNED',accent=GOLD,fill='#443B27',w=123,h=27,size=12)
         else:
             self.text(p,774,970,'NO SWITCH SCHEDULE REPORTED',23,MUTED,True)
@@ -491,8 +519,9 @@ class DemoSource:
         self.live=LiveGames(':memory:',self.clock)
         self.live.start(1,mode='party',game=game,bands=['40m','20m','2m'],vote_minutes=1,reveal_seconds=9)
         self.sent=set()
-        self.receivers=['North Pacific SDR','Cascade Mountains SDR','Atlantic Coast SDR']
+        self.receivers=['Pacific Northwest SDR','Berlin SDR','Mid-Atlantic SDR']
         self.positions=[(45.55,-122.6),(52.5,13.4),(39.1,-76.6)]
+        self.countries=['United States','Germany','United States']
         self.step=0
     def snapshot(self):
         from .live_games import submission
@@ -523,7 +552,11 @@ class DemoSource:
         return {'state':'kiwi_requested','receiver':self.receivers[i],
                 'band':['40m','20m','2m'][i], 'jump_at':time.time()+30-elapsed%30,
                 'next_receiver':self.receivers[(i+1)%3],
-                'lat':self.positions[i][0],'lon':self.positions[i][1]}
+                'lat':self.positions[i][0],'lon':self.positions[i][1],
+                'country':self.countries[i],
+                'next_country':self.countries[(i+1)%3],
+                'grid':sdr_grid(None,*self.positions[i]),
+                'next_grid':sdr_grid(None,*self.positions[(i+1)%3])}
 
 
 def show_broadcast(parent):

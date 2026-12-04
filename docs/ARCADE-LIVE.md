@@ -311,3 +311,23 @@ SDR #2 (and later) this round on distinct receiver observations, and a
 **Personal DX record** on surpassing the callsign's observed record across
 stored historical DX rounds. These events do not grant extra distance points:
 only the single best reception in the current round determines score.
+
+## Previous answer and active SDR map (broadcast overlay)
+
+The broadcast's **Previous Answer** tile persists the last **revealed game**
+result across new questions and game/band voting intermissions. It never shows
+an answer to an open question, does not reveal vote winners as quiz answers,
+and resets when a new event starts. The answer survives host restarts because
+it is reconstructed from the persisted revealed-round database. Trivia shows
+the correct option, Geography shows the winning country/pin, Minority Rules
+shows the least-popular winning selections, and DX Challenge shows the farthest
+scored receiver observation.
+
+The footer displays the **country and Maidenhead locator of the current and
+planned next SDR** whenever the trusted Kiwi director includes them; the
+current SDR gets a small, dark, shadowed world inset that reuses the bundled
+Geography coastline shapes **without map grid lines, labels or A-D markers**.
+Only the current SDR's validated receiver-side latitude/longitude gets a
+red glowing dot. Unknown locations remain explicitly unknown. The planned
+next SDR shows country/grid as text rather than a false active-position dot.
+All map rendering is read-only and generates no RF traffic.

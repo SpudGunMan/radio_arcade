@@ -42,3 +42,40 @@ def test_receptions_deduplicated_using_local_context(tmp_path):
     assert len(host.snapshot()['round']['entries'])==1
     assert [x['title'] for x in host.snapshot()['achievements']].count('New SDR')==2
     host.close()
+
+
+def test_read_receiver_country_and_grids_from_director_status(tmp_path):
+    from radio_arcade.live_receivers import sdr_grid
+    now=1000;path=tmp_path/'director-status.json'
+    status=dict(state='kiwi_requested',visit='abc',receiver_id='kiwi-1',
+        receiver='Berlin KiwiSDR',country='Germany',lat=52.52,lon=13.405,
+        grid='JO62',frequency_khz=14074,started_at=950,jump_at=1120,
+        next_receiver='Pacific Northwest Kiwi',next_country='United States',
+        next_grid='CN85')
+    path.write_text(json.dumps(status))
+    current=read_status(path,now)
+    assert current['country']=='Germany' and current['grid']=='JO62'
+    assert receiver_context(path,now)=={'id':'kiwi-1','band':'20m','lat':52.52,'lon':13.405}
+    assert next_switch(current,now)==dict(seconds=120,label='02:00',
+       next='Pacific Northwest Kiwi',country='United States',grid='CN85',planned=True)
+    # A missing valid grid falls back to trusted GPS, never a fabricated QTH.
+    status['grid']='INVALID';path.write_text(json.dumps(status))
+    assert read_status(path,now)['grid']==sdr_grid(None,52.52,13.405)
+    assert sdr_grid('jo62ef')=='JO62EF'
+    assert sdr_grid('CN85z') is None
+    assert sdr_grid(None,None,None) is None
+    assert sdr_grid(None,45.5,-123)=='CN85'
+    assert sdr_grid(None,90,180)=='RR99'
+    # Planned receiver detail vanishes after expiry or on stale state.
+    status['jump_at']=999;path.write_text(json.dumps(status))
+    current=read_status(path,now)
+    assert next_switch(current,now) is None
+    assert 'next_grid' not in current and 'next_country' not in current
+    status['jump_at']=1120;status['state']='kiwi_handoff'
+    path.write_text(json.dumps(status))
+    assert next_switch(read_status(path,now),now) is None
+    # If even country is not provided, it stays explicitly unknown.
+    status.update(state='kiwi_requested',country=None,grid=None,lat=None,lon=None)
+    path.write_text(json.dumps(status))
+    current=read_status(path,now)
+    assert 'country' not in current and 'grid' not in current
