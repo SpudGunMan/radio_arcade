@@ -212,6 +212,7 @@ def test_read_only_feed_join_uses_extended_code_without_automatic_transmit(monke
             extended_code='2ABC-4000',title='Minority Rules',
             prompt='Choose the least popular option!',options=['Diamond','Moon','Star','Lightning'])
         def close(self):pass
+    monkeypatch.setenv('RADIO_ARCADE_LIVE_FEED_URL','http://127.0.0.1:8767')
     monkeypatch.setattr(live_feed_client,'follower_from_env',lambda:Follower())
     parent=QWidget();engine=StubEngine();parent.engine=engine
     show_live_games(parent)

@@ -36,6 +36,11 @@ services:
       # Native client NetBird header auth (use HTTPS when enabled).
       RADIO_ARCADE_LIVE_FEED_AUTH_HEADER: "${ARCADE_LIVE_CLIENT_AUTH_HEADER:-}"
       RADIO_ARCADE_LIVE_FEED_AUTH_VALUE: "${ARCADE_LIVE_CLIENT_AUTH_VALUE:-}"
+      # The real AG7SU show is a built-in choice. These settings are
+      # supplied at deployment time via an external, untracked .env file.
+      # Do not paste a real credential into this compose file.
+      RADIO_ARCADE_AG7SU_AUTH_HEADER: "${RADIO_ARCADE_LIVE_FEED_AUTH_HEADER:-}"
+      RADIO_ARCADE_AG7SU_AUTH_VALUE: "${RADIO_ARCADE_LIVE_FEED_AUTH_VALUE:-}"
       SCREEN_WIDTH: "1440"
       SCREEN_HEIGHT: "900"
       PYTHONDONTWRITEBYTECODE: "1"

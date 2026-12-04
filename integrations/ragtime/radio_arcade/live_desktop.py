@@ -11,11 +11,8 @@ def show_live_games(parent):
     if existing and existing.isVisible():
         existing.raise_();return
     d=QDialog(parent);parent._live_dialog=d
-    from .live_feed_client import follower_from_env
-    try:follower=follower_from_env()
-    except ValueError:
-        # Bad auth config must not break manual/air-only gameplay.
-        follower=None
+    from .live_feed_hosts import ShowHosts
+    follower=ShowHosts(e)
     d.setWindowTitle("Radio Arcade · Live Games");d.resize(850,680)
     root=QVBoxLayout(d)
     row=QHBoxLayout();root.addLayout(row)
@@ -108,6 +105,13 @@ def show_live_games(parent):
         (follower.current().get('extended_code') or follower.current().get('round_code'))
         if follower and follower.current() and follower.current().get('active') else None))
     row.addWidget(join)
+    def open_sources():
+        from .live_feed_settings_ui import configure_show_hosts
+        configure_show_hosts(d,follower)
+        refresh()
+    sources=QPushButton('Show sources…')
+    sources.clicked.connect(open_sources)
+    root.insertWidget(3,sources)
     reveal=QPushButton("Reveal");reveal.clicked.connect(lambda:action(e.live_games.reveal));row.addWidget(reveal)
     next_round=QPushButton("Next round");next_round.clicked.connect(advance);row.addWidget(next_round)
     end=QPushButton("End event");end.clicked.connect(lambda:action(e.live_games.end));row.addWidget(end)
@@ -144,7 +148,7 @@ def show_live_games(parent):
                 bar.setValue(round(bars[i]*1000))
         host.setEnabled(not data["active"]);send.setEnabled(e.tx_enabled and not e.observer_mode and not data["active"])
         remote=follower.current() if follower else None
-        join.setVisible(bool(follower))
+        join.setVisible(follower.connected)
         join.setEnabled(bool(remote and remote.get('active') and send.isEnabled()))
         reveal.setEnabled(bool(data["active"] and r and not r["revealed"]));end.setEnabled(data["active"]);next_round.setEnabled(bool(data["active"] and data["mode"]=="manual" and r and r["revealed"]))
         out=["<p>Host receives only. Players transmit one answer or vote. No RF acknowledgment.</p>", "<h3>"+escape(data["mode"] or "Ready")+" · "+escape(data["band"] or "Any band")+"</h3>"]
@@ -158,8 +162,10 @@ def show_live_games(parent):
             if remote.get('receiver'):
                 out.append('<p>SDR: '+escape(str(remote['receiver'].get('name') or ''))+'</p>')
             out.append('<p>Use Join current show to prepare a radio response; no automatic TX.</p>')
-        elif follower:
+        elif follower.connected:
             out.append('<p>Public live feed: '+('waiting for show' if remote else 'connecting / offline')+'</p>')
+        out.append('<p>FOLLOWING: '+escape(follower.label)+
+                   (' · No data yet' if follower.connected and not remote else '')+'</p>')
         if timing:
             label=PRESETS[pace].label if pace in PRESETS else 'Custom'
             out.append('<p>PACE: '+escape(label)+f" · {timing['round_minutes']}m answers · "

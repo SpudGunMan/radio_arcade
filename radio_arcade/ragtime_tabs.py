@@ -810,11 +810,8 @@ class NativeArcadeTabs:
     def show_live_games(self):
         if not self.available() or not self._engine(): return False
         if self._live_follower is None:
-            from .live_feed_client import follower_from_env
-            try:self._live_follower=follower_from_env()
-            except ValueError:
-                # Still allow short and extended offline-code play.
-                self._live_follower=None
+            from .live_feed_hosts import ShowHosts
+            self._live_follower=ShowHosts(self._engine())
         if "arcade:live" not in self.opened and len(self.opened) >= MAX_GAME_TABS+1:
             return self._error("Close another Arcade tab first")
         self._layout("arcade:live", self._live_layout(), focus=True)
@@ -846,6 +843,7 @@ class NativeArcadeTabs:
                ui.button("live-reveal","Reveal",enabled=bool(data["active"] and r and not r["revealed"])),
                ui.button("live-next","Next round",enabled=bool(data["active"] and data.get("mode")=="manual" and r and r["revealed"])),
                ui.button("live-end","End event",enabled=data["active"]),
+               ui.button("live-feeds","Show sources"),
                ui.button("live-refresh","Refresh")]
         side=[]
         timing=data.get('timing') or {}
@@ -858,7 +856,12 @@ class NativeArcadeTabs:
                          ui.label('Reveal '+str(timing['reveal_seconds'])+' seconds')])
         cue=self._live_follower.current() if self._live_follower else None
         if self._live_follower:
-            side.append(ui.label('PUBLIC SHOW FEED'))
+            source=getattr(self._live_follower,'label','Configured public feed')
+            side.append(ui.label('SHOW SOURCE · '+str(source)[:65]))
+            if not getattr(self._live_follower,'connected',True):
+                side.append(ui.label('Offline/manual · enter any game code'))
+            elif not cue:
+                side.append(ui.label('Feed connecting / unavailable; manual codes still work'))
             if cue and cue.get('active'):
                 side.extend([ui.label(str(cue.get('title') or 'Arcade Live')),
                              ui.label('CODE: '+str(cue.get('extended_code') or cue.get('round_code'))),
@@ -902,6 +905,85 @@ class NativeArcadeTabs:
             text=text,
             ok='Transmit '+('vote' if activity=='vote' else 'answer'),
             cancel='Cancel',tab='arcade:live',on_answer=transmit)
+
+    def _live_feed_sources(self):
+        """Pick a persistent host, or save/edit/delete one without touching RF."""
+        hosts=self._live_follower
+        if hosts is None:
+            from .live_feed_hosts import ShowHosts
+            e=self._engine()
+            if not e:return
+            hosts=ShowHosts(e)
+            self._live_follower=hosts
+        if not hasattr(hosts,'choices'):
+            return self._error('This feed source is managed outside the client')
+        choose=[ui.option(key or '@manual',label) for key,label in hosts.choices()]
+        choose.extend([ui.option('@add','Add a new show host'),
+                       ui.option('@edit','Edit a saved host'),
+                       ui.option('@remove','Remove a saved host')])
+        def picked(result):
+            if result is None:return
+            target=result.get('source')
+            if target=='@add':self._live_edit_feed()
+            elif target=='@edit':self._live_choose_edit_feed()
+            elif target=='@remove':self._live_choose_remove_feed()
+            else:
+                if self._perform(lambda:hosts.set_selected('' if target=='@manual' else target)):
+                    self._schedule_live()
+        self.plugin.ask('Arcade Live · Show source',fields=[
+            ui.choice_field('source',choose,value=hosts.selected or '@manual',label='Follow a show')],
+            text='The selected feed supplies questions and scores only. Manual codes still work for games on any host. Switching does not transmit RF.',
+            ok='Use / manage source',cancel='Cancel',tab='arcade:live',on_answer=picked)
+
+    def _live_edit_feed(self,original=None):
+        hosts=self._live_follower
+        if hosts is None or not hasattr(hosts,'save_profile'):return
+        profile=hosts.profiles.get(original,{}) if original else {}
+        def save(values):
+            if values is None:return
+            def update():
+                hosts.save_profile(values.get('name',''),values.get('url',''),
+                    values.get('header',''),values.get('secret',''),
+                    original=original,keep_secret=bool(original and not values.get('secret')))
+            if self._perform(update):self._schedule_live()
+        self.plugin.ask('Save Arcade Live feed',fields=[
+            ui.text_field('name',label='Host name',value=profile.get('name',''),max=48),
+            ui.text_field('url',label='Feed URL (https://... or http://localhost)',
+                          value=profile.get('url',''),max=512),
+            ui.text_field('header',label='NetBird header name (optional)',
+                          value=profile.get('header_name',''),max=80),
+            ui.text_field('secret',label='Header secret (optional; blank keeps saved one)',max=200)],
+            text='Ragtime currently displays typed fields as ordinary text, including the secret field. Use this only on your private screen; saved secrets are never redisplayed. Settings are stored locally with owner-only permissions. HTTPS is required when using authentication. No RF is sent.',
+            ok='Save and follow',cancel='Cancel',tab='arcade:live',on_answer=save)
+
+    def _live_choose_edit_feed(self):
+        hosts=self._live_follower
+        if not hosts or not hosts.profiles:return self._error('No saved feed hosts to edit')
+        def chosen(values):
+            if values is not None:self._live_edit_feed(values.get('host'))
+        self.plugin.ask('Edit show host',fields=[
+            ui.choice_field('host',[ui.option(name,name) for name in hosts.profiles],
+                            label='Saved host')],
+            ok='Edit',cancel='Cancel',tab='arcade:live',on_answer=chosen)
+
+    def _live_choose_remove_feed(self):
+        hosts=self._live_follower
+        if not hosts or not hosts.profiles:return self._error('No saved feed hosts to remove')
+        def chosen(values):
+            if values is None:return
+            name=values.get('host')
+            def delete(confirmed):
+                if confirmed is not None and confirmed.get('yes')=='yes':
+                    self._perform(lambda:hosts.remove_profile(name))
+            self.plugin.ask('Remove '+str(name)+'?',fields=[ui.choice_field('yes',[
+                ui.option('no','Keep host'),ui.option('yes','Remove host and credential')],
+                label='Confirm removal',value='no')],
+                text='This removes the saved feed and its private header credential. Manual game-code entry still works.',
+                ok='Confirm',cancel='Cancel',tab='arcade:live',on_answer=delete)
+        self.plugin.ask('Remove show host',fields=[
+            ui.choice_field('host',[ui.option(name,name) for name in hosts.profiles],
+                            label='Saved host')],
+            ok='Select',cancel='Cancel',tab='arcade:live',on_answer=chosen)
 
     def _live_control(self,control):
         e=self._engine()
@@ -975,7 +1057,9 @@ class NativeArcadeTabs:
                 else:
                     extra+=' Select A-D from the stream map; Globus is optional.'
             self._live_answer_prompt(code,extra=extra,challenge=challenge)
-        if control=="live-start":
+        if control=='live-feeds':
+            self._live_feed_sources()
+        elif control=="live-start":
             from .live_games import GAMES
             from .live_presets import preset_options,DEFAULT_PRESET
             self.plugin.ask("Host Arcade Live",fields=[

@@ -505,3 +505,78 @@ Live companion; don't reuse that PIN for an admin interface, private service,
 or a permanent authentication secret. PIN rotation must be performed in
 NetBird and the broadcast environment together. The website itself remains
 read-only regardless of which NetBird auth method the viewer uses.
+
+### Built-in AG7SU default and untracked NetBird credentials
+
+The distributed clients include a **public default show host** named
+**AG7SU Arcade Live** at `https://arcade-live.ag7su.com`. No header secret
+or other private data is included in the source tree, packaging, or Git
+history. First launch follows AG7SU by default, except when an explicit
+`RADIO_ARCADE_LIVE_FEED_URL` is provided (which continues to take priority,
+e.g. in the simulated 6092 client bench). Users can select Manual / offline
+or any saved third-party host at any time.
+
+The built-in host reads an optional authentication header at runtime from:
+
+```sh
+RADIO_ARCADE_AG7SU_AUTH_HEADER=X-Arcade-Feed-Key
+RADIO_ARCADE_AG7SU_AUTH_VALUE='the-real-credential-in-an-untracked-env-file'
+```
+
+When `RADIO_ARCADE_LIVE_FEED_URL` is absent or matches the public AG7SU
+hostname, it can also use `RADIO_ARCADE_LIVE_FEED_AUTH_HEADER` and
+`RADIO_ARCADE_LIVE_FEED_AUTH_VALUE` already configured in the local process
+environment. The bundled host **stores no secret whatsoever**; the GUI only
+shows whether a credential is configured. The current credentials remain in
+`/storage5/dev/ragtime_stream/.env`, which is outside the Radio Arcade repo.
+For the isolated two-client bench, deploy with
+`docker compose --env-file /storage5/dev/ragtime_stream/.env -f compose.ragtime-test.yaml up -d ragtime`
+so Docker passes only the selected authentication variables into the client.
+Do not commit the `.env` file, generate example files with actual tokens, or
+print the result of `docker compose config` while secrets are supplied.
+
+Hashing the value would not authenticate to NetBird unless NetBird were
+reconfigured to expect that hash as the bearer value; in that case the hash
+itself becomes the secret. Keeping an environment reference, **not a
+plaintext or hashed credential in Git**, is the correct approach. The repo
+`.gitignore` excludes `.env` and `.env.*` while permitting safe examples.
+
+### Saved client show-host profiles (standalone + Ragtime)
+
+Clients no longer require manual environment setup each question. In the
+standalone Radio Arcade client, open **Live Games → Show sources…**; in
+Ragtime's native **Arcade Live** tab, choose **Show sources**. AG7SU Arcade Live is offered as the public default; users can also configure
+friends' and clubs' independent hosts.
+Both clients let users:
+
+- **Add, rename, edit and delete** show hosts, with an optional *per-host*
+  NetBird `X-Arcade-Feed-Key` / `Authorization` value.
+- **Select a saved host** without reentering its URL or secret on each round;
+  the last-selected host is restored on the next client launch.
+- **Manual / offline:** stop following any web feed and continue entering
+  the standard 4-character or extended 8-character code announced by *any*
+  host, even if another source is selected, offline, unavailable or rejected
+  for authentication.
+- **Default configured feed:** optional selection backed by the previous
+  `RADIO_ARCADE_LIVE_FEED_URL` environment setting, preserving compatibility
+  for deployed testing and automation.
+
+The active feed affects **only** the read-only question/score display and the
+**Join current show** shortcut; selecting, editing or deleting a host never
+causes a radio transmission or retunes a receiver. All RF submissions require
+an explicit existing answer/check-in confirmation and continue using the same
+short round ID. One feed is followed at a time; saved sources can be switched
+at any time. Users do not need to be connected to a feed to play another
+operator's on-air game.
+
+Profiles are stored locally by callsign beside the engine's normal SQLite
+store, in `live-feed-hosts-<CALLSIGN>.json`, with owner-only (`0600`)
+permissions, atomic writes, and no credential in client logs or displayed
+settings. This is **local file protection, not encrypted credential storage**:
+protect your device and backups. The desktop Qt editor masks header secret
+input and never redisplays a saved value. Ragtime's native plugin ask API
+currently lacks a password-style field, so entering a *new* header secret in
+its setup form **is visibly typed**; the saved value is never repopulated.
+Use a private screen for setup, and do not paste credentials into stream chat
+or a shared/public display. Authenticated requests require HTTPS (except
+localhost), and HTTP redirects are never followed with credentials.

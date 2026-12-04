@@ -102,6 +102,58 @@ class NativeTabTests(unittest.TestCase):
         self.pb.stop()
         pump(self.a, self.b)
 
+    def test_saved_feed_sources_gui_switches_hosts_without_airtime(self):
+        self.ab.tabs.show_live_games()
+        pump(self.a,self.b)
+        before=len(self.b.sent)
+        self.ab.tabs._live_control('live-feeds')
+        pump(self.a,self.b)
+        self.assertIn('Show source',str(self.b.asks[0]))
+        self.b.answer_ask({'source':'@add'})
+        pump(self.a,self.b)
+        self.assertIn('Save Arcade Live feed',str(self.b.asks[0]))
+        self.b.answer_ask({'name':'Club One','url':'https://club.example.com',
+                           'header':'X-Arcade-Feed-Key','secret':'local-secret'})
+        pump(self.a,self.b)
+        manager=self.ab.tabs._live_follower
+        self.assertEqual(manager.selected,'Club One')
+        self.assertEqual(manager.profiles['Club One']['header_value'],'local-secret')
+        self.assertNotIn('local-secret',str(self.ab.tabs._live_layout()))
+        self.assertEqual(len(self.b.sent),before)
+        self.ab.tabs._live_control('live-feeds')
+        pump(self.a,self.b)
+        self.b.answer_ask({'source':'@add'})
+        pump(self.a,self.b)
+        self.b.answer_ask({'name':'Club Two','url':'https://other.example.com',
+                           'header':'','secret':''})
+        pump(self.a,self.b)
+        self.assertEqual(manager.selected,'Club Two')
+        self.ab.tabs._live_control('live-feeds')
+        pump(self.a,self.b)
+        self.b.answer_ask({'source':'Club One'})
+        pump(self.a,self.b)
+        self.assertEqual(manager.selected,'Club One')
+        self.ab.tabs._live_control('live-feeds')
+        pump(self.a,self.b)
+        self.b.answer_ask({'source':'@manual'})
+        pump(self.a,self.b)
+        self.assertEqual(manager.selected,'')
+        self.assertEqual(len(self.b.sent),before)
+        # Existing manually entered event codes still work across hosts.
+        self.ab.tabs._live_control('live-submit')
+        pump(self.a,self.b)
+        self.b.answer_ask({'code':'1ABC'})
+        pump(self.a,self.b)
+        self.assertEqual(len(self.b.sent),before)
+        self.b.cancel_ask()
+        pump(self.a,self.b)
+        self.assertEqual(len(self.b.sent),before)
+        self.ab.tabs._forget('arcade:live')
+        self.ab.tabs.show_live_games()
+        pump(self.a,self.b)
+        self.assertIn('Club One',self.ab.tabs._live_follower.profiles)
+        self.assertEqual(self.ab.tabs._live_follower.selected,'')
+
     def test_dx_checkin_prompts_grid_and_never_transmits_until_confirmation(self):
         from radio_arcade.live_dx import decode_grid
         from radio_arcade.wire import decode,Kind

@@ -25,3 +25,9 @@ pip-wheel-metadata/
 .DS_Store
 
 .live-site-state/
+
+# Private bearer tokens, NetBird credentials and operator environment.
+.env
+.env.*
+!.env.example
+!.env.*.example

@@ -20,14 +20,10 @@ _FORBIDDEN_HEADERS={'host','cookie','set-cookie','content-length',
     'transfer-encoding','origin'}
 
 
-def auth_header_from_env(url):
-    """Optional exact NetBird Header Auth credential. Never the PIN.
-
-    Require HTTPS unless the target is literal loopback, to avoid silently
-    sending static API keys over a LAN or the public internet in cleartext.
-    """
-    name=os.getenv(AUTH_HEADER_ENV,'').strip()
-    value=os.getenv(AUTH_VALUE_ENV,'')
+def auth_headers(url,name='',value=''):
+    """Validate a per-host secret without ever returning it to the UI."""
+    name=str(name or '').strip()
+    value=str(value or '')
     if not name and not value:return {}
     if not name or not value:
         raise ValueError('Both client feed authentication header and value must be configured')
@@ -39,6 +35,11 @@ def auth_header_from_env(url):
     if target.scheme!='https' and target.hostname not in ('localhost','127.0.0.1','::1'):
         raise ValueError('Client feed header authentication requires HTTPS (or local loopback)')
     return {name:value}
+
+
+def auth_header_from_env(url):
+    """Optional exact NetBird Header Auth credential. Never the PIN."""
+    return auth_headers(url,os.getenv(AUTH_HEADER_ENV,''),os.getenv(AUTH_VALUE_ENV,''))
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -64,11 +65,19 @@ def normalize_url(value):
 
 
 class LiveFeedFollower:
-    def __init__(self,url,interval=5):
+    def __init__(self,url,interval=5,headers=None):
         self.url=normalize_url(url)
         if not self.url:raise ValueError('Use an http(s) Arcade Live server URL')
         self.interval=interval
-        self._auth=auth_header_from_env(self.url)
+        if headers is None:
+            self._auth=auth_header_from_env(self.url)
+        elif isinstance(headers,dict) and not headers:
+            self._auth={}
+        elif isinstance(headers,dict) and len(headers)==1:
+            name,value=next(iter(headers.items()))
+            self._auth=auth_headers(self.url,name,value)
+        else:
+            raise ValueError('Only one explicitly configured feed authentication header is supported')
         self._opener=build_opener(_NoRedirect())
         self._stop=threading.Event()
         self._lock=threading.Lock()
