@@ -122,3 +122,16 @@ def test_geography_stream_map_renders_before_and_after_reveal(tmp_path):
         py=screenshot.pixelColor(int((x+w/2)*sx),int((y+h/2)*sy))
         assert px!=py
     board.close();host.close()
+
+
+def test_reception_banner_and_roster_render():
+    app=QApplication.instance() or QApplication([])
+    data=sample_state(voting=False,code='1ABC',choices=['A','B','C','D'])
+    board=BroadcastCanvas(lambda:data,lambda:{},demo=True)
+    board.resize(1280,720);board.show();app.processEvents()
+    data['round']['entries'] += [{'callsign':f'K{i}ABC'} for i in range(15)]
+    board.receptions.update(data);board.receptions.until=board.receptions.clock()+3.5
+    image=QImage(1280,720,QImage.Format.Format_RGB32);board.render(image)
+    assert not hasattr(board,'_last_draw_error'),getattr(board,'_last_draw_error',None)
+    assert board.receptions.current[0]=='K0ABC'
+    board.close()

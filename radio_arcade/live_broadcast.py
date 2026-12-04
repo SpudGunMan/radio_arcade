@@ -14,7 +14,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QRectF, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QRadialGradient, QPainter, QPainterPath, QPen, QBrush
 from PySide6.QtWidgets import QApplication, QWidget
-from .live_presentation import countdown, VoteMotion, AchievementFeed
+from .live_presentation import countdown, VoteMotion, AchievementFeed, ReceptionCelebration
 from .live_receivers import next_switch, read_status, sdr_grid
 from .live_geo_map import paint_geo_map
 from .live_sdr_minimap import paint_sdr_minimap
@@ -46,6 +46,7 @@ def presentation_model(data,receiver=None,now=None):
         scores=data.get('game',[]), all_time=data.get('all_time',[]),
         last_result=data.get('last_result'),
         achievements=data.get('achievements',[]), submissions=len(r.get('entries',[])),
+        participants=[x['callsign'] for x in r.get('entries',[]) if x.get('callsign')],
         receiver=rx.get('receiver') or 'Receiver not reported',
         receiver_country=rx.get('country'),receiver_grid=rx.get('grid'),
         receiver_lat=rx.get('lat'),receiver_lon=rx.get('lon'),
@@ -78,6 +79,7 @@ class BroadcastCanvas(QWidget):
         self.netbird_pin=configured_netbird_pin()
         self.motion=VoteMotion()
         self.feed=AchievementFeed()
+        self.receptions=ReceptionCelebration()
         self.phase_key=None
         self.phase_time=time.monotonic()
         self.last_scores=[]
@@ -184,6 +186,7 @@ class BroadcastCanvas(QWidget):
                 self.phase_key=key;self.phase_time=time.monotonic()
             self.motion.update(data)
             notice=self.feed.update(data)
+            reception=self.receptions.update(data)
             painter=QPainter(self)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing,True)
             painter.setRenderHint(QPainter.RenderHint.TextAntialiasing,True)
@@ -193,6 +196,7 @@ class BroadcastCanvas(QWidget):
             painter.translate((self.width()-1920*scale)/2,(self.height()-1080*scale)/2)
             painter.scale(scale,scale)
             self.draw_board(painter,display,notice)
+            if reception:self.draw_reception(painter,reception)
             painter.end()
         except Exception as exc:
             # Keep rendering alive after a transient SQLite/receiver-status error.
@@ -380,20 +384,27 @@ class BroadcastCanvas(QWidget):
                          size=20,min_size=13,max_lines=2,color=GOLD,bold=True)
         else:
             self.text(p,1370,582,'No completed questions yet',19,MUTED)
-        self.text(p,1350,702,'MOMENT OF GLORY',18,MINT,True)
-        if notice:
-            pulse=self.feed.emphasis()
-            self.glass(p,1349,731,496,117,accent=MINT,glow=pulse>.08,r=17,fill='#173F40')
-            self.text(p,1370,746,notice.get('callsign','?'),23,INK,True,max_width=230)
-            self.pill(p,1613,746,notice.get('title','ACHIEVEMENT').upper(),
-                      accent=GOLD,fill='#3D3929',w=210,h=29,size=12)
-            self.wrapped(p,1371,788,notice.get('detail',''),447,52,
-                         size=19,min_size=14,max_lines=2,color=MUTED,bold=False)
+        # Current-round roster is independent of score and correctness.
+        participants=d.get('participants',[])
+        heading='CHECKED IN' if d.get('dx') else 'VOTED' if is_vote else 'ANSWERED'
+        self.text(p,1350,698,heading+' THIS ROUND',18,MINT,True)
+        self.pill(p,1763,692,str(len(participants)),accent=MINT,fill='#164940',w=82,h=31,size=15)
+        if participants:
+            # Page in chronological groups; keep the newest group visible first.
+            page_size=12
+            pages=(len(participants)+page_size-1)//page_size
+            page=(pages-1-int(now/5)%pages)
+            visible=participants[page*page_size:(page+1)*page_size]
+            for i,call in enumerate(visible):
+                x=1350+(i%3)*166;y=735+(i//3)*28
+                self.box(p,x,y,158,25,'#183C46',None,7)
+                self.fitted_text(p,x+8,y+2,call,142,size=14,min_size=10,color=INK)
+            if pages>1:self.text(p,1745,702,f'{page+1}/{pages}',12,MUTED,align='right')
         else:
-            self.glass(p,1349,731,496,117,r=17,fill='#142F42')
-            self.text(p,1372,750,'NEW BAND  +  NEW SDR',19,INK,True)
-            self.wrapped(p,1372,792,'Player achievements shine here as they happen.',
-                         433,54,size=17,color=MUTED,bold=False,max_lines=2)
+            self.text(p,1350,746,'Waiting for the first signal…',20,MUTED,True)
+        if notice and notice.get('title') not in ('Answer received','Check-in heard'):
+            self.fitted_text(p,1350,851,notice.get('callsign','')+' · '+notice.get('title',''),490,
+                             size=13,min_size=10,color=GOLD)
 
         # Game question/voting section: dynamic choice heights use available
         # space rather than leave the two-choice ballot mostly empty.
@@ -516,6 +527,26 @@ class BroadcastCanvas(QWidget):
         if age<1.3:
             p.setPen(QPen(QColor(MINT),3))
             p.drawLine(45,416,45+int(1240*min(1,age/1.3)),416)
+
+    def draw_reception(self,p,reception):
+        """Big animated lower-third; question, clock and codes stay readable."""
+        call, title, code=reception
+        remaining=max(0,self.receptions.until-self.receptions.clock())
+        age=4.5-remaining
+        entrance=min(1,max(0,age/.35))
+        exit_=min(1,remaining/.3)
+        opacity=min(entrance,exit_)
+        p.save();p.setOpacity(opacity)
+        # Use the receiver-info strip temporarily, not the question or options.
+        y=898+int((1-entrance)**3*140)
+        self.box(p,40,y,1840,147,'#0B302F',MINT,24,3)
+        self.box(p,60,y+17,112,112,'#46E7B6',None,24)
+        self.text(p,79,y+30,'RX',44,BG,True)
+        self.text(p,200,y+13,title+'  ·  YOU MADE IT ON AIR!',23,GOLD,True)
+        self.fitted_text(p,200,y+47,call,1090,size=57,min_size=35,color=INK)
+        self.pill(p,1520,y+48,'ROUND '+code,accent=MINT,fill='#164940',w=290,h=50,size=22)
+        self.text(p,1290,y+105,'SIGNAL CONFIRMED',17,MINT,True)
+        p.restore()
 
     @staticmethod
     def _seconds(value):

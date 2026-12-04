@@ -66,3 +66,17 @@ def test_manual_countdown_waits_for_host(tmp_path):
     host.end()
     assert countdown(host.snapshot(),clock())==("EVENT COMPLETE","—")
     host.close()
+
+
+def test_reception_celebration_independent_of_achievements_and_deduplicated():
+    from radio_arcade.live_presentation import ReceptionCelebration
+    clock=Clock(); feed=ReceptionCelebration(clock)
+    data={'active':True,'round':{'code':'1ABC','entries':[{'callsign':'OLD'}]}}
+    assert feed.update(data) is None
+    data['round']['entries'] += [{'callsign':'K1ABC'},{'callsign':'K2ABC'},{'callsign':'K1ABC'}]
+    assert feed.update(data)==('K1ABC','ANSWER RECEIVED','1ABC')
+    assert len(feed.queue)==1
+    clock.advance(4.5);assert feed.update(data)==('K2ABC','ANSWER RECEIVED','1ABC')
+    clock.advance(4.5);assert feed.update(data) is None
+    data['round']={'code':'3ABC','voting':True,'entries':[{'callsign':'K1ABC'}]}
+    assert feed.update(data)==('K1ABC','VOTE RECEIVED','3ABC')

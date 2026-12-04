@@ -75,3 +75,36 @@ class AchievementFeed:
     def emphasis(self):
         # Short entrance emphasis followed by a steady, readable notice.
         return max(0,min(1,(self.until-self.clock()-2.55)/.45)) if self.current else 0
+
+
+class ReceptionCelebration:
+    """One celebration per unique participant per round, independent of achievements."""
+    def __init__(self, clock=time.monotonic):
+        from collections import deque
+        self.clock=clock
+        self.code=None
+        self.seen=set()
+        self.queue=deque()
+        self.current=None
+        self.until=0
+        self.initial=True
+
+    def update(self,data):
+        r=data.get('round') or {}
+        code=r.get('code')
+        calls=list(dict.fromkeys(x['callsign'] for x in r.get('entries',[]) if x.get('callsign')))
+        if code!=self.code:
+            self.code=code
+            self.seen=set()
+        if self.initial:
+            self.seen.update(calls)
+            self.initial=False
+        elif code and data.get('active'):
+            for call in calls:
+                if call not in self.seen:
+                    self.queue.append((call, 'CHECK-IN RECEIVED' if r.get('dx') else 'VOTE RECEIVED' if r.get('voting') else 'ANSWER RECEIVED', code))
+                    self.seen.add(call)
+        if self.clock()>=self.until:
+            self.current=self.queue.popleft() if self.queue else None
+            self.until=self.clock()+4.5 if self.current else 0
+        return self.current
