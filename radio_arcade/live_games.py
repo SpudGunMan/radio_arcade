@@ -54,99 +54,255 @@ def submission(source, code, answer):
         raise ValueError("Choose A, B, C or D")
     return Packet(TRIVIA,Kind.LIVE_SUBMISSION,int(code,16),0,0,source,"*",bytes((ord(answer)-65,)))
 
+# A game supplies a title, round generator, and scoring rule. The transport
+# knows only the round code and A-D choice; it does not know the game rules.
+def trivia_round(seen):
+    index = random.choice([i for i in range(len(QUESTIONS)) if i not in seen] or list(range(len(QUESTIONS))))
+    order = list(range(4))
+    random.shuffle(order)
+    return index, QUESTIONS[index][0], [QUESTIONS[index][1+i] for i in order], order.index(0)
+
+def minority_round(seen):
+    return -1, "Choose the least popular option!", ["Diamond", "Moon", "Star", "Lightning"], -1
+
+def trivia_winners(correct, counts):
+    return [correct]
+
+def minority_winners(correct, counts):
+    occupied = [n for n in counts if n]
+    if len(occupied) < 2 or len(set(occupied)) == 1:
+        return []
+    return [i for i, n in enumerate(counts) if n == min(occupied)]
+
+GAMES = {
+    "trivia": ("Amateur Radio Trivia", trivia_round, trivia_winners),
+    "minority": ("Minority Rules", minority_round, minority_winners),
+}
+MODES = ("fixed", "party", "manual")
+
+
 class LiveGames:
     def __init__(self, path, clock=time.time):
-        self.clock=clock
-        self.lock=threading.RLock()
-        self.db=sqlite3.connect(path, check_same_thread=False)
-        self.db.row_factory=sqlite3.Row
-        self.db.executescript("""
-            CREATE TABLE IF NOT EXISTS live_events(id TEXT PRIMARY KEY, started REAL, ended REAL, minutes INTEGER);
-            CREATE TABLE IF NOT EXISTS live_rounds(code INTEGER PRIMARY KEY, event TEXT, question INTEGER, choices TEXT, correct INTEGER, deadline REAL, revealed REAL);
-            CREATE TABLE IF NOT EXISTS live_entries(code INTEGER, callsign TEXT, answer INTEGER, received REAL, PRIMARY KEY(code,callsign));
-        """)
-        self.db.commit()
+        self.clock = clock
+        self.lock = threading.RLock()
+        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        with self.db:
+            self.db.executescript("""
+                CREATE TABLE IF NOT EXISTS live_events(id TEXT PRIMARY KEY, started REAL, ended REAL, minutes INTEGER);
+                CREATE TABLE IF NOT EXISTS live_rounds(code INTEGER PRIMARY KEY, event TEXT, question INTEGER, choices TEXT, correct INTEGER, deadline REAL, revealed REAL);
+                CREATE TABLE IF NOT EXISTS live_entries(code INTEGER, callsign TEXT, answer INTEGER, received REAL, PRIMARY KEY(code,callsign));
+            """)
+            self._migrate("live_events", {
+                "mode": "TEXT NOT NULL DEFAULT 'fixed'",
+                "game_key": "TEXT NOT NULL DEFAULT 'trivia'",
+                "ends_at": "REAL",
+                "bands": "TEXT NOT NULL DEFAULT '[]'",
+                "band": "TEXT",
+                "vote_minutes": "INTEGER NOT NULL DEFAULT 10",
+                "reveal_seconds": "INTEGER NOT NULL DEFAULT 90",
+            })
+            self._migrate("live_rounds", {
+                "game_key": "TEXT NOT NULL DEFAULT 'trivia'",
+                "prompt": "TEXT",
+                "ordinal": "INTEGER NOT NULL DEFAULT 0",
+                "options": "TEXT",
+                "winners": "TEXT",
+            })
+
+    def _migrate(self, table, columns):
+        present = {r[1] for r in self.db.execute("PRAGMA table_info(" + table + ")")}
+        for name, definition in columns.items():
+            if name not in present:
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
 
     def _event(self):
         return self.db.execute("SELECT * FROM live_events ORDER BY started DESC,rowid DESC LIMIT 1").fetchone()
 
-    def _new_round(self,event,minutes):
-        seen={r[0] for r in self.db.execute("SELECT question FROM live_rounds WHERE event=?",(event,))}
-        index=random.choice([i for i in range(len(QUESTIONS)) if i not in seen] or list(range(len(QUESTIONS))))
-        order=list(range(4));random.shuffle(order)
-        choices=[QUESTIONS[index][1+i] for i in order]
-        while True:
-            code=secrets.randbits(32)
-            if code and not self.db.execute("SELECT 1 FROM live_rounds WHERE code=?",(code,)).fetchone():break
-        # rowid for an INTEGER PRIMARY KEY equals the random code, not chronology.
-        self.db.execute("INSERT INTO live_rounds VALUES(?,?,?,?,?,?,NULL)",(code,event,index,json.dumps(choices),order.index(0),self.clock()+minutes*60))
-
-    def start(self,minutes=DEFAULT_MINUTES):
-        if not 1<=minutes<=1440:raise ValueError("Question duration must be 1–1440 minutes")
-        with self.lock,self.db:
-            event=self._event()
-            if event and event["ended"] is None:raise ValueError("End the current game before starting another")
-            eid=secrets.token_hex(8)
-            self.db.execute("INSERT INTO live_events VALUES(?,?,NULL,?)",(eid,self.clock(),minutes))
-            self._new_round(eid,minutes)
-
     def _active(self):
-        event=self._event()
-        if not event:return None,None
-        r=self.db.execute("SELECT * FROM live_rounds WHERE event=? ORDER BY deadline DESC LIMIT 1",(event["id"],)).fetchone()
-        return event,r
+        event = self._event()
+        if not event:
+            return None, None
+        r = self.db.execute("SELECT * FROM live_rounds WHERE event=? ORDER BY ordinal DESC,deadline DESC LIMIT 1", (event["id"],)).fetchone()
+        return event, r
+
+    def _new_round(self, event, game_key, options=None):
+        eid = event["id"]
+        if game_key in GAMES:
+            seen = {r[0] for r in self.db.execute("SELECT question FROM live_rounds WHERE event=? AND game_key=?", (eid, game_key))}
+            index, prompt, choices, correct = GAMES[game_key][1](seen)
+            minutes = event["minutes"]
+        else:
+            index, correct = -1, -1
+            prompt = "Vote for the next minigame" if game_key == "game_vote" else "Vote for the next band"
+            choices = [GAMES[key][0] if game_key == "game_vote" else key for key in options]
+            minutes = event["vote_minutes"]
+        while True:
+            code = secrets.randbits(32)
+            if code and not self.db.execute("SELECT 1 FROM live_rounds WHERE code=?", (code,)).fetchone():
+                break
+        ordinal = self.db.execute("SELECT COALESCE(MAX(ordinal),0)+1 FROM live_rounds WHERE event=?", (eid,)).fetchone()[0]
+        deadline = self.clock() + minutes*60
+        if event["ends_at"] is not None:
+            deadline = min(deadline, event["ends_at"])
+        self.db.execute("""INSERT INTO live_rounds
+            (code,event,question,choices,correct,deadline,revealed,game_key,prompt,ordinal,options)
+            VALUES(?,?,?,?,?,?,NULL,?,?,?,?)""",
+            (code,eid,index,json.dumps(choices),correct,deadline,game_key,prompt,ordinal,json.dumps(options) if options else None))
+
+    def start(self, minutes=DEFAULT_MINUTES, *, mode="fixed", game="trivia",
+              duration_minutes=None, bands=(), vote_minutes=10, reveal_seconds=REVEAL_SECONDS):
+        if mode not in MODES or game not in GAMES:
+            raise ValueError("Unknown live game or host mode")
+        if not 1 <= minutes <= 1440 or not 1 <= vote_minutes <= 1440 or not 1 <= reveal_seconds <= 3600:
+            raise ValueError("Invalid round, vote or reveal duration")
+        if duration_minutes is not None and not 1 <= duration_minutes <= 10080:
+            raise ValueError("Event duration must be 1–10080 minutes")
+        bands = list(dict.fromkeys(str(b).strip() for b in bands if str(b).strip()))
+        if len(bands) > 4:
+            raise ValueError("Choose up to four available bands per ballot")
+        with self.lock, self.db:
+            event = self._event()
+            if event and event["ended"] is None:
+                raise ValueError("End the current game before starting another")
+            eid = secrets.token_hex(8)
+            now = self.clock()
+            self.db.execute("""INSERT INTO live_events
+                (id,started,ended,minutes,mode,game_key,ends_at,bands,band,vote_minutes,reveal_seconds)
+                VALUES(?,?,NULL,?,?,?,?,?,?,?,?)""",
+                (eid,now,minutes,mode,game,now+duration_minutes*60 if duration_minutes is not None else None,
+                 json.dumps(bands),bands[0] if bands else None,vote_minutes,reveal_seconds))
+            self._new_round(self._event(),game)
+
+    def _counts(self, r):
+        counts = [0] * len(json.loads(r["choices"]))
+        for a,n in self.db.execute("SELECT answer,COUNT(*) FROM live_entries WHERE code=? GROUP BY answer", (r["code"],)):
+            if 0 <= a < len(counts):
+                counts[a] = n
+        return counts
+
+    def _winners(self, r):
+        if r["winners"] is not None:
+            return json.loads(r["winners"])
+        return [r["correct"]] if r["correct"] >= 0 else []
 
     def reveal(self):
-        with self.lock,self.db:
-            e,r=self._active()
-            if e and e["ended"] is None and r and r["revealed"] is None:
-                self.db.execute("UPDATE live_rounds SET revealed=? WHERE code=?",(self.clock(),r["code"]))
-                return True
-            return False
+        with self.lock, self.db:
+            e,r = self._active()
+            if not e or e["ended"] is not None or not r or r["revealed"] is not None:
+                return False
+            counts = self._counts(r)
+            key = r["game_key"]
+            if key in GAMES:
+                winners = GAMES[key][2](r["correct"],counts)
+            else:
+                options = json.loads(r["options"])
+                previous = e["game_key"] if key == "game_vote" else e["band"]
+                # A tie retains the current choice if possible; otherwise
+                # the displayed ballot order is a deterministic tie break.
+                tied = [i for i,n in enumerate(counts) if n == max(counts)]
+                winner = next((i for i in tied if options[i] == previous), tied[0])
+                winners = [winner]
+                column = "game_key" if key == "game_vote" else "band"
+                self.db.execute(f"UPDATE live_events SET {column}=? WHERE id=?", (options[winner],e["id"]))
+            self.db.execute("UPDATE live_rounds SET revealed=?,winners=? WHERE code=?", (self.clock(),json.dumps(winners),r["code"]))
+            return True
 
     def end(self):
-        with self.lock,self.db:
-            e,r=self._active()
-            if not e or e["ended"] is not None:return False
+        with self.lock, self.db:
+            e,r = self._active()
+            if not e or e["ended"] is not None:
+                return False
             self.reveal()
-            self.db.execute("UPDATE live_events SET ended=? WHERE id=?",(self.clock(),e["id"]))
+            self.db.execute("UPDATE live_events SET ended=? WHERE id=?", (self.clock(),e["id"]))
+            return True
+
+    def next_round(self, game=None, band=None):
+        """Manual host advance; never opens a new round over unrevealed answers."""
+        with self.lock, self.db:
+            e,r = self._active()
+            if not e or e["ended"] is not None or not r or r["revealed"] is None:
+                return False
+            if e["ends_at"] is not None and self.clock() >= e["ends_at"]:
+                return self.end()
+            if e["mode"] != "manual":
+                raise ValueError("Manual advance requires net-controller mode")
+            game = game or e["game_key"]
+            if game not in GAMES:
+                raise ValueError("Unknown minigame")
+            if band is not None and band not in json.loads(e["bands"]):
+                raise ValueError("Band is not in the configured receiver list")
+            self.db.execute("UPDATE live_events SET game_key=?,band=? WHERE id=?", (game,band if band is not None else e["band"],e["id"]))
+            self._new_round(self._event(),game)
             return True
 
     def tick(self):
-        with self.lock,self.db:
-            e,r=self._active()
-            if not e or e["ended"] is not None or not r:return False
-            now=self.clock()
-            if r["revealed"] is None and now>=r["deadline"]:return self.reveal()
-            if r["revealed"] is not None and now>=r["revealed"]+REVEAL_SECONDS:
-                self._new_round(e["id"],e["minutes"]);return True
-            return False
+        with self.lock, self.db:
+            e,r = self._active()
+            if not e or e["ended"] is not None or not r:
+                return False
+            now = self.clock()
+            if e["ends_at"] is not None and now >= e["ends_at"]:
+                return self.end()
+            if r["revealed"] is None and now >= r["deadline"]:
+                return self.reveal()
+            if r["revealed"] is None or now < r["revealed"]+e["reveal_seconds"] or e["mode"] == "manual":
+                return False
+            key = r["game_key"]
+            bands = json.loads(e["bands"])
+            if e["mode"] == "party" and key in GAMES:
+                self._new_round(e,"game_vote",list(GAMES)[:4])
+            elif e["mode"] == "party" and key == "game_vote" and len(bands)>1:
+                self._new_round(e,"band_vote",bands)
+            else:
+                self._new_round(e,e["game_key"])
+            return True
 
     def receive(self,p):
         if (p.kind!=Kind.LIVE_SUBMISSION or p.game!=TRIVIA or p.destination!="*" or p.sequence or p.revision or p.flags
-            or len(p.payload)!=1 or p.payload[0]>3 or not re.fullmatch(r"[A-Z0-9/-]{1,15}",p.source)):
+                or len(p.payload)!=1 or p.payload[0]>3 or not re.fullmatch(r"[A-Z0-9/-]{1,15}",p.source)):
             return False
         with self.lock,self.db:
             e,r=self._active()
-            if not e or e["ended"] is not None or not r or r["code"]!=p.session or r["revealed"] is not None or self.clock()>=r["deadline"]:return False
+            if (not e or e["ended"] is not None or not r or r["code"]!=p.session or r["revealed"] is not None
+                    or self.clock()>=r["deadline"] or p.payload[0]>=len(json.loads(r["choices"]))):
+                return False
             return self.db.execute("INSERT OR IGNORE INTO live_entries VALUES(?,?,?,?)",(p.session,p.source,p.payload[0],self.clock())).rowcount==1
 
     def _scores(self,event=None):
-        sql="""SELECT callsign,COUNT(*)*? AS points FROM live_entries a JOIN live_rounds r ON a.code=r.code
-            WHERE r.revealed IS NOT NULL AND a.answer=r.correct"""
-        args=[POINTS]
-        if event:sql+=" AND r.event=?";args.append(event)
-        return [dict(x) for x in self.db.execute(sql+" GROUP BY callsign ORDER BY points DESC,callsign LIMIT 100",args)]
+        sql = """SELECT a.callsign,a.answer,r.correct,r.winners FROM live_entries a
+            JOIN live_rounds r ON a.code=r.code WHERE r.revealed IS NOT NULL
+            AND r.game_key NOT IN ('game_vote','band_vote')"""
+        args = []
+        if event:
+            sql += " AND r.event=?"
+            args.append(event)
+        totals = {}
+        for row in self.db.execute(sql,args):
+            if row["answer"] in self._winners(row):
+                totals[row["callsign"]] = totals.get(row["callsign"],0)+POINTS
+        return [dict(callsign=c,points=n) for c,n in sorted(totals.items(),key=lambda x:(-x[1],x[0]))[:100]]
 
     def snapshot(self):
         with self.lock:
-            e,r=self._active()
-            result=dict(active=bool(e and e["ended"] is None),round=None,all_time=self._scores(),game=self._scores(e["id"]) if e else [])
+            e,r = self._active()
+            result = dict(active=bool(e and e["ended"] is None),round=None,
+                          all_time=self._scores(),game=self._scores(e["id"]) if e else [],
+                          mode=e["mode"] if e else None,band=e["band"] if e else None,
+                          bands=json.loads(e["bands"]) if e else [],ends_at=e["ends_at"] if e else None)
             if r:
-                revealed=r["revealed"] is not None
-                entries=[dict(callsign=x["callsign"],**({"correct":x["answer"]==r["correct"]} if revealed else {})) for x in self.db.execute("SELECT * FROM live_entries WHERE code=? ORDER BY received,callsign",(r["code"],))]
-                result["round"]=dict(code=f'{r["code"]:08X}',question=QUESTIONS[r["question"]][0],choices=json.loads(r["choices"]),deadline=r["deadline"],revealed=revealed,entries=entries,**({"correct":r["correct"]} if revealed else {}))
+                revealed = r["revealed"] is not None
+                key = r["game_key"]
+                voting = key not in GAMES
+                winners = self._winners(r) if revealed else []
+                entries = [dict(callsign=x["callsign"],**({"correct":x["answer"] in winners} if revealed and not voting else {}))
+                           for x in self.db.execute("SELECT * FROM live_entries WHERE code=? ORDER BY received,callsign",(r["code"],))]
+                result["round"] = dict(code=f'{r["code"]:08X}',question=r["prompt"] or QUESTIONS[r["question"]][0],
+                    choices=json.loads(r["choices"]),deadline=r["deadline"],revealed=revealed,entries=entries,
+                    game_key=key,title=GAMES[key][0] if key in GAMES else "Intermission",voting=voting,
+                    **({"winners":winners,"correct":winners[0] if len(winners)==1 else -1,"counts":self._counts(r)} if revealed else {}))
             return result
 
     def close(self):
-        with self.lock:self.db.close()
+        with self.lock:
+            self.db.close()

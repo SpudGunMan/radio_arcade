@@ -805,19 +805,20 @@ class NativeArcadeTabs:
         engine=self._engine()
         data=engine.live_games.snapshot() if engine else {"active":False,"round":None,"game":[],"all_time":[]}
         r=data["round"]
-        tools=[ui.button("live-start","Host trivia",enabled=not data["active"]),
+        tools=[ui.button("live-start","Host event",enabled=not data["active"]),
                ui.button("live-submit","Submit answer",enabled=bool(engine and engine.tx_enabled and not engine.observer_mode and not data["active"])),
                ui.button("live-reveal","Reveal",enabled=bool(data["active"] and r and not r["revealed"])),
-               ui.button("live-end","End game",enabled=data["active"]),
+               ui.button("live-next","Next round",enabled=bool(data["active"] and data.get("mode")=="manual" and r and r["revealed"])),
+               ui.button("live-end","End event",enabled=data["active"]),
                ui.button("live-refresh","Refresh")]
         side=[ui.label("SUBMISSIONS")]
         if r:
             side.append(ui.table("live-entries",["Callsign","Result"],[
-                ui.cells(x["callsign"],x["callsign"],("✓ +100" if x["correct"] else "—") if r["revealed"] else "Received") for x in r["entries"]]))
-        for key,title in (("game","CURRENT GAME"),("all_time","ALL TIME")):
+                ui.cells(x["callsign"],x["callsign"],("Voted" if r.get("voting") else "✓ +100" if x.get("correct") else "—") if r["revealed"] else "Received") for x in r["entries"]]))
+        for key,title in (("game","EVENT SCORE"),("all_time","ALL TIME")):
             side.extend([ui.label(title),ui.table("live-"+key,["Callsign","Points"],[
                 ui.cells(x["callsign"],x["callsign"],str(x["points"])) for x in data[key]])])
-        return {"title":"Live Games · Trivia","toolbar":tools,"side":side,
+        return {"title":"Arcade Live","toolbar":tools,"side":side,
                 "status":"Host receives only · players submit over RF · no RF acknowledgment",
                 "canvas":ui.canvas(background=ARCADE["bg"])}
 
@@ -825,19 +826,36 @@ class NativeArcadeTabs:
         e=self._engine()
         if not e:return
         def start(values):
-            if values is not None:self._perform(lambda:e.live_games.start(int(values["minutes"])))
+            if values is not None:
+                self._perform(lambda:e.live_games.start(int(values["minutes"]),mode=values["mode"],game=values["game"],
+                    duration_minutes=int(values["duration"]) if values["duration"].strip() else None,
+                    bands=[x.strip() for x in values["bands"].split(",") if x.strip()]))
         def submit(values):
             if values is not None:self._perform(lambda:e.submit_live_answer(values["code"],values["answer"]))
         if control=="live-start":
-            self.plugin.ask("Host amateur radio trivia",fields=[ui.text_field("minutes",label="Minutes per question",value="60",max=4)],
+            from .live_games import GAMES
+            self.plugin.ask("Host Arcade Live",fields=[
+                ui.choice_field("mode",[ui.option("fixed","Scheduled game"),ui.option("party","Automated party"),ui.option("manual","Net controller")],label="Mode",value="fixed"),
+                ui.choice_field("game",[ui.option(k,v[0]) for k,v in GAMES.items()],label="First game",value="trivia"),
+                ui.text_field("minutes",label="Minutes per round",value="60",max=4),
+                ui.text_field("duration",label="Event minutes (blank = ongoing)",value="",max=5),
+                ui.text_field("bands",label="Available bands (comma separated, optional)",value="",max=60)],
                 text="Choose a window spanning several receiver visits. Host game never transmits. Disable station TX for a receive-only stream.",
                 ok="Start hosting",cancel="Cancel",tab="arcade:live",on_answer=start)
         elif control=="live-submit":
-            self.plugin.ask("Submit a live trivia answer",fields=[ui.text_field("code",label="Round code",max=8),
+            self.plugin.ask("Submit a live answer or vote",fields=[ui.text_field("code",label="Round code",max=8),
                 ui.choice_field("answer",[ui.option(x,x) for x in "ABCD"],label="Answer",value="A")],
                 text="Tune to the current stream receiver frequency. One public RF submission; check the stream for your callsign.",
                 ok="Transmit answer",cancel="Cancel",tab="arcade:live",on_answer=submit)
         elif control=="live-reveal":self._perform(e.live_games.reveal)
+        elif control=="live-next":
+            from .live_games import GAMES
+            def advance(values):
+                if values is not None:self._perform(lambda:e.live_games.next_round(values["game"],values.get("band") or None))
+            fields=[ui.choice_field("game",[ui.option(k,v[0]) for k,v in GAMES.items()],label="Next game",value="trivia")]
+            bands=e.live_games.snapshot().get("bands",[])
+            if bands:fields.append(ui.choice_field("band",[ui.option(b,b) for b in bands],label="Band",value=e.live_games.snapshot()["band"]))
+            self.plugin.ask("Next round",fields=fields,ok="Open round",cancel="Cancel",tab="arcade:live",on_answer=advance)
         elif control=="live-end":self._perform(e.live_games.end)
         elif control=="live-refresh":self.changed()
 
@@ -848,7 +866,7 @@ class NativeArcadeTabs:
         r=data["round"]
         w=canvas.width
         canvas.font(24,bold=True);canvas.text_colour(ARCADE["mint"]);canvas.text(24,16,"RADIO ARCADE LIVE")
-        canvas.font(13);canvas.text_colour(ARCADE["muted"]);canvas.text(24,52,"AMATEUR RADIO TRIVIA · HOST RECEIVES ONLY")
+        canvas.font(13);canvas.text_colour(ARCADE["muted"]);canvas.text(24,52,((r["title"] if r else "HOST RECEIVES ONLY")+" · "+str(data.get("mode") or "ready")+((" · "+data["band"]) if data.get("band") else "")).upper())
         if not r:
             canvas.font(17);canvas.text_colour(ARCADE["text"]);canvas.text(24,105,"Host a game or submit an answer to a live stream.")
             return
@@ -860,7 +878,8 @@ class NativeArcadeTabs:
             canvas.text(24,y,line);y+=29
         y+=12
         for i,choice in enumerate(r["choices"]):
-            correct=r["revealed"] and i==r["correct"]
+            correct=r["revealed"] and i in r.get("winners",[])
+            if r["revealed"]:choice += "  ·  "+str(r["counts"][i])+(" votes" if r["voting"] else " answers")
             lines=textwrap.wrap(choice,width=max(12,(w-100)//9)) or [""]
             height=max(42,len(lines)*22+14)
             canvas.pen(ARCADE["mint"] if correct else ARCADE["line"],1)
@@ -872,7 +891,7 @@ class NativeArcadeTabs:
             for j,line in enumerate(lines):canvas.text(88,y+8+j*22,line)
             y+=height+8
         canvas.font(14);canvas.text_colour(ARCADE["muted"])
-        canvas.text(24,y+10,str(len(r["entries"]))+" stations submitted · "+("100 points per correct answer" if r["revealed"] else "Answers hidden until reveal"))
+        canvas.text(24,y+10,str(len(r["entries"]))+" stations submitted · "+(("Vote decided" if r["voting"] else "100 points per winning answer") if r["revealed"] else "Choices hidden until reveal"))
         if not r["revealed"]:
             import datetime
             canvas.text(24,y+35,"Closes "+datetime.datetime.fromtimestamp(r["deadline"],datetime.timezone.utc).strftime("%H:%M UTC")+" · receiver rotation continues")

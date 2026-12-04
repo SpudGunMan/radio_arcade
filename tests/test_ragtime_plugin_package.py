@@ -24,7 +24,7 @@ from radio_arcade.ragtime_integration import RagtimeArcade
 with tempfile.TemporaryDirectory() as root:
     assert hasattr(Plugin, 'on_notice_opened')
     assert hasattr(FakeRagtime, 'open_notice')
-    # The packaged copy must be 1.8.0+, not merely a compatible host.
+    # The packaged copy must be 1.9.0+, not merely a compatible host.
     from ragtime_plugin import __version__ as sdk_version, globus
     assert tuple(map(int,sdk_version.split('.')[:2])) >= (1,8), sdk_version
     assert hasattr(Plugin, 'globus_layer') and hasattr(FakeRagtime, 'globus_click')
@@ -64,7 +64,7 @@ class PluginSourceAndZipTests(unittest.TestCase):
         self.assertIn(b"MIT License", (PLUGIN / "LICENSE-RAGTIME-SDK").read_bytes())
         self.assertTrue((PLUGIN / "ragtime_plugin" / "__init__.py").is_file())
         self.assertTrue((PLUGIN / "ragtime_plugin" / "globus.py").is_file())
-        self.assertIn('"1.8.0"', (PLUGIN / "ragtime_plugin" / "__init__.py").read_text())
+        self.assertIn('"1.9.0"', (PLUGIN / "ragtime_plugin" / "__init__.py").read_text())
         self.smoke(PLUGIN)
 
     def test_source_install_cli_and_reinstallation(self):
@@ -107,7 +107,7 @@ class PluginSourceAndZipTests(unittest.TestCase):
                 self.assertEqual(manifest["version"], "0.3.3")
                 self.assertIn("tabs", manifest["uses"])
                 self.assertIn("globus", manifest["uses"])
-                self.assertIn(b'__version__ = "1.8.0"', zf.read("radio-arcade/ragtime_plugin/__init__.py"))
+                self.assertIn(b'__version__ = "1.9.0"', zf.read("radio-arcade/ragtime_plugin/__init__.py"))
                 self.assertEqual(len(manifest["commit"]), 40)
                 for member in ("radio-arcade/LICENSE", "radio-arcade/LICENSE-RAGTIME-SDK",
                                "radio-arcade/main.py",
