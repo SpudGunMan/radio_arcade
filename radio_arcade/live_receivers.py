@@ -40,6 +40,12 @@ def read_status(path, now=None):
     for key in ('receiver','receiver_id','visit','next_receiver','next_country','country'):
         value=info.get(key)
         if isinstance(value,str): data[key]=value[:100]
+    # Coordinates come ONLY from the local director's trusted status JSON.
+    # Never copy arbitrary RF packet content into this provenance object.
+    from .live_dx import valid_position
+    location=valid_position(info.get('lat'),info.get('lon'))
+    if location is not None:
+        data['lat'],data['lon']=location
     for key in ('jump_at','started_at'):
         try:
             value=float(info[key])
@@ -66,7 +72,8 @@ def receiver_context(path, now=None):
             or not data.get('visit') or 'started_at' not in data
             or data.get('jump_at',0)<=now or data['started_at']>now+3):
         return {}
-    return {'id':data['receiver_id'],'band':data.get('band')}
+    return {'id':data['receiver_id'],'band':data.get('band'),
+            **({'lat':data['lat'],'lon':data['lon']} if 'lat' in data and 'lon' in data else {})}
 
 
 def next_switch(data, now=None):

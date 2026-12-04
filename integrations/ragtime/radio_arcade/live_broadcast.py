@@ -37,7 +37,7 @@ def presentation_model(data,receiver=None,now=None):
     leaders=(ballot or {}).get('leaders',[])
     if r.get('revealed'):leaders=r.get('winners',[])
     return dict(phase=data.get('phase') or 'ready', label=label, timer=remaining,
-        code=r.get('code'), geo=r.get('geo'), title=r.get('title') or 'The party is getting started',
+        code=r.get('code'), geo=r.get('geo'), dx=r.get('dx'), title=r.get('title') or 'The party is getting started',
         prompt=r.get('question') or 'Waiting for the next game', choices=r.get('choices',[]),
         voting=voting, revealed=r.get('revealed',False), counts=counts,
         leaders=leaders, total=sum(counts),
@@ -276,7 +276,7 @@ class BroadcastCanvas(QWidget):
         self.text(p,149,46,'RADIO ARCADE',36,INK,True)
         self.pill(p,585,58,'LIVE',accent=BG,fill=MINT,w=90,size=17)
         self.text(p,149,93,'THE ON-AIR GAME SHOW',16,MUTED,True)
-        self.text(p,1065,50,d['title'].upper(),20,MUTED,True,max_width=550)
+        self.fitted_text(p,1065,50,d['title'].upper(),545,size=20,min_size=14,color=MUTED)
         from .live_presets import PRESETS
         pace=d.get('pace')
         pace_label=PRESETS[pace].label.upper() if pace in PRESETS else 'CUSTOM TIMING'
@@ -311,7 +311,9 @@ class BroadcastCanvas(QWidget):
         self.pill(p,1166,246,str(signals)+' RX',accent=MINT,fill='#1A4B43',w=92,size=15)
         p.setPen(QPen(QColor('#3B647B'),1))
         p.drawLine(795,339,1253,339)
-        tag='VOTE  /  '+('NEXT GAME' if code.startswith('3') else 'NEXT BAND') if is_vote else 'PLAY  /  '+d['title'].upper()
+        tag=('DX CHECK-IN  /  LONGEST RECEPTION' if d.get('dx') else
+             'VOTE  /  '+('NEXT GAME' if code.startswith('3') else 'NEXT BAND') if is_vote
+             else 'PLAY  /  '+d['title'].upper())
         self.fitted_text(p,797,346,tag,455,size=18,min_size=14,color=MINT)
         self.fitted_text(p,797,377,'RADIO ARCADE  ›  LIVE GAMES  ›  A–D',448,
                          size=17,min_size=13,color=MUTED)
@@ -369,7 +371,30 @@ class BroadcastCanvas(QWidget):
                      max_lines=3,color=INK,bold=True)
         p.setPen(QPen(QColor('#305266'),1));p.drawLine(77,595,1253,595)
         options=d['choices'][:4]
-        if d.get('geo'):
+        if d.get('dx'):
+            dx=d['dx']
+            leaders=dx.get('leaders',[])
+            if leaders:
+                top=leaders[0]
+                self.glass(p,78,608,514,225,accent=GOLD,glow=True,r=18,fill='#25394B')
+                self.text(p,106,628,'LONGEST SDR-OBSERVED PATH',17,GOLD,True)
+                self.fitted_text(p,106,662,f"{top['km']:,.0f} KM",465,size=57,min_size=34,color=INK)
+                self.text(p,107,729,top['callsign'],26,MINT,True,max_width=440)
+                self.wrapped(p,107,771,'Heard via '+top['receiver'],454,49,
+                             size=16,min_size=12,max_lines=2,color=MUTED,bold=False)
+                self.text(p,617,621,'DX LEADERBOARD',19,MINT,True)
+                for i,entry in enumerate(leaders[:4]):
+                    y=654+i*46
+                    self.box(p,607,y,635,42,'#193D49' if i==0 else '#162E43',None,10)
+                    self.text(p,627,y+7,str(i+1)+'.  '+entry['callsign'],17,GOLD if i==0 else INK,True,max_width=360)
+                    self.text(p,1223,y+7,f"{entry['km']:,.0f} km",18,MINT,True,align='right')
+            else:
+                self.text(p,103,650,'WAITING FOR THE FIRST DX CHECK-IN',26,GOLD,True)
+                self.wrapped(p,104,704,'Enter the 6xxx code in Radio Arcade Live. Opt in to transmit an approximate four-character Maidenhead grid.',
+                             1070,105,size=22,min_size=16,max_lines=3,color=INK,bold=False)
+            self.text(p,85,848,f"{dx['checked_in']} CHECKED IN  /  {dx['located']} WITH SDR COORDINATES  /  GRIDS SELF-REPORTED",
+                      14,MUTED,True,max_width=1139)
+        elif d.get('geo'):
             geo=d['geo']
             paint_geo_map(p,QRectF(79,607,1170,242),geo['markers'],
                           reveal=geo.get('answer') if d['revealed'] else None)
@@ -467,6 +492,7 @@ class DemoSource:
         self.live.start(1,mode='party',game=game,bands=['40m','20m','2m'],vote_minutes=1,reveal_seconds=9)
         self.sent=set()
         self.receivers=['North Pacific SDR','Cascade Mountains SDR','Atlantic Coast SDR']
+        self.positions=[(45.55,-122.6),(52.5,13.4),(39.1,-76.6)]
         self.step=0
     def snapshot(self):
         from .live_games import submission
@@ -478,9 +504,17 @@ class DemoSource:
             for i in range(target):
                 key=(r['code'],i)
                 if key not in self.sent:
-                    answer='ABCD'[(i+int(r['code'][-1],16))%len(r['choices'])]
-                    packet=submission(['AG7SU','K7ABC','N0AAA','W7XYZ','VE7ABC','K6AAA'][i],r['code'],answer)
-                    self.live.receive(packet,receiver=f'kiwi-{i%3}',band=['40m','20m','2m'][i%3])
+                    source=['AG7SU','K7ABC','N0AAA','W7XYZ','VE7ABC','K6AAA'][i]
+                    if r['game_key']=='dx_checkin':
+                        from .live_dx import checkin_packet
+                        grid=['CN85','EM10','FN31','IO91','DO30','PM95'][i]
+                        packet=checkin_packet(source,r['code'],grid)
+                    else:
+                        answer='ABCD'[(i+int(r['code'][-1],16))%len(r['choices'])]
+                        packet=submission(source,r['code'],answer)
+                    loc=self.positions[i%3]
+                    self.live.receive(packet,receiver=f'kiwi-{i%3}',band=['40m','20m','2m'][i%3],
+                                      receiver_lat=loc[0],receiver_lon=loc[1])
                     self.sent.add(key)
         return self.live.snapshot()
     def receiver(self):
@@ -488,7 +522,8 @@ class DemoSource:
         i=int(elapsed//30)%3
         return {'state':'kiwi_requested','receiver':self.receivers[i],
                 'band':['40m','20m','2m'][i], 'jump_at':time.time()+30-elapsed%30,
-                'next_receiver':self.receivers[(i+1)%3]}
+                'next_receiver':self.receivers[(i+1)%3],
+                'lat':self.positions[i][0],'lon':self.positions[i][1]}
 
 
 def show_broadcast(parent):
@@ -511,7 +546,7 @@ def main(argv=None):
     p.add_argument('--db',type=Path,help='Local Arcade Live SQLite database, no radio required')
     p.add_argument('--status-file',default='/run/radio/tuning-status.json')
     p.add_argument('--demo',action='store_true',help='Synthetic players and receivers; never sends RF')
-    p.add_argument('--demo-game',choices=('trivia','minority','geography'),default='trivia',
+    p.add_argument('--demo-game',choices=('trivia','minority','geography','dx_checkin'),default='trivia',
                    help='First simulated minigame (requires --demo)')
     p.add_argument('--windowed',action='store_true')
     args=p.parse_args(argv)

@@ -10,6 +10,7 @@ import time
 from .wire import Kind, Packet
 from .live_round_codes import new_typed_code, next_candidate, NONCE_SIZE
 from .live_geography import clue_for, map_points, mode_for_code, markers_for_code
+from .live_dx import decode_grid, distance_km, dx_points, valid_position
 from .live_presets import resolve_timing
 
 TRIVIA = 20
@@ -81,6 +82,7 @@ GAMES = {
     "trivia": ("Amateur Radio Trivia", trivia_round, trivia_winners),
     "minority": ("Minority Rules", minority_round, minority_winners),
     "geography": ("Globus Geography", None, trivia_winners),
+    "dx_checkin": ("DX Challenge · Longest Check-In", None, lambda _c,_n: []),
 }
 MODES = ("fixed", "party", "manual")
 
@@ -104,6 +106,15 @@ class LiveGames:
                 CREATE TABLE IF NOT EXISTS live_achievements(
                     id INTEGER PRIMARY KEY, event TEXT, code INTEGER, callsign TEXT,
                     title TEXT, detail TEXT, created REAL);
+            """)
+            self.db.executescript("""
+                CREATE TABLE IF NOT EXISTS live_dx_checkins(
+                    code INTEGER, callsign TEXT, grid TEXT NOT NULL, received REAL,
+                    PRIMARY KEY(code,callsign));
+                CREATE TABLE IF NOT EXISTS live_dx_receptions(
+                    code INTEGER, callsign TEXT, receiver TEXT, band TEXT, grid TEXT,
+                    receiver_lat REAL, receiver_lon REAL, distance_km REAL, received REAL,
+                    PRIMARY KEY(code,callsign,receiver,band));
             """)
             self._migrate("live_events", {
                 "mode": "TEXT NOT NULL DEFAULT 'fixed'",
@@ -141,7 +152,12 @@ class LiveGames:
 
     def _new_round(self, event, game_key, options=None):
         eid = event["id"]
-        if game_key == "geography":
+        if game_key == "dx_checkin":
+            index,prompt,choices,correct=-1,(
+                'Longest Check-In: opt into sharing your approximate four-character '
+                'Maidenhead grid to compete for the longest SDR reception'),[], -1
+            minutes=event['minutes']
+        elif game_key == "geography":
             # Code first: its nibble/nonce reconstructs the four map markers
             # in a receive-only standalone or Ragtime client without RF.
             index, prompt, choices, correct = -1, "", [], -1
@@ -234,7 +250,10 @@ class LiveGames:
                 return False
             counts = self._counts(r)
             key = r["game_key"]
-            if key in GAMES:
+            if key == 'dx_checkin':
+                leaders=self._dx_leaders(r['code'])
+                winners=[row['callsign'] for row in leaders[:1]]
+            elif key in GAMES:
                 winners = GAMES[key][2](r["correct"],counts)
             else:
                 options = json.loads(r["options"])
@@ -299,12 +318,20 @@ class LiveGames:
                 self._new_round(e,e["game_key"])
             return True
 
-    def receive(self,p, *, receiver=None, band=None):
+    def receive(self,p, *, receiver=None, band=None, receiver_lat=None, receiver_lon=None):
         if (p.kind!=Kind.LIVE_SUBMISSION or p.game!=TRIVIA or p.destination!="*" or p.sequence or p.revision or p.flags
-                or len(p.payload)!=1 or p.payload[0]>3 or not re.fullmatch(r"[A-Z0-9/-]{1,15}",p.source)):
+                or not re.fullmatch(r"[A-Z0-9/-]{1,15}",p.source)):
             return False
         with self.lock,self.db:
             e,r=self._active()
+            if not e or not r or e['ended'] is not None or r['revealed'] is not None or r['code']!=p.session or self.clock()>=r['deadline']:
+                return False
+            if r['game_key']=='dx_checkin':
+                try:grid=decode_grid(p.payload)
+                except ValueError:return False
+                return self._receive_dx(e,r,p.source,grid,receiver,band,receiver_lat,receiver_lon)
+            if len(p.payload)!=1 or p.payload[0]>3:
+                return False
             if (not e or e["ended"] is not None or not r or r["code"]!=p.session or r["revealed"] is not None
                     or self.clock()>=r["deadline"] or p.payload[0]>=len(json.loads(r["choices"]))):
                 return False
@@ -337,6 +364,60 @@ class LiveGames:
                 self._achievement(e,r,p.source,f"SDR #{len(round_receivers)+1} this round",receiver,now)
             return True
 
+    def _receive_dx(self,e,r,callsign,grid,receiver,band,lat,lon):
+        now=self.clock()
+        prior=self.db.execute('SELECT grid FROM live_dx_checkins WHERE code=? AND callsign=?',
+                              (r['code'],callsign)).fetchone()
+        if prior is not None and prior['grid']!=grid:
+            return False  # Cannot switch claimed location mid-round.
+        fresh=self.db.execute('INSERT OR IGNORE INTO live_dx_checkins VALUES(?,?,?,?)',
+                              (r['code'],callsign,grid,now)).rowcount==1
+        if fresh:self._achievement(e,r,callsign,'Check-in heard','Approximate grid self-reported',now)
+        position=valid_position(lat,lon)
+        receiver=str(receiver or '').strip()[:100]
+        band=str(band or '').strip()[:30]
+        # Only receiver-side coordinates can create a DX record.
+        if not receiver or position is None:
+            return fresh
+        km=distance_km(grid,*position)
+        prior=self.db.execute('SELECT receiver,band,distance_km FROM live_dx_receptions WHERE code=? AND callsign=?',
+                              (r['code'],callsign)).fetchall()
+        best=max((row['distance_km'] for row in prior),default=-1)
+        all_time=self.db.execute('SELECT MAX(distance_km) AS best FROM live_dx_receptions WHERE callsign=?',
+                                 (callsign,)).fetchone()['best']
+        added=self.db.execute('INSERT OR IGNORE INTO live_dx_receptions VALUES(?,?,?,?,?,?,?,?,?)',
+                              (r['code'],callsign,receiver,band,grid,position[0],position[1],km,now)).rowcount==1
+        if added:
+            previous_receivers={row['receiver'] for row in prior}
+            if receiver not in previous_receivers:
+                self._achievement(e,r,callsign,'New SDR',receiver,now)
+                if previous_receivers:
+                    self._achievement(e,r,callsign,f'SDR #{len(previous_receivers)+1} this round',receiver,now)
+            if band and band not in {row['band'] for row in prior}:
+                self._achievement(e,r,callsign,'New band',band,now)
+            if km>(all_time if all_time is not None else -1):
+                self._achievement(e,r,callsign,'Personal DX record',f'{km:,.0f} km via {receiver}',now)
+            elif km>best:
+                self._achievement(e,r,callsign,'Round DX record',f'{km:,.0f} km via {receiver}',now)
+            return True
+        return fresh
+
+    def _dx_leaders(self,code):
+        rows=self.db.execute("""SELECT x.callsign,x.grid,x.receiver,x.band,
+                                 x.receiver_lat,x.receiver_lon,x.distance_km AS km
+                                 FROM live_dx_receptions x
+                                 WHERE x.code=? AND x.distance_km=(
+                                     SELECT MAX(y.distance_km) FROM live_dx_receptions y
+                                     WHERE y.code=x.code AND y.callsign=x.callsign)
+                                 ORDER BY km DESC,x.callsign,x.receiver""",(code,)).fetchall()
+        seen=set();results=[]
+        for item in rows:
+            if item['callsign'] in seen:continue
+            seen.add(item['callsign'])
+            row=dict(item);row['points']=dx_points(row['km'])
+            results.append(row)
+        return results
+
     def _achievement(self,e,r,call,title,detail,now):
         self.db.execute("INSERT INTO live_achievements(event,code,callsign,title,detail,created) VALUES(?,?,?,?,?,?)",
                         (e["id"],r["code"],call,title,detail,now))
@@ -353,6 +434,14 @@ class LiveGames:
         for row in self.db.execute(sql,args):
             if row["answer"] in self._winners(row):
                 totals[row["callsign"]] = totals.get(row["callsign"],0)+POINTS
+        dx_sql="SELECT code FROM live_rounds WHERE game_key='dx_checkin' AND revealed IS NOT NULL"
+        dx_params=[]
+        if event:
+            dx_sql+=' AND event=?';dx_params.append(event)
+        for row in self.db.execute(dx_sql,dx_params):
+            for entry in self._dx_leaders(row['code']):
+                call=entry['callsign']
+                totals[call]=totals.get(call,0)+entry['points']
         return [dict(callsign=c,points=n) for c,n in sorted(totals.items(),key=lambda x:(-x[1],x[0]))[:100]]
 
     def snapshot(self):
@@ -372,8 +461,12 @@ class LiveGames:
                 key = r["game_key"]
                 voting = key not in GAMES
                 winners = self._winners(r) if revealed else []
-                entries = [dict(callsign=x["callsign"],**({"correct":x["answer"] in winners} if revealed and not voting else {}))
-                           for x in self.db.execute("SELECT * FROM live_entries WHERE code=? ORDER BY received,callsign",(r["code"],))]
+                if key == 'dx_checkin':
+                    entries=[dict(callsign=x['callsign'],received=True)
+                             for x in self.db.execute('SELECT callsign FROM live_dx_checkins WHERE code=? ORDER BY received,callsign',(r['code'],))]
+                else:
+                    entries = [dict(callsign=x["callsign"],**({"correct":x["answer"] in winners} if revealed and not voting else {}))
+                               for x in self.db.execute("SELECT * FROM live_entries WHERE code=? ORDER BY received,callsign",(r["code"],))]
                 phase = "ended" if not result["active"] else "voting" if voting and not revealed else "accepting" if not revealed else "manual" if e["mode"]=="manual" else "reveal"
                 transition = None
                 if phase in ("voting","accepting"):
@@ -390,10 +483,14 @@ class LiveGames:
                 result["round"] = dict(code=(f'{r["code"]:04X}' if r["code"]<=0xFFFF else f'{r["code"]:08X}'),question=r["prompt"] or QUESTIONS[r["question"]][0],
                     choices=json.loads(r["choices"]),deadline=r["deadline"],revealed=revealed,entries=entries,
                     game_key=key,title=GAMES[key][0] if key in GAMES else "Intermission",voting=voting,
+                    **({'dx':dict(leaders=self._dx_leaders(r['code']),
+                                  checked_in=len(entries),
+                                  located=len(self._dx_leaders(r['code'])),
+                                  self_reported=True)} if key=='dx_checkin' else {}),
                     **({"geo":dict(mode=mode_for_code(f'{r["code"]:04X}'),
                                    markers=map_points(f'{r["code"]:04X}'),
                                    **({"answer":winners[0],"country":markers_for_code(f'{r["code"]:04X}')[winners[0]].answer} if revealed and len(winners)==1 else {}))} if key == 'geography' else {}),
-                    **({"winners":winners,"correct":winners[0] if len(winners)==1 else -1,"counts":self._counts(r)} if revealed else {}))
+                    **({"winners":winners,"correct":winners[0] if len(winners)==1 and key!='dx_checkin' else -1,"counts":self._counts(r)} if revealed else {}))
             return result
 
     def close(self):

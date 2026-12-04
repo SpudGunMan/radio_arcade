@@ -104,3 +104,57 @@ def test_geo_map_chooser_does_not_auto_transmit():
     dialog.reject()
     assert dialog.result()==dialog.DialogCode.Rejected
     dialog.close()
+
+
+def test_standalone_dx_checkin_requires_explicit_opt_in(monkeypatch):
+    from radio_arcade import live_dx_client
+    app=QApplication.instance() or QApplication([])
+    parent=QWidget();engine=StubEngine();parent.engine=engine
+    engine.checkins=[]
+    engine.submit_live_checkin=lambda code,grid:engine.checkins.append((code,grid))
+    show_live_games(parent);dialog=parent._live_dialog
+    monkeypatch.setattr(QInputDialog,'getText',lambda *a,**k:('6B7E',True))
+    called=[]
+    def pick(d,code,e):
+        called.append(code)
+        assert engine.checkins==[]
+        return 'CN85',False
+    monkeypatch.setattr(live_dx_client,'ask_dx_checkin',pick)
+    send=next(x for x in dialog.findChildren(QPushButton) if x.text()=='Submit answer / vote')
+    send.click()
+    assert called==['6B7E'] and engine.checkins==[('6B7E','CN85')]
+    monkeypatch.setattr(live_dx_client,'ask_dx_checkin',lambda *a:None)
+    send.click()
+    assert engine.checkins==[('6B7E','CN85')]
+    dialog.close();parent.close()
+
+
+def test_dx_client_grid_input_and_explicit_remember(tmp_path,monkeypatch):
+    from types import SimpleNamespace
+    from PySide6.QtWidgets import QMessageBox
+    from radio_arcade.live_dx_client import DXCheckinDialog
+    from radio_arcade.live_dx_profile import remembered_grid,save_grid,clear_grid
+    app=QApplication.instance() or QApplication([])
+    e=SimpleNamespace(callsign='AG7SU',store=SimpleNamespace(path=tmp_path/'arcade.db'))
+    assert remembered_grid(e)==''
+    dialog=DXCheckinDialog('6ABC',e)
+    assert not dialog.checkbox.isChecked()
+    assert dialog.grid is None
+    warns=[]
+    monkeypatch.setattr(QMessageBox,'warning',lambda *a:warns.append(a))
+    dialog.field.setText('INVALID')  # Qt truncates to 4 characters.
+    dialog.accept()
+    assert warns and dialog.grid is None
+    dialog.field.setText('cn85')
+    dialog.checkbox.setChecked(True)
+    dialog.accept()
+    assert dialog.grid=='CN85' and dialog.remember
+    assert remembered_grid(e)==''  # Not stored by dialog itself.
+    save_grid(e,dialog.grid)
+    assert remembered_grid(e)=='CN85'
+    other=DXCheckinDialog('6ABC',e)
+    assert other.field.text()=='CN85'
+    assert not other.checkbox.isChecked()
+    other.reject()
+    clear_grid(e)
+    assert remembered_grid(e)==''

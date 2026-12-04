@@ -66,7 +66,7 @@ def test_party_votes_can_select_geography_then_change_band(tmp_path):
     host.start(1,mode='party',bands=['20m','40m'],vote_minutes=1,reveal_seconds=1)
     host.reveal();clock.advance(1);assert host.tick()
     vote=host.snapshot()['round'];assert vote['game_key']=='game_vote'
-    assert vote['choices']==['Amateur Radio Trivia','Minority Rules','Globus Geography']
+    assert vote['choices']==['Amateur Radio Trivia','Minority Rules','Globus Geography','DX Challenge · Longest Check-In']
     assert host.receive(submission('K7ABC',vote['code'],'C'))
     clock.advance(60);host.tick();clock.advance(1);host.tick()
     band_vote=host.snapshot()['round'];assert band_vote['game_key']=='band_vote'

@@ -102,6 +102,35 @@ class NativeTabTests(unittest.TestCase):
         self.pb.stop()
         pump(self.a, self.b)
 
+    def test_dx_checkin_prompts_grid_and_never_transmits_until_confirmation(self):
+        from radio_arcade.live_dx import decode_grid
+        from radio_arcade.wire import decode,Kind
+        self.ab.tabs.show_live_games()
+        pump(self.a,self.b)
+        before=len(self.b.sent)
+        self.ab.tabs._live_control('live-submit')
+        pump(self.a,self.b)
+        self.b.answer_ask({'code':'6ABC'})
+        pump(self.a,self.b)
+        self.assertIn('DX Challenge',str(self.b.asks[0]))
+        self.assertEqual(len(self.b.sent),before)
+        self.b.cancel_ask()
+        pump(self.a,self.b)
+        self.assertEqual(len(self.b.sent),before)
+        self.ab.tabs._live_control('live-submit')
+        pump(self.a,self.b)
+        self.b.answer_ask({'code':'6ABC'})
+        pump(self.a,self.b)
+        self.b.answer_ask({'grid':'CN85','remember':'no'})
+        pump(self.a,self.b)
+        # Fake Ragtime wraps Radio Arcade in its own framing, so verify
+        # the single outgoing Data2G frame and its compact grid suffix.
+        from radio_arcade.live_dx import encode_grid
+        transmissions=self.b.sent[before:]
+        self.assertEqual(len(transmissions),1)
+        self.assertEqual(transmissions[0].data[-2:],encode_grid('CN85'))
+        self.assertIn(bytes.fromhex('6ABC'),transmissions[0].data)
+
     def test_live_host_preset_selector_and_custom_overrides_without_rf(self):
         self.aa.tabs.show_live_games()
         pump(self.a,self.b)

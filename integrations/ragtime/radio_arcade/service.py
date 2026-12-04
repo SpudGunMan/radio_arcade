@@ -782,6 +782,15 @@ class ArcadeService:
             self._emit("transmission_complete", **details)
             return True
 
+    def submit_live_checkin(self, code, grid):
+        """Explicit opt-in check-in, no ACK; 2 payload bytes instead of 1."""
+        from .live_dx import checkin_packet
+        if not self.tx_enabled or self.observer_mode:
+            raise ValueError('Enable TX in a player client to check in')
+        if self.live_games.snapshot()['active']:
+            raise ValueError('Live game host does not transmit check-ins')
+        self._transmit(encode(checkin_packet(self.callsign,code.strip().upper(),grid)))
+
     def submit_live_answer(self, code, answer):
         from .live_games import submission
         if not self.tx_enabled or self.observer_mode:
@@ -1747,7 +1756,9 @@ class ArcadeService:
                     from .live_receivers import receiver_context
                     status_path = os.environ.get("RADIO_ARCADE_RECEIVER_STATUS_FILE")
                     provenance = receiver_context(status_path) if status_path else {}
-                if self.live_games.receive(packet,receiver=provenance.get("id"),band=provenance.get("band")):
+                if self.live_games.receive(packet,receiver=provenance.get('id'),
+                        band=provenance.get('band'),receiver_lat=provenance.get('lat'),
+                        receiver_lon=provenance.get('lon')):
                     self._emit("live_games_updated")
                 return  # Never enter the normal game ACK / invite path.
             if self._score_witness is not None:

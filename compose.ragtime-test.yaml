@@ -94,6 +94,25 @@ services:
     volumes:
       - .:/workspace:ro
 
+  # Separate synthetic DX podium preview. Runs without any SDR, radio, or
+  # stream credentials and does not replace the Geography preview at :6093.
+  dx-preview:
+    profiles: ["dx-preview"]
+    image: ragtime-pixelqso-ux:local
+    init: true
+    shm_size: 256m
+    ports:
+      - "${RAGTIME_TEST_BIND:-10.168.1.109}:${ARCADE_DX_PREVIEW_PORT:-6094}:6080"
+    environment:
+      APP_DIR: /workspace
+      APP_COMMAND: /opt/app-venv/bin/python -m radio_arcade.live_broadcast --demo --demo-game dx_checkin
+      PYTHONPATH: /workspace
+      SCREEN_WIDTH: "1600"
+      SCREEN_HEIGHT: "900"
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - .:/workspace:ro
+
 volumes:
   ragtime-build:
   ragtime-data:

@@ -901,6 +901,29 @@ class NativeArcadeTabs:
                 self._error(exc)
                 return
             hint=code_hint(code)
+            if hint and hint['game_key']=='dx_checkin':
+                from .live_dx_profile import remembered_grid,save_grid
+                from .live_dx import normalize_grid
+                def send_checkin(details):
+                    if details is None:return
+                    try:
+                        grid=normalize_grid(details['grid'])
+                        remember=details.get('remember')=='yes'
+                    except (ValueError,KeyError) as exc:
+                        self._error(exc);return
+                    def send():
+                        if remember:save_grid(e,grid)
+                        e.submit_live_checkin(code,grid)
+                    self._perform(send)
+                self.plugin.ask('DX Challenge · '+code,fields=[
+                    ui.text_field('grid',label='Your approximate Maidenhead grid (4 characters)',
+                                  value=remembered_grid(e),max=4),
+                    ui.choice_field('remember',[
+                        ui.option('no','Do not remember'),ui.option('yes','Remember on this device')],
+                        label='Save grid locally?',value='no')],
+                    text='Opt in to share your approximate 4-character grid (2 RF payload bytes). The host measures distance to the SDR that actually hears you. Self-reported positions are not verified. No TX until confirmation.',
+                    ok='Transmit check-in',cancel='Cancel',tab='arcade:live',on_answer=send_checkin)
+                return
             geo=getattr(self.bridge,'geo_challenge',None)
             if geo:
                 geo.stop_live_locations()

@@ -25,13 +25,13 @@ def test_countdowns_and_live_ballot_no_answer_leak(tmp_path):
     assert host.receive(p)
     assert not host.receive(p)
     data=host.snapshot()
-    assert data["ballot"]=={"counts":[0,1,0],"total":1,"leaders":[1]}
+    assert data["ballot"]=={"counts":[0,1,0,0],"total":1,"leaders":[1]}
     motion.update(data)
-    assert motion.pulse(1) and motion.values()==[0,0,0]
+    assert motion.pulse(1) and motion.values()==[0,0,0,0]
     clock.advance(.35)
     assert 0<motion.values()[1]<1
     clock.advance(1.5)
-    assert motion.values()==[0,1,0] and not motion.animating()
+    assert motion.values()==[0,1,0,0] and not motion.animating()
     assert "correct" not in data["round"]
     host.close()
 

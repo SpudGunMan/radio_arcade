@@ -33,8 +33,8 @@ def test_party_game_and_band_votes_persist_and_do_not_score(tmp_path):
     clock.advance(2)
     assert host.tick()
     assert host.snapshot()["round"]["game_key"] == "game_vote"
-    assert not answer(host,"K1ABC","D")
     assert answer(host,"K1ABC","A")
+    assert not answer(host,"K1ABC","D")
     clock.advance(60)
     assert host.tick()
     clock.advance(2)

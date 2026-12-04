@@ -65,6 +65,17 @@ def show_live_games(parent):
         hint=code_hint(code)
         title=hint["title"] if hint else "Legacy / unrecognized game"
         activity=hint["activity"] if hint else "answer"
+        if hint and hint['game_key']=='dx_checkin':
+            from .live_dx_client import ask_dx_checkin
+            from .live_dx_profile import save_grid
+            result=ask_dx_checkin(d,code,e)
+            if result:
+                grid,remember=result
+                def checkin():
+                    if remember:save_grid(e,grid)
+                    e.submit_live_checkin(code,grid)
+                action(checkin)
+            return
         if hint and hint["game_key"]=="geography":
             from .live_geo_client import show_live_geo_choices
             answer=show_live_geo_choices(d,code)

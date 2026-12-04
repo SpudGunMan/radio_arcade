@@ -252,3 +252,62 @@ atlas and a stable local shuffling algorithm. Updating country/prefix data or
 point ordering may change the answer markers reconstructed from old codes.
 Tests pin sample code-to-marker mappings; treat changes as a versioned protocol
 migration rather than silently deploying incompatible host and client data.
+
+## DX Challenge · Longest Check-In (6xxx)
+
+The `6xxx` Arcade Live code identifies **DX Challenge: Longest Check-In**.
+A player enters the code in **Live Games**, then explicitly opts in to share
+a four-character Maidenhead grid (e.g. `CN85`). This is a coarse cell center,
+not a GPS fix, FCC address or an inferred location. Both standalone Radio Arcade
+and the Ragtime native plugin present an explicit **Transmit Check-In** action,
+with optional local "remember my grid" control (default **off**). The app
+never sends an automatic check-in or guesses the player's grid.
+
+A grid has 32,400 possible four-character cells, so it fits in **two binary
+payload bytes**. This uses the existing Radio Arcade App 1 `LIVE_SUBMISSION`
+message and 4-hex game code; it costs **one additional payload byte over A–D**
+without a separate location-registration message. Ragtime/Data2G framing
+and retransmission/ACK behavior are unchanged; the host never replies over RF.
+Clients must support the `6xxx` extension; old clients do not automatically
+understand the two-byte grid payload.
+
+The receive-only host accepts a check-in once per **callsign/round/grid**, and
+an identically repeated check-in can add *distinct* SDR observations during
+receiver rotation. Grid changes during the round are rejected. Actual receiver
+identity, band and position must come from the **trusted receive-side
+context**, e.g. the local Kiwi director's
+`/run/radio/tuning-status.json` file with `kiwi_requested`, valid visit,
+future `jump_at`, and valid `lat`/`lon`. The host does not accept SDR position,
+receiver identity or distance from any RF packet. If no valid receiver
+coordinates were supplied, the check-in still appears as heard, but **earns
+no DX distance or points** until a subsequent confirmed receiver observation.
+
+The leaderboard reports each callsign's **longest receiver-observed distance**
+that round, computed with the great-circle distance from the *self-reported*
+four-character grid center to the trusted receiver position. A station's
+multiple SDR receptions are not summed. Once the round reveals, points are
+`min(200, round(best_distance_km / 100))`, alongside the other game scores,
+so an 8,400 km best reception is worth **84 points**. A new personal-best
+observation generates an on-screen achievement; regional/global presets
+provide a longer window to visit more SDRs. The Global Daily preset can keep
+a DX round open for a full 24 hours. Receiver locations are independently
+reported by the SDR director, but **a player's grid is unverified** and this
+is a fun, voluntary on-air distance competition, not tamper-proof proof of
+physical distance or transmitter location.
+
+A dedicated, no-RF DX demo is available independently of the other preview:
+
+```sh
+RAGTIME_TEST_SOURCE=/storage5/dev/ragtime-arcade-test-20261204 \
+  docker compose -f compose.ragtime-test.yaml --profile dx-preview up -d dx-preview
+# http://10.168.1.109:6094/vnc.html
+```
+
+It uses synthetic call signs, grids and receivers, and never tunes/transmits.
+The existing geography preview and two-station Ragtime test are left intact.
+
+**Achievements:** the host awards informational New SDR / New band notices,
+SDR #2 (and later) this round on distinct receiver observations, and a
+**Personal DX record** on surpassing the callsign's observed record across
+stored historical DX rounds. These events do not grant extra distance points:
+only the single best reception in the current round determines score.
