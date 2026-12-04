@@ -1,0 +1,17 @@
+# Radio Arcade Live / Ragtime stream — North America East + West
+# Receive-only KiwiSDR rotation; no station transmits RF through this profile.
+# Stream output credentials are supplied separately through the untracked .env.
+stream_provider: twitch
+receiver: kiwi
+rotate: round-robin
+region:
+  - north-america-east
+  - north-america-west
+continuous: true
+dwell_minutes: 20
+rx_freq_khz: 7110
+mode: usb
+bandwidth_hz: 3000
+rollover_hours: 24
+offline_seconds: 120
+stream_gain_db: 8
