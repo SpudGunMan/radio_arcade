@@ -1,7 +1,7 @@
 # Arcade Live: tournament infrastructure
 
 The receive-side engine is shared by the standalone desktop and Ragtime plugin.
-A player needs only the displayed eight-digit round code and an A–D choice.
+A player needs only the displayed four-hex game code and an A–D choice.
 All submissions use the existing one-way live packet; there are no new framing
 formats, acknowledgments, or host game transmissions. A host dedicated to
 receive-only operation should disable station TX.
@@ -116,7 +116,7 @@ strictly **receive-only** station.
 
 `radio_arcade.live_cues.public_cue(snapshot)` now produces a versioned,
 public-safe `radio-arcade.live-cue.v1` object with the current `client_tab`,
-activity, game, options, 8-character round code, deadline and optional
+activity, game, options, 4-character typed game code, deadline and optional
 winner information **only after reveal**. It deliberately omits private
 submissions and unrevealed results. This is a local, pure function, not an
 operational Internet endpoint or on-air announcement.
@@ -142,3 +142,30 @@ keeping the same answer envelope for multiple-choice rounds. Start with the
 generic Live Games tab so people on standalone and Ragtime plugin can answer
 without a new UI for every game. Public cues are advisory; the host validates
 the live round code and the actual application submission independently.
+
+## Four-hex game codes (typed, backwards-compatible)
+
+The first hex digit routes the player to a known game type locally, without
+asking the receive-only host: `1xxx` = Trivia, `2xxx` = Minority Rules,
+`3xxx` = vote for next game, and `4xxx` = vote for next band. The remaining
+three hex digits identify the **specific** round. No game or band is predicted
+in advance: only after a ballot is tallied does the host create a code for the
+selected next game. A code does **not** contain the winning band or frequency;
+players continue tuning according to the stream/net controller.
+
+Player UX: **Live Games → enter 4-hex code → game-specific A–D prompt → submit.**
+The game code also appears on the stream next to the deadline. No RF is
+transmitted merely by entering a code; confirming an answer/vote is an
+explicit action. The existing Data2G/Ragtime envelope is unchanged, including
+the 64-bit session field carrying the 16-bit code. Older eight-hex codes
+remain valid for submission and for existing persisted rounds; they cannot
+reliably determine a game type without additional context.
+
+The 4-hex namespace has **4096 non-reused identifiers per game type**. Codes
+are checked against the persistent database even across restarts and events,
+so historical/replayed packets cannot be mistaken for a future round. If a
+type exhausts its reserved space, the host explicitly refuses to reuse a code
+rather than silently accepting stale submissions. Continuous 24/7 hosting
+will eventually require a versioned rollover/longer-code extension; plan this
+before the namespace becomes crowded. The first hex digit has 15 available
+nonzero type values, four assigned today.

@@ -5,6 +5,7 @@ companion, a stream overlay, or an authorized net controller can distribute
 the same public fields without requiring the receive-only game host to TX.
 """
 from __future__ import annotations
+from .live_round_codes import code_hint
 
 SCHEMA = 'radio-arcade.live-cue.v1'
 CLIENT_TAB = 'arcade:live'
@@ -22,12 +23,15 @@ def public_cue(snapshot):
         return {'schema':SCHEMA,'active':False,'client_tab':CLIENT_TAB}
     options=[str(x)[:250] for x in round_data.get('choices',[])[:4]]
     game_key=str(round_data.get('game_key') or '')[:32]
+    # A typed code can select the local interface without the cue feed.
+    hint=code_hint(round_data.get('code'))
     client_tab=TAB_ROUTES.get(game_key,CLIENT_TAB)
     voting=bool(round_data.get('voting'))
     revealed=bool(round_data.get('revealed'))
     cue={'schema':SCHEMA, 'active':True,'client_tab':client_tab,
          'activity':'vote' if voting else 'answer',
          'game':game_key,
+         'code_game_hint':hint['game_key'] if hint else None,
          'title':str(round_data.get('title') or '')[:100],
          'prompt':str(round_data.get('question') or '')[:300],
          'round_code':str(round_data.get('code') or ''),
@@ -35,7 +39,7 @@ def public_cue(snapshot):
          'band':snapshot.get('band'),
          'options':options, 'choice_keys':'ABCD'[:len(options)],
          'state':'revealed' if revealed else 'open',
-         'instruction':'Open Radio Arcade → Live Games, enter round code, choose A–D',
+         'instruction':'Open Radio Arcade → Live Games, enter the four-hex game code, choose A–D',
          'client_action':'open_tab'}
     if revealed and 'winners' in round_data:
         cue['winning_choices']=[int(i) for i in round_data['winners']]

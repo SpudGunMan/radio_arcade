@@ -102,6 +102,23 @@ class NativeTabTests(unittest.TestCase):
         self.pb.stop()
         pump(self.a, self.b)
 
+    def test_typed_four_digit_game_code_opens_vote_prompt_without_tx(self):
+        self.ab.tabs.show_live_games()
+        pump(self.a,self.b)
+        before=(len(self.a.sent),len(self.b.sent))
+        self.ab.tabs._live_control("live-submit")
+        pump(self.a,self.b)
+        self.assertEqual(len(self.b.asks),1)
+        self.assertIn("identify live game",str(self.b.asks[0]).lower())
+        self.b.answer_ask({"code":"3ABC"})
+        pump(self.a,self.b)
+        self.assertEqual(len(self.b.asks),1)
+        self.assertIn("Vote: Next Game",str(self.b.asks[0]))
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+        self.b.cancel_ask()
+        pump(self.a,self.b)
+        self.assertEqual((len(self.a.sent),len(self.b.sent)),before)
+
     def test_live_vote_canvas_counts_and_countdown(self):
         from radio_arcade.live_games import submission
         live = self.aa.engine.live_games

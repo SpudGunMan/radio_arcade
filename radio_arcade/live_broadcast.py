@@ -217,7 +217,7 @@ class BroadcastCanvas(QWidget):
         timer_colour=PINK if urgent and beat>.4 else GOLD
         self.text(p,71,201,label,24,MINT,True)
         self.text(p,70,234,d['timer'],108,timer_colour,True,max_width=800)
-        self.text(p,78,349,'ROUND  '+(d['code'] or '—'),22,MUTED,True)
+        self.text(p,78,349,'GAME CODE  '+(d['code'] or '—'),22,MUTED,True)
         instruction='VOTE' if d['voting'] else 'ANSWER'
         self.text(p,78,392,f'{instruction} IN RADIO ARCADE  ›  LIVE GAMES  ›  A–D',18,MINT,True)
         self.text(p,820,359,'VOTES' if d['voting'] else 'ENTRIES',15,MUTED,True)

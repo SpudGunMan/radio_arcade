@@ -8,6 +8,7 @@ import sqlite3
 import threading
 import time
 from .wire import Kind, Packet
+from .live_round_codes import new_typed_code, next_candidate, NONCE_SIZE
 
 TRIVIA = 20
 POINTS = 100
@@ -48,8 +49,8 @@ QUESTIONS = (
 )
 
 def submission(source, code, answer):
-    if not re.fullmatch(r"[0-9A-Fa-f]{8}", code) or int(code,16)==0:
-        raise ValueError("Enter the eight-character round code shown on the stream")
+    if not isinstance(code,str) or not re.fullmatch(r"(?:[0-9A-Fa-f]{4}|[0-9A-Fa-f]{8})", code) or int(code,16)==0:
+        raise ValueError("Enter the four-character game code (or a legacy eight-character code)")
     if answer not in ("A","B","C","D"):
         raise ValueError("Choose A, B, C or D")
     return Packet(TRIVIA,Kind.LIVE_SUBMISSION,int(code,16),0,0,source,"*",bytes((ord(answer)-65,)))
@@ -145,10 +146,16 @@ class LiveGames:
             prompt = "Vote for the next minigame" if game_key == "game_vote" else "Vote for the next band"
             choices = [GAMES[key][0] if game_key == "game_vote" else key for key in options]
             minutes = event["vote_minutes"]
-        while True:
-            code = secrets.randbits(32)
-            if code and not self.db.execute("SELECT 1 FROM live_rounds WHERE code=?", (code,)).fetchone():
+        # Persistent non-reuse: a delayed/replayed old packet must never
+        # be accepted for a later round. Search the complete 4096-code type
+        # space before failing closed rather than guessing/reusing a code.
+        code = new_typed_code(game_key)
+        for _ in range(NONCE_SIZE):
+            if not self.db.execute("SELECT 1 FROM live_rounds WHERE code=?", (code,)).fetchone():
                 break
+            code = next_candidate(code)
+        else:
+            raise ValueError("No unused four-character codes remain for this game type; create a fresh isolated event database after archiving the old one")
         ordinal = self.db.execute("SELECT COALESCE(MAX(ordinal),0)+1 FROM live_rounds WHERE event=?", (eid,)).fetchone()[0]
         deadline = self.clock() + minutes*60
         if event["ends_at"] is not None:
@@ -352,7 +359,7 @@ class LiveGames:
                     counts = self._counts(r)
                     result["ballot"] = dict(counts=counts,total=sum(counts),
                         leaders=[i for i,n in enumerate(counts) if n==max(counts) and n>0])
-                result["round"] = dict(code=f'{r["code"]:08X}',question=r["prompt"] or QUESTIONS[r["question"]][0],
+                result["round"] = dict(code=(f'{r["code"]:04X}' if r["code"]<=0xFFFF else f'{r["code"]:08X}'),question=r["prompt"] or QUESTIONS[r["question"]][0],
                     choices=json.loads(r["choices"]),deadline=r["deadline"],revealed=revealed,entries=entries,
                     game_key=key,title=GAMES[key][0] if key in GAMES else "Intermission",voting=voting,
                     **({"winners":winners,"correct":winners[0] if len(winners)==1 else -1,"counts":self._counts(r)} if revealed else {}))

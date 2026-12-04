@@ -850,8 +850,27 @@ class NativeArcadeTabs:
                 self._perform(lambda:e.live_games.start(int(values["minutes"]),mode=values["mode"],game=values["game"],
                     duration_minutes=int(values["duration"]) if values["duration"].strip() else None,
                     bands=[x.strip() for x in values["bands"].split(",") if x.strip()]))
-        def submit(values):
-            if values is not None:self._perform(lambda:e.submit_live_answer(values["code"],values["answer"]))
+        def choose_game_type(values):
+            if values is None:return
+            from .live_games import submission
+            from .live_round_codes import code_hint
+            code=str(values.get("code","")).strip().upper()
+            try:
+                # No transmit or game lookup: the code is self-describing.
+                submission(e.callsign,code,"A")
+            except ValueError as exc:
+                self._error(exc)
+                return
+            hint=code_hint(code)
+            title=hint["title"] if hint else "Legacy / unrecognized game"
+            action=hint["activity"] if hint else "answer"
+            def transmit(choice):
+                if choice is not None:self._perform(lambda:e.submit_live_answer(code,choice["answer"]))
+            self.plugin.ask(title+" · "+code,fields=[
+                ui.choice_field("answer",[ui.option(x,x) for x in "ABCD"],
+                    label="Your "+("vote" if action=="vote" else "answer"),value="A")],
+                text="Game type comes from the code. Read the choices and band from the stream or net controller. The receiving host validates the active round; no automatic TX.",
+                ok="Transmit "+("vote" if action=="vote" else "answer"),cancel="Cancel",tab="arcade:live",on_answer=transmit)
         if control=="live-start":
             from .live_games import GAMES
             self.plugin.ask("Host Arcade Live",fields=[
@@ -863,10 +882,9 @@ class NativeArcadeTabs:
                 text="Choose a window spanning several receiver visits. Host game never transmits. Disable station TX for a receive-only stream.",
                 ok="Start hosting",cancel="Cancel",tab="arcade:live",on_answer=start)
         elif control=="live-submit":
-            self.plugin.ask("Submit a live answer or vote",fields=[ui.text_field("code",label="Round code",max=8),
-                ui.choice_field("answer",[ui.option(x,x) for x in "ABCD"],label="Answer",value="A")],
-                text="Tune to the current stream receiver frequency. One public RF submission; check the stream for your callsign.",
-                ok="Transmit answer",cancel="Cancel",tab="arcade:live",on_answer=submit)
+            self.plugin.ask("Identify live game",fields=[ui.text_field("code",label="4-hex game code (8-hex legacy)",max=8)],
+                text="The code identifies the current game or vote. Tune to the announced band; the code does not select an SDR.",
+                ok="Choose A–D",cancel="Cancel",tab="arcade:live",on_answer=choose_game_type)
         elif control=="live-reveal":self._perform(e.live_games.reveal)
         elif control=="live-next":
             from .live_games import GAMES

@@ -59,9 +59,20 @@ def show_live_games(parent):
             if not ok:return
         action(lambda:e.live_games.next_round(game,band))
     def submit():
-        code,ok=QInputDialog.getText(d,"Live trivia","Round code from stream")
+        from .live_games import submission
+        from .live_round_codes import code_hint
+        code,ok=QInputDialog.getText(d,"Identify live game","4-hex game code (8-hex legacy accepted)")
         if not ok:return
-        answer,ok=QInputDialog.getItem(d,"Live trivia","Answer to transmit",list("ABCD"),0,False)
+        code=code.strip().upper()
+        try:submission(e.callsign,code,"A")
+        except ValueError as exc:
+            QMessageBox.warning(d,"Invalid game code",str(exc))
+            return
+        hint=code_hint(code)
+        title=hint["title"] if hint else "Legacy / unrecognized game"
+        action=hint["activity"] if hint else "answer"
+        answer,ok=QInputDialog.getItem(d,title+" · "+code,
+            "Select " + ("your vote" if action=="vote" else "your answer") + " from the announced choices",list("ABCD"),0,False)
         if ok:action(lambda:e.submit_live_answer(code,answer))
     host=QPushButton("Host event");host.clicked.connect(start);row.addWidget(host)
     send=QPushButton("Submit answer / vote");send.clicked.connect(submit);row.addWidget(send)
