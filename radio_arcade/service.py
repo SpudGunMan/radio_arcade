@@ -68,7 +68,11 @@ class ArcadeService:
                               if compact_turns is None else bool(compact_turns)) and not observer_mode
         self.store = store or SessionStore((SessionStore.default_observer_path() if observer_mode else None))
         from .live_games import LiveGames
-        self.live_games = LiveGames(":memory:" if str(self.store.path)==":memory:" else str(self.store.path) + ".live.sqlite3")
+        # An explicitly shared SQLite path allows the permanent read-only
+        # companion website to reflect real hosted rounds. No extra RF or
+        # control messages are involved; the default remains private/local.
+        live_db=os.getenv('RADIO_ARCADE_LIVE_DB') or (":memory:" if str(self.store.path)==":memory:" else str(self.store.path) + ".live.sqlite3")
+        self.live_games = LiveGames(live_db)
         # Optional public HTTP side channel, disabled by default. Start it
         # only if this engine is explicitly configured as a read-only host.
         from .live_feed_http import start_from_env

@@ -405,3 +405,44 @@ The **stream** remains the shared audio/visual event (dramatic reveals, SDR
 changes, player callouts). The **web companion** is an accessible, low-latency,
 read-only guide and game-status page, useful when a viewer cannot watch video.
 Neither is required for normal over-the-air play.
+
+### Persistent public landing-site deployment
+
+`compose.live-site.yaml` runs a **separate non-demo persistent website** with
+its own `./.live-site-state/arcade-live.sqlite3` SQLite file; this directory is
+excluded from git and survives container recreation. It does not silently
+start games, invent answers/SDR receptions, transmit, or change the existing
+stream and simulated test environments. It serves a bright STANDBY screen
+between events, with an optional scheduled next show, the previous completed
+event's winner leaderboard and most recently revealed answer, and a Twitch
+watch button. The site remains up independently of active game sessions.
+
+```sh
+docker compose -f compose.live-site.yaml up -d site
+# Persistent read-only site exposed at http://HOST:8767/
+# Health endpoint: http://HOST:8767/healthz
+```
+
+The production container is explicitly configured as follows:
+
+- Container HTTP bind: `RADIO_ARCADE_LIVE_FEED_BIND=0.0.0.0`
+- Host port published on all interfaces: `0.0.0.0:8767:8767`
+- `RADIO_ARCADE_LIVE_STREAM_URL=https://twitch.tv/tcarwash`
+- Optional schedule: `ARCADE_LIVE_NEXT_SHOW_AT=2026-12-12T18:30:00-08:00` and
+  `ARCADE_LIVE_NEXT_SHOW_TITLE="Regional Relay"` (omit until known)
+
+The site reads the **shared host SQLite event DB**. To show real hosted
+sessions, the Arcade Live host must use **the same persisted DB file** (set
+`RADIO_ARCADE_LIVE_DB=/storage5/dev/radio-arcade-production-20261204/.live-site-state/arcade-live.sqlite3`
+for the actual Radio Arcade host process on this machine, or mount the same
+DB into another container). This
+is not automatically the database of a separate standalone client or Ragtime
+process; do not mistake an idle site for a broken receiver if the game host
+uses a different database. Syncing the game host and site to one DB is required
+before expecting live public event data in production. For an alternate existing
+host database, point `RADIO_ARCADE_LIVE_DB` and mount its directory accordingly.
+
+For `https://arcade-live.ag7su.com`, terminate TLS at the user's existing
+reverse proxy and route `/` and `/api/live/v1/state` to the published host
+port `8767`. DNS alone does not create the proxy route. Keep the demo sites
+on `:6093/:6094` and their HTTP companions on `:6097/:6096` separate.

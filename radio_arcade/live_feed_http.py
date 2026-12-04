@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+from datetime import datetime,timezone
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -22,6 +23,8 @@ BIND_ENV='RADIO_ARCADE_LIVE_FEED_BIND'
 CORS_ENV='RADIO_ARCADE_LIVE_FEED_CORS_ORIGIN'
 STREAM_URL_ENV='RADIO_ARCADE_LIVE_STREAM_URL'
 STREAM_LABEL_ENV='RADIO_ARCADE_LIVE_STREAM_LABEL'
+NEXT_SHOW_ENV='RADIO_ARCADE_LIVE_NEXT_SHOW_AT'
+NEXT_TITLE_ENV='RADIO_ARCADE_LIVE_NEXT_SHOW_TITLE'
 DEFAULT_PORT=8767
 
 
@@ -29,13 +32,39 @@ def enabled():
     return os.getenv(ENABLED_ENV,'').strip().lower() in ('1','true','yes','on')
 
 
+def _public_schedule():
+    """Optional operator-configured next show, never guess one."""
+    raw=os.getenv(NEXT_SHOW_ENV,'').strip()
+    if not raw:return None
+    try:
+        parsed=datetime.fromisoformat(raw.replace('Z','+00:00'))
+        if parsed.tzinfo is None:return None
+        stamp=parsed.astimezone(timezone.utc).timestamp()
+    except (ValueError,OverflowError,OSError):return None
+    return {'starts_at':stamp,
+            'title':os.getenv(NEXT_TITLE_ENV,'Next Arcade Live show').strip()[:120] or 'Next Arcade Live show'}
+
+
+def _public_recent_event(event):
+    if not isinstance(event,dict):return None
+    return {'ended':event.get('ended'),'started':event.get('started'),
+            'rounds':event.get('rounds',0),
+            'leaders':[{'callsign':str(row.get('callsign',''))[:15],
+                        'points':row.get('points',0)} for row in event.get('leaders',[])[:5]],
+            'last_result':event.get('last_result')}
+
+
 def public_state(snapshot,receiver=None):
     """Allowlisted public view, not direct SQLite or internal engine snapshot."""
     import time
     data=snapshot or {}
     cue=public_cue(data)
+    cue['schedule']=_public_schedule()
+    cue['recent_event']=_public_recent_event(data.get('recent_event'))
     if not cue.get('active'):
-        cue['previous_answer']=data.get('last_result')
+        recent=cue.get('recent_event') or {}
+        cue['previous_answer']=recent.get('last_result')
+        cue['leaderboard']=recent.get('leaders',[])
         return cue
     rx=receiver or {}
     r=data.get('round') or {}

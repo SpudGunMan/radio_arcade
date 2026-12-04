@@ -485,10 +485,24 @@ class LiveGames:
         return dict(code=code,game_key=key,title=GAMES[key][0],question=question,
                     answer=answer,revealed_at=r['revealed'])
 
+    def _recent_event(self):
+        """Public scoreboard from the most recently *completed* event only."""
+        e=self.db.execute("SELECT id,started,ended,mode,game_key FROM live_events "
+                          "WHERE ended IS NOT NULL ORDER BY ended DESC,rowid DESC LIMIT 1").fetchone()
+        if not e:return None
+        scores=self._scores(e['id'])
+        games=self.db.execute("SELECT COUNT(*) FROM live_rounds WHERE event=? "
+            "AND revealed IS NOT NULL AND game_key NOT IN ('game_vote','band_vote')",
+            (e['id'],)).fetchone()[0]
+        return dict(started=e['started'],ended=e['ended'],mode=e['mode'],
+                    rounds=games,leaders=scores[:5],
+                    last_result=self._last_revealed_result(e['id']))
+
     def snapshot(self):
         with self.lock:
             e,r = self._active()
             result = dict(active=bool(e and e["ended"] is None),round=None,
+                          recent_event=self._recent_event(),
                           all_time=self._scores(),game=self._scores(e["id"]) if e else [],
                           mode=e["mode"] if e else None,band=e["band"] if e else None,
                           bands=json.loads(e["bands"]) if e else [],ends_at=e["ends_at"] if e else None,

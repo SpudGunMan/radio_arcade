@@ -1,0 +1,31 @@
+name: arcade-live
+services:
+  site:
+    image: ragtime-pixelqso-ux:local
+    restart: unless-stopped
+    init: true
+    working_dir: /workspace
+    command: ["/opt/app-venv/bin/python", "-m", "radio_arcade.live_site"]
+    ports:
+      # Public read-only HTTP server. Terminate HTTPS at the reverse proxy.
+      - "0.0.0.0:${ARCADE_LIVE_SITE_PORT:-8767}:8767"
+    volumes:
+      - .:/workspace:ro
+      - ./.live-site-state:/data
+    environment:
+      PYTHONPATH: /workspace
+      PYTHONDONTWRITEBYTECODE: "1"
+      RADIO_ARCADE_LIVE_FEED_ENABLED: "1"
+      RADIO_ARCADE_LIVE_FEED_BIND: "0.0.0.0"
+      RADIO_ARCADE_LIVE_FEED_PORT: "8767"
+      RADIO_ARCADE_LIVE_DB: /data/arcade-live.sqlite3
+      RADIO_ARCADE_LIVE_STREAM_URL: "https://twitch.tv/tcarwash"
+      RADIO_ARCADE_LIVE_STREAM_LABEL: "Watch on Twitch"
+      RADIO_ARCADE_LIVE_NEXT_SHOW_AT: "${ARCADE_LIVE_NEXT_SHOW_AT:-}"
+      RADIO_ARCADE_LIVE_NEXT_SHOW_TITLE: "${ARCADE_LIVE_NEXT_SHOW_TITLE:-Next Arcade Live show}"
+    healthcheck:
+      test: ["CMD", "/opt/app-venv/bin/python", "-c", "from urllib.request import urlopen;assert urlopen('http://127.0.0.1:8767/healthz',timeout=4).status==200"]
+      interval: 20s
+      timeout: 6s
+      retries: 3
+      start_period: 15s
