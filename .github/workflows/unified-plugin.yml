@@ -1,0 +1,72 @@
+name: Unified Radio Arcade plugin packages
+
+on:
+  push:
+    branches: [integration/production-20261204]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ${{ matrix.label }} native plugin and companion
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Linux x64
+            runner: ubuntu-22.04
+            platform: unix
+            binary_extension: ''
+            suffix: linux-x64
+          - label: macOS x64
+            runner: macos-14
+            platform: macos
+            binary_extension: ''
+            suffix: macos-x64
+          - label: Windows x64
+            runner: windows-latest
+            platform: windows
+            binary_extension: '.exe'
+            suffix: windows-x64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install build dependencies
+        run: python -m pip install --upgrade pip pyinstaller pytest
+      - name: Check bundled plugin mirror and distribution tests
+        run: |
+          python scripts/sync_ragtime_plugin.py --check
+          python -m pytest -q tests/test_companion_distribution.py tests/test_ragtime_plugin_package.py tests/test_ragtime_mac_compat.py
+      - name: Build self-contained plugin runtime
+        run: python scripts/build_plugin_runtime.py
+      - name: Build self-contained full-game viewer
+        run: python scripts/build_companion.py
+      - name: Build unified install ZIP
+        run: >-
+          python scripts/build_ragtime_plugin.py
+          --platform ${{ matrix.platform }}
+          --runtime-binary dist/plugin-runtime/RadioArcadePlugin${{ matrix.binary_extension }}
+          --companion-binary dist/companion/RadioArcadeViewer${{ matrix.binary_extension }}
+          --output dist/radio-arcade-unified-${{ matrix.suffix }}.zip
+      - name: Verify bundle ZIP and manifest
+        shell: python
+        run: |
+          import json,zipfile
+          p='dist/radio-arcade-unified-${{ matrix.suffix }}.zip'
+          with zipfile.ZipFile(p) as z:
+              assert z.testzip() is None
+              manifest=json.loads(z.read('radio-arcade/plugin.json'))
+              assert manifest['python_runtime']=='bundled'
+              assert manifest['companion']['requires_python'] is False
+              assert 'RadioArcadePlugin' in ' '.join(manifest['run'])
+      - uses: actions/upload-artifact@v4
+        with:
+          name: radio-arcade-unified-${{ matrix.suffix }}
+          path: dist/radio-arcade-unified-${{ matrix.suffix }}.zip
+          if-no-files-found: error
+          retention-days: 14

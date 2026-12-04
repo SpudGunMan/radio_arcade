@@ -11,6 +11,7 @@ from hashlib import blake2s
 import math
 import json
 import os
+import sys
 from pathlib import Path
 import struct
 import threading
@@ -1634,6 +1635,29 @@ class RagtimeArcade:
 
     def raise_full_window(self, sid=None):
         self.plugin.operator_active()
+        # The bundled, self-contained companion shows the existing Ragtime
+        # localhost web UI. It does not open a second radio/game engine.
+        # Prefer it over importing Qt into Ragtime's plugin Python runtime.
+        # A missing or broken bundle falls back to embedded Qt, then browser.
+        if self.server is not None:
+            from .companion_launcher import launch_companion, installed_plugin_root
+            from urllib.parse import urlencode
+            url = 'http://127.0.0.1:%d/' % self.server.server_port
+            if sid is not None and self.engine:
+                try:
+                    self.engine.session(sid)
+                except (KeyError, ValueError):
+                    sid = None
+                if sid:
+                    url += '?' + urlencode({'session': sid})
+            try:
+                plugin_root = installed_plugin_root(__file__)
+                if launch_companion(plugin_root, url):
+                    self.plugin.log('Radio Arcade: opened bundled full game window')
+                    return
+            except (OSError, ValueError, RuntimeError) as exc:
+                self.plugin.log('Radio Arcade bundled window unavailable:', exc)
+        # Legacy full Qt experience for users with PySide6 installed.
         if self.qt_app is not None and (self.window is not None or self._open_qt()):
             if sid and self.engine:
                 try:

@@ -1,5 +1,24 @@
 # Radio Arcade
 
+## Easiest installation (unified plugin preview)
+
+We are preparing **one Ragtime plugin ZIP per operating system** that includes
+both the radio-game plugin and the full-game window: no Python, pip, venv or
+PySide6 installation for players. Choose **Ragtime → Settings → Plugins →
+Install plugin…**, select the ZIP for your operating system, enable the
+plugin, then click **Radio Arcade** in Ragtime. The built-in game tabs still
+work when a separate game window is unavailable. The full-game window uses
+Ragtime's existing local controller, never a second radio connection.
+
+Native Linux/macOS/Windows preview packages are produced by the manual and
+integration-branch workflow **Unified Radio Arcade plugin packages** under
+GitHub Actions. These are preview artifacts pending native macOS/Windows
+installation tests and macOS signing/notarization. The existing
+[source-only plugin ZIP and installation procedure](integrations/ragtime/README.md)
+remain supported; those require a compatible Python installation but do
+**not** require PySide6 for native tabs or browser play.
+See [unified installation development and limitations](docs/UNIFIED-INSTALL.md).
+
 ## Ragtime plugin integration (App 1)
 
 Radio Arcade runs as a **Ragtime plugin** on Ragtime's current `main` branch,
@@ -25,7 +44,8 @@ pip installation, or preparation command is required.
 [Linux/macOS plugin ZIP](https://github.com/tcarwash/radio_arcade/releases/download/v0.3.0-rc.3/radio-arcade-ragtime-0.3.0-rc.3-linux-macos.zip)
 or the [Windows plugin ZIP](https://github.com/tcarwash/radio_arcade/releases/download/v0.3.0-rc.1/radio-arcade-ragtime-0.3.0-rc.1-windows.zip).
 Choose the downloaded ZIP in the **same Ragtime installation dialog**.
-Python 3.10+ is required. The full Qt game window is optional; native
+The older source-only ZIP requires Python 3.9+, but the new unified
+native-runtime ZIPs do not. The full Qt game window remains optional; native
 Ragtime tabs work without PySide6. In Ragtime builds with PR #229,
 **click the Radio Arcade name on a game-invitation notice** in Broadcast
 or Session to open that game tab, or the lobby if the game isn't stored

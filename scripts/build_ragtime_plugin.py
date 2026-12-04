@@ -25,7 +25,9 @@ ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "integrations" / "ragtime"
 EXCLUDE_DIRS = {"__pycache__", ".git", ".pytest_cache", "tests", "test"}
 EXCLUDE_EXT = {".pyc", ".pyo", ".db", ".sqlite", ".sqlite3", ".log"}
-PYTHON_COMMANDS = {"unix": ["python3", "main.py"], "windows": ["py", "-3", "main.py"]}
+PYTHON_COMMANDS = {"unix": ["python3", "main.py"],
+                   "macos": ["python3", "main.py"],
+                   "windows": ["py", "-3", "main.py"]}
 
 
 def git_revision(path: Path) -> str:
@@ -69,7 +71,9 @@ def _assert_mirror(source: Path, target: Path, description: str) -> None:
         )
 
 
-def output_archive(output: Path | None, platform: str, ragtime: Path | None = None) -> Path:
+def output_archive(output: Path | None, platform: str, ragtime: Path | None = None,
+                   companion_binary: Path | None = None,
+                   runtime_binary: Path | None = None) -> Path:
     sdk = PLUGIN / "ragtime_plugin"
     engine = PLUGIN / "radio_arcade"
     if not (sdk / "__init__.py").is_file() or not (engine / "__init__.py").is_file():
@@ -107,12 +111,64 @@ def output_archive(output: Path | None, platform: str, ragtime: Path | None = No
         for rel, path in source_files(PLUGIN)
     }
     entries["radio-arcade/plugin.json"] = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+    executable_entries = set()
+    if runtime_binary is not None:
+        runtime_binary = Path(runtime_binary)
+        if (runtime_binary.is_symlink() or not runtime_binary.is_file()
+                or not 1_000_000 <= runtime_binary.stat().st_size <= 350_000_000):
+            raise ValueError('Plugin runtime must be a self-contained regular executable (1–350 MB)')
+        exe_name = 'RadioArcadePlugin.exe' if platform=='windows' else 'RadioArcadePlugin'
+        relative = 'runtime/' + exe_name
+        binary_path = 'radio-arcade/' + relative
+        entries[binary_path] = runtime_binary.read_bytes()
+        executable_entries.add(binary_path)
+        # Ragtime's wxZipInputStream unpacker does not retain executable bits.
+        # Run through the platform shell once to chmod the trusted packaged
+        # backend binary, then replace the shell using exec. No user data is
+        # interpolated into this static command.
+        manifest['run'] = (['sh','-c',
+            'chmod u+x runtime/RadioArcadePlugin && exec ./runtime/RadioArcadePlugin']
+            if platform!='windows' else [relative.replace('/', '\\')])
+        manifest['python_runtime'] = 'bundled'
+        entries['radio-arcade/plugin.json'] = (json.dumps(manifest,indent=2)+'\n').encode('utf-8')
+    if companion_binary is not None:
+        # Keep the packaging script runnable from scripts/ without project
+        # editable installation or PYTHONPATH.
+        companion_binary = Path(companion_binary)
+        if (companion_binary.is_symlink() or not companion_binary.is_file()
+                or not 1_000_000 <= companion_binary.stat().st_size <= 550_000_000):
+            raise ValueError('Companion must be a self-contained, regular executable (1–550 MB)')
+        relative = ('companion/RadioArcadeViewer.app/Contents/MacOS/RadioArcadeViewer'
+                    if platform == 'macos' else
+                    'companion/RadioArcadeViewer.exe' if platform == 'windows'
+                    else 'companion/RadioArcadeViewer')
+        name = 'radio-arcade/' + relative
+        entries[name] = companion_binary.read_bytes()
+        executable_entries.add(name)
+        manifest['companion'] = {'type': 'local-web-viewer', 'path': relative,
+                                 'owns_radio': False, 'requires_python': False}
+        entries["radio-arcade/plugin.json"] = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+        if platform == 'macos':
+            # Minimal app bundle, independently signed/notarized by downstream
+            # release tooling when developer credentials are available.
+            plist = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleExecutable</key><string>RadioArcadeViewer</string>
+<key>CFBundleIdentifier</key><string>com.ag7su.radioarcade.viewer</string>
+<key>CFBundleName</key><string>Radio Arcade</string><key>CFBundlePackageType</key><string>APPL</string>
+<key>NSHighResolutionCapable</key><true/></dict></plist>"""
+            entries['radio-arcade/companion/RadioArcadeViewer.app/Contents/Info.plist'] = plist.encode('utf-8')
 
+    # Ragtime's in-app wxWidgets installer hard-limits uncompressed ZIP input
+    # to 200 MiB; reject anything it cannot install instead of shipping it.
+    uncompressed = sum(len(content) for content in entries.values())
+    if uncompressed > 200 * 1024 * 1024:
+        raise ValueError('Ragtime ZIP exceeds 200 MiB install limit (%d bytes)' % uncompressed)
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
         for name in sorted(entries):
             member = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
             member.compress_type = zipfile.ZIP_DEFLATED
-            member.external_attr = 0o100644 << 16
+            member.external_attr = (0o100755 if name in executable_entries else 0o100644) << 16
             zf.writestr(member, entries[name], compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
     with zipfile.ZipFile(out) as zf:
         if zf.testzip() is not None:
@@ -127,10 +183,12 @@ def output_archive(output: Path | None, platform: str, ragtime: Path | None = No
     print(f"Built {out} ({out.stat().st_size:,} bytes, {len(entries)} files)")
     print(f"Radio Arcade {manifest['version']} @ {commit[:7]} · bundled Ragtime Python SDK")
     print("Install: Ragtime > Settings > Plugins > Install plugin... > select ZIP")
-    if platform == "windows":
-        print("Windows archive requires the Python Launcher 'py' (Python 3.9+).")
+    if runtime_binary is not None:
+        print('Plugin runtime is self-contained; no system Python or PySide6 required.')
+    elif platform == 'windows':
+        print("Windows source-runtime archive requires the Python Launcher 'py' (Python 3.9+).")
     else:
-        print("Archive requires Python 3.9+ available as 'python3'.")
+        print("Source-runtime archive requires Python 3.9+ available as 'python3'.")
     return out
 
 
@@ -141,10 +199,15 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, help="destination .zip")
     parser.add_argument("--platform", choices=tuple(PYTHON_COMMANDS), default="unix",
                         help="Python launcher used by the target platform")
+    parser.add_argument("--companion-binary", type=Path,
+                        help="optional OS-native self-contained companion viewer executable")
+    parser.add_argument("--runtime-binary", type=Path,
+                        help="optional self-contained Ragtime plugin backend executable")
     args = parser.parse_args(argv)
     try:
         output_archive(args.output, args.platform,
-                       args.ragtime.resolve() if args.ragtime else None)
+                       args.ragtime.resolve() if args.ragtime else None,
+                       args.companion_binary, args.runtime_binary)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"Cannot package Radio Arcade Ragtime plugin: {exc}\n")
     return 0

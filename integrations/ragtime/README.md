@@ -40,6 +40,24 @@ button. Older Ragtime builds that don't advertise cards retain the plain
 chat.note fallback. Ragtime's Python SDK **1.8.0** is bundled with source
 installs and ZIP releases, so no separate SDK installation is needed.
 
+## Unified ZIP (preview: no Python or PySide6 to install)
+
+A new **Unified Radio Arcade plugin packages** GitHub Actions workflow builds
+one platform-specific ZIP for macOS, Windows and Linux. The ZIP embeds a
+self-contained Ragtime plugin runtime and an independent full-game viewer,
+so installing it through **Settings → Plugins → Install plugin…** needs no
+Python installation, pip, Qt installation or separate downloaded desktop app.
+Click **Open full app** to open the existing local game interface in a
+companion window. The plugin's native tabs still work without that window.
+
+The Mac window is a small native Cocoa/WebKit app; Windows and Linux use
+an Edge/Chrome/Chromium application window when available and otherwise the
+default browser. The viewer does not own the modem or start another radio
+session. These bundles are **unreleased previews** until native platform
+installation tests are complete; macOS builds need signing/notarization for
+normal Gatekeeper distribution. The source ZIP procedure below stays fully
+supported. Details: `docs/UNIFIED-INSTALL.md` in the repository.
+
 ## Install from a source checkout (Ragtime's intended workflow)
 
 1. Clone [Radio Arcade](https://github.com/tcarwash/radio_arcade) or download
