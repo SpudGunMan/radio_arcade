@@ -37,7 +37,7 @@ services:
       PATH: /opt/app-venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
     volumes:
       - .:/workspace:ro
-      - /home/tyler/dev/ragtime:/ragtime:ro
+      - ${RAGTIME_TEST_SOURCE:-/home/tyler/dev/ragtime}:/ragtime:ro
       - ragtime-build:/opt/ragtime-build
       - ragtime-data:/home/dev/.local/share/ragtime
   web:
