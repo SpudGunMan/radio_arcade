@@ -452,8 +452,17 @@ class LiveGames:
             answer='No minority winner (tie or too few choices)'
         else:
             answer='No winning answer'
+        # Derive per-round awards from the same scoring rules as the cumulative leaderboard.
+        if key=='dx_checkin':
+            earned={x['callsign']:x['points'] for x in leaders}
+            rows=self.db.execute('SELECT callsign FROM live_dx_checkins WHERE code=?',(r['code'],))
+            awards=[dict(callsign=x['callsign'],points=earned.get(x['callsign'],0)) for x in rows]
+        else:
+            rows=self.db.execute('SELECT callsign,answer FROM live_entries WHERE code=?',(r['code'],))
+            awards=[dict(callsign=x['callsign'],points=POINTS if x['answer'] in winners else 0) for x in rows]
+        awards.sort(key=lambda x:(-x['points'],x['callsign']))
         return dict(code=code,game_key=key,title=GAMES[key][0],question=question,
-                    answer=answer,revealed_at=r['revealed'])
+                    answer=answer,revealed_at=r['revealed'],awards=awards)
 
     def _recent_event(self):
         """Public scoreboard from the most recently *completed* event only."""

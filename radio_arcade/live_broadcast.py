@@ -14,7 +14,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QRectF, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QRadialGradient, QPainter, QPainterPath, QPen, QBrush
 from PySide6.QtWidgets import QApplication, QWidget
-from .live_presentation import countdown, VoteMotion, AchievementFeed, ReceptionCelebration
+from .live_presentation import countdown, VoteMotion, AchievementFeed, ReceptionCelebration, RevealCelebration
 from .live_receivers import next_switch, read_status, sdr_grid
 from .live_geo_map import paint_geo_map
 from .live_sdr_minimap import paint_sdr_minimap
@@ -80,6 +80,7 @@ class BroadcastCanvas(QWidget):
         self.motion=VoteMotion()
         self.feed=AchievementFeed()
         self.receptions=ReceptionCelebration()
+        self.reveals=RevealCelebration()
         self.phase_key=None
         self.phase_time=time.monotonic()
         self.last_scores=[]
@@ -187,6 +188,7 @@ class BroadcastCanvas(QWidget):
             self.motion.update(data)
             notice=self.feed.update(data)
             reception=self.receptions.update(data)
+            reveal=self.reveals.update(data)
             painter=QPainter(self)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing,True)
             painter.setRenderHint(QPainter.RenderHint.TextAntialiasing,True)
@@ -196,7 +198,9 @@ class BroadcastCanvas(QWidget):
             painter.translate((self.width()-1920*scale)/2,(self.height()-1080*scale)/2)
             painter.scale(scale,scale)
             self.draw_board(painter,display,notice)
-            if reception:self.draw_reception(painter,reception)
+            if reveal and (display['code']==reveal['code'] or display['revealed']):self.draw_reveal(painter,reveal)
+            elif reveal:self.draw_reveal(painter,reveal,compact=True)
+            elif reception:self.draw_reception(painter,reception)
             painter.end()
         except Exception as exc:
             # Keep rendering alive after a transient SQLite/receiver-status error.
@@ -527,6 +531,35 @@ class BroadcastCanvas(QWidget):
         if age<1.3:
             p.setPen(QPen(QColor(MINT),3))
             p.drawLine(45,416,45+int(1240*min(1,age/1.3)),416)
+
+    def draw_reveal(self,p,result,compact=False):
+        """Celebrate points in the question area; keep the current code and clock visible."""
+        awards,page,pages=self.reveals.page()
+        if compact:
+            # A new round may already be accepting answers; do not hide its question.
+            self.box(p,40,898,1840,147,'#163E38',GOLD,24,2)
+            self.fitted_text(p,76,910,'ROUND '+result['code']+' · '+result.get('answer',''),1750,size=23,min_size=14,color=GOLD)
+            for i,row in enumerate(awards):
+                x=76+(i%4)*445;y=953+(i//4)*41
+                self.fitted_text(p,x,y,row['callsign']+'  +'+str(row['points'])+' PTS',425,size=19,min_size=13,color=MINT if row['points'] else MUTED)
+            return
+        self.glass(p,40,426,1250,450,accent=GOLD,glow=True,r=24,fill='#23443C')
+        self.pill(p,76,448,'ROUND RESULTS',accent=BG,fill=GOLD,w=218,size=16)
+        self.text(p,315,451,'ROUND '+result['code'],18,MUTED,True)
+        self.wrapped(p,76,493,result.get('answer',''),1165,92,size=34,min_size=20,
+                     max_lines=2,color=GOLD,bold=True)
+        all_awards=result.get('awards',[])
+        winners=sum(x['points']>0 for x in all_awards)
+        self.text(p,76,595,f'{winners} SCORING OPERATORS  /  {sum(x["points"] for x in all_awards):,} POINTS AWARDED',19,MINT,True)
+        if not awards:
+            self.text(p,76,669,'No submissions scored this round',28,MUTED,True)
+        for i,row in enumerate(awards):
+            x=76+(i%2)*590;y=636+(i//2)*52
+            points=row['points']
+            self.box(p,x,y,570,46,'#184A43' if points else '#23374A',MINT if points else None,10)
+            self.fitted_text(p,x+15,y+6,row['callsign'],340,size=23,min_size=14,color=INK)
+            self.text(p,x+550,y+6,f'+{points:,} PTS',22,GOLD if points else MUTED,True,align='right')
+        if pages>1:self.text(p,1250,595,f'PAGE {page}/{pages}',16,MUTED,True,align='right')
 
     def draw_reception(self,p,reception):
         """Big animated lower-third; question, clock and codes stay readable."""

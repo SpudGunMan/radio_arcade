@@ -80,3 +80,15 @@ def test_reception_celebration_independent_of_achievements_and_deduplicated():
     clock.advance(4.5);assert feed.update(data) is None
     data['round']={'code':'3ABC','voting':True,'entries':[{'callsign':'K1ABC'}]}
     assert feed.update(data)==('K1ABC','VOTE RECEIVED','3ABC')
+
+
+def test_reveal_celebration_pages_and_no_historical_replay():
+    from radio_arcade.live_presentation import RevealCelebration
+    clock=Clock(); feed=RevealCelebration(clock)
+    assert feed.update({'last_result':{'code':'old','revealed_at':1}}) is None
+    result={'code':'new','revealed_at':2,'awards':[{'callsign':str(i),'points':100} for i in range(19)]}
+    assert feed.update({'last_result':result})==result
+    assert len(feed.page()[0])==8
+    clock.advance(4);assert feed.page()[1]==2
+    clock.advance(4);assert len(feed.page()[0])==3
+    clock.advance(4);assert feed.update({'last_result':result}) is None

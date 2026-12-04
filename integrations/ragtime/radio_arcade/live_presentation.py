@@ -108,3 +108,35 @@ class ReceptionCelebration:
             self.current=self.queue.popleft() if self.queue else None
             self.until=self.clock()+4.5 if self.current else 0
         return self.current
+
+
+class RevealCelebration:
+    """Display each newly revealed game result once, with paginated awards."""
+    def __init__(self,clock=time.monotonic):
+        self.clock=clock
+        self.initial=True
+        self.key=None
+        self.current=None
+        self.started=0
+        self.until=0
+
+    def update(self,data):
+        result=data.get('last_result')
+        key=(result.get('code'),result.get('revealed_at')) if result else None
+        if self.initial:
+            self.initial=False
+            self.key=key
+        elif key!=self.key:
+            self.key=key
+            self.current=result
+            self.started=self.clock()
+            pages=max(1,math.ceil(len(result.get('awards',[]))/8)) if result else 1
+            self.until=self.started+max(8,pages*4)
+        if self.clock()>=self.until:self.current=None
+        return self.current
+
+    def page(self):
+        awards=(self.current or {}).get('awards',[])
+        pages=max(1,math.ceil(len(awards)/8))
+        index=min(pages-1,int(max(0,self.clock()-self.started)/4))
+        return awards[index*8:(index+1)*8],index+1,pages

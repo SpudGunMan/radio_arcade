@@ -150,3 +150,13 @@ def test_broadcast_renders_previous_result_without_covering_glory():
         assert any(x==1370 and y==567 and v==state['last_result']['question'] for x,y,v in board.seen)
         assert any(x==1370 and y==631 and v==state['last_result']['answer'] for x,y,v in board.seen)
     board.close()
+
+
+def test_round_awards_are_exact_and_only_visible_after_reveal(tmp_path):
+    host=LiveGames(tmp_path/'awards.db',Clock());host.start(1,game='trivia')
+    r=host.snapshot()['round'];correct=host.db.execute('SELECT correct FROM live_rounds WHERE code=?',(int(r['code'],16),)).fetchone()[0]
+    host.receive(submission('K1ABC',r['code'],'ABCD'[correct]))
+    host.receive(submission('K2ABC',r['code'],'ABCD'[(correct+1)%len(r['choices'])]))
+    assert host.snapshot()['last_result'] is None
+    host.reveal();assert host.snapshot()['last_result']['awards']==[{'callsign':'K1ABC','points':100},{'callsign':'K2ABC','points':0}]
+    host.close()
