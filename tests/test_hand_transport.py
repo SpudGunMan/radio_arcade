@@ -45,6 +45,7 @@ class SyntheticData2G:
                     self.log(("CMD",cmd))
                     if cmd=="VERSION":reply="VERSION Data2G "+self.version
                     elif cmd.startswith("BCAST OPEN "):reply="BCAST PORT 2"
+                    elif cmd=="MODES":reply="MODE n4-qpsk-r1/3 200 40 4 2.0 8.0\rCHANNELS awgn mpg mpp mpd\rTHRESHOLD n4-qpsk-r1/3 -8 -5 - 99\rOK"
                     elif cmd.startswith("HAND LISTEN ") and self.version=="0.4.3":reply="WRONG"
                     else:reply="OK"
                     self.cmd_host.sendall(reply.encode()+b"\r")
@@ -95,6 +96,16 @@ class RealTransportTests(unittest.TestCase):
         self.addCleanup(host.close)
         self.addCleanup(transport.close)
         return host,transport
+
+    def test_discovered_modes_and_shift_use_same_connection(self):
+        host,link=self.make()
+        self.assertEqual(link.gear_modes['n4-qpsk-r1/3']['bps'],160)
+        self.assertEqual(link.gear_modes['n4-qpsk-r1/3']['th'],{'awgn':-8,'mpg':-5})
+        self.assertEqual(link.set_broadcast_mode('n4-qpsk-r1/3'),'n4-qpsk-r1/3')
+        events=host.wait_for(lambda e: ('CMD','BCAST MODE 2 n4-qpsk-r1/3') in e)
+        self.assertIn(('CMD','MODES'),events)
+        self.assertIn(('CMD','BCAST MODE 2 n4-qpsk-r1/3'),events)
+        self.assertFalse(any(e[0]=='KISS' and e[2]==0 for e in events))
 
     def test_listen_is_armed_before_anchor_and_ref_drives_hand_reply(self):
         host,link=self.make()

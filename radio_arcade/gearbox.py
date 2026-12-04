@@ -67,6 +67,30 @@ def parse_modes(data):
     return modes
 
 
+def parse_host_modes(lines):
+    """Convert Data2G MODES replies using Ragtime's payload rate formula."""
+    rows = {}
+    channels = []
+    for line in lines:
+        parts = line.split()
+        if not parts:
+            continue
+        try:
+            if parts[0] == "MODE" and len(parts) == 7:
+                name = valid_mode(parts[1])
+                hz, payload, count = map(int, parts[2:5])
+                first, last = map(float, parts[5:])
+                if count > 1 and last > first and payload > 0:
+                    rows[name] = {"hz": hz, "bps": 8 * payload * (count - 1) / (last - first), "th": {}}
+            elif parts[0] == "CHANNELS":
+                channels = parts[1:]
+            elif parts[0] == "THRESHOLD" and len(parts) == len(channels) + 2 and parts[1] in rows:
+                rows[parts[1]]["th"] = {k: v for k, v in zip(channels, parts[2:]) if v != "-"}
+        except (ValueError, OverflowError):
+            continue
+    return parse_modes(rows)
+
+
 def best_modes(modes,path,width):
     if path not in PATHS or width not in WIDTHS:raise ValueError('Invalid width or path')
     usable=sorted((m['th'][path],-m['bps'],name) for name,m in modes.items()

@@ -115,6 +115,14 @@ class BroadcastConnection(KissConnection):
                 if not re.fullmatch(r"[a-z0-9][a-z0-9/-]{0,63}", modem_mode):
                     raise ValueError("broadcast modem mode must be a Data2G mode name")
                 self._command_exchange(f"BCAST MODE {self._tx_port} {modem_mode}")
+            # Query once during the serialized startup handshake, before the
+            # asynchronous command reader owns the socket. MODES ends in OK.
+            self.gear_modes = {}
+            self.gear_modes_error = ''
+            try:
+                self.gear_modes = self._discover_gear_modes()
+            except ValueError as exc:
+                self.gear_modes_error = str(exc)
             self._command.settimeout(None)
             super().__init__(host, kiss_port, group_port)
             if self.supports_hands:
@@ -176,6 +184,20 @@ class BroadcastConnection(KissConnection):
         if self.broadcast_framing == "ragtime":
             raise RuntimeError("Use App 1 send_roll_call for a Ragtime Hands window")
         self.send_ackmode_port(payload, tag, self._tx_port)
+
+    def _discover_gear_modes(self):
+        from .gearbox import parse_host_modes
+        self._command.sendall(b"MODES\r")
+        lines = []
+        for _ in range(2048):
+            line = self._command_line()
+            if line == "WRONG":
+                raise ValueError("Data2G host does not support MODES")
+            if line == "OK":
+                return parse_host_modes(lines)
+            if line.startswith(("MODE ", "CHANNELS ", "THRESHOLD ")):
+                lines.append(line)
+        raise RuntimeError("Data2G MODES response exceeded limit")
 
     def _command_line(self) -> str:
         """Read one CR/LF-delimited reply, preserving extra notifications."""

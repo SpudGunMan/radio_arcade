@@ -120,6 +120,7 @@ class GearshiftDialog(QDialog):
         outer.addWidget(title)
         self.status=QLabel('Current mode: '+(self.current_mode or 'Data2G default'))
         self.status.setWordWrap(True);outer.addWidget(self.status)
+        self.source=QLabel("Mode source: local map"); self.source.setWordWrap(True); outer.addWidget(self.source)
         controls=QHBoxLayout();outer.addLayout(controls)
         self.width=QComboBox()
         for w in WIDTHS:self.width.addItem(f'{w} Hz',w)

@@ -5723,7 +5723,15 @@ class ArcadeWindow(QMainWindow):
         if path:
             try:modes=parse_modes(path)
             except (OSError,ValueError):pass
+        transport = self.engine.transport if self.engine else None
+        live_modes = getattr(transport, 'gear_modes', {})
+        online = transport is not None and not (hasattr(transport, 'closed') and transport.closed.is_set())
+        if live_modes and online:
+            modes = live_modes
         dialog=GearshiftDialog(self.settings.broadcast_mode,modes,self)
+        dialog.source.setText('Mode source: connected Data2G host' if live_modes and online else
+                              'Mode source: local file / bundled HF map (fallback)' if online else
+                              'Offline · local mode map; connect Data2G to apply gears')
         self._gearshift_dialog=dialog
         if path and not modes:
             dialog.explanation.setText('Previously selected thresholds unavailable: '+
