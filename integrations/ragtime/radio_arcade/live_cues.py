@@ -1,0 +1,42 @@
+"""Versioned, public, transport-neutral cue for Arcade Live followers.
+
+This is *not* an RF message or network server. A future opted-in HTTP/SSE
+companion, a stream overlay, or an authorized net controller can distribute
+the same public fields without requiring the receive-only game host to TX.
+"""
+from __future__ import annotations
+
+SCHEMA = 'radio-arcade.live-cue.v1'
+CLIENT_TAB = 'arcade:live'
+# Separate game logic from client UI routing. All current A-D rounds share
+# the generic Live Games entrypoint; future map/drawing games may differ.
+TAB_ROUTES = {'trivia':CLIENT_TAB, 'minority':CLIENT_TAB,
+              'game_vote':CLIENT_TAB, 'band_vote':CLIENT_TAB}
+
+
+def public_cue(snapshot):
+    """Only public round metadata. Keep hidden answers and private votes out."""
+    round_data = snapshot.get('round') or {}
+    active=bool(snapshot.get('active'))
+    if not active or not round_data:
+        return {'schema':SCHEMA,'active':False,'client_tab':CLIENT_TAB}
+    options=[str(x)[:250] for x in round_data.get('choices',[])[:4]]
+    game_key=str(round_data.get('game_key') or '')[:32]
+    client_tab=TAB_ROUTES.get(game_key,CLIENT_TAB)
+    voting=bool(round_data.get('voting'))
+    revealed=bool(round_data.get('revealed'))
+    cue={'schema':SCHEMA, 'active':True,'client_tab':client_tab,
+         'activity':'vote' if voting else 'answer',
+         'game':game_key,
+         'title':str(round_data.get('title') or '')[:100],
+         'prompt':str(round_data.get('question') or '')[:300],
+         'round_code':str(round_data.get('code') or ''),
+         'deadline':round_data.get('deadline'),
+         'band':snapshot.get('band'),
+         'options':options, 'choice_keys':'ABCD'[:len(options)],
+         'state':'revealed' if revealed else 'open',
+         'instruction':'Open Radio Arcade → Live Games, enter round code, choose A–D',
+         'client_action':'open_tab'}
+    if revealed and 'winners' in round_data:
+        cue['winning_choices']=[int(i) for i in round_data['winners']]
+    return cue

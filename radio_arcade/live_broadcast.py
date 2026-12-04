@@ -48,6 +48,20 @@ def presentation_model(data,receiver=None,now=None):
         mode=data.get('mode') or 'standby')
 
 
+
+def vote_tally_label(count,total):
+    """Compact figures, keeping the status badge and tally separate."""
+    def compact(number):
+        if number >= 999_500_000:
+            return f'{number/1_000_000_000:.0f}B'
+        if number >= 999_500:
+            return f'{number/1_000_000:.0f}M' if number >= 10_000_000 else f'{number/1_000_000:.1f}M'
+        if number >= 10_000:
+            return f'{number/1_000:.0f}K'
+        return str(number)
+    percent=100*count/total if total else 0
+    return f'{compact(count)} / {percent:.0f}%'
+
 class BroadcastCanvas(QWidget):
     """Screen-only display: no transport, controllers, or game mutations."""
     def __init__(self,snapshot,receiver=None,*,demo=False,parent=None):
@@ -96,6 +110,59 @@ class BroadcastCanvas(QWidget):
         if align=='right':x-=metrics.horizontalAdvance(value)
         p.drawText(int(x),int(y+metrics.ascent()),value)
         return metrics.height()
+
+    @staticmethod
+    def _wrap_text(value, metrics, width):
+        """Wrap on measured glyph widths; handle long URLs/tokens too."""
+        result=[]
+        for paragraph in str(value).split('\n'):
+            if not paragraph:
+                result.append('');continue
+            line=''
+            for word in paragraph.split():
+                candidate=f'{line} {word}' if line else word
+                if metrics.horizontalAdvance(candidate)<=width:
+                    line=candidate
+                    continue
+                if line:
+                    result.append(line)
+                    line=''
+                # No whitespace inside a long token: break it at the glyph.
+                for letter in word:
+                    if line and metrics.horizontalAdvance(line+letter)>width:
+                        result.append(line)
+                        line=''
+                    line+=letter
+            if line:result.append(line)
+        return result or ['']
+
+    @classmethod
+    def fitted_lines(cls,value,width,height,*,size=24,min_size=13,max_lines=3,bold=True):
+        """Fit readable multi-line text in a fixed broadcast region.
+
+        Shrink only as necessary. Last-resort ellipsis applies solely to
+        pathological amounts of text, never to an ordinary second line.
+        """
+        for point_size in range(size,min_size-1,-1):
+            font=QFont('DejaVu Sans',point_size)
+            font.setBold(bold)
+            metrics=QFontMetrics(font)
+            lines=cls._wrap_text(value,metrics,width)
+            line_height=metrics.height()
+            if len(lines)<=max_lines and len(lines)*line_height<=height:
+                return point_size,lines,line_height
+        font=QFont('DejaVu Sans',min_size);font.setBold(bold)
+        metrics=QFontMetrics(font)
+        lines=cls._wrap_text(value,metrics,width)
+        last=metrics.elidedText(' '.join(lines[max_lines-1:]),Qt.TextElideMode.ElideRight,int(width))
+        return min_size,lines[:max_lines-1]+[last],metrics.height()
+
+    def wrapped(self,p,x,y,value,width,height,*,size=24,min_size=13,max_lines=3,color=INK,bold=True):
+        font_size,lines,line_height=self.fitted_lines(value,width,height,size=size,
+                        min_size=min_size,max_lines=max_lines,bold=bold)
+        for i,line in enumerate(lines):
+            self.text(p,x,y+i*line_height,line,font_size,color,bold)
+        return len(lines)*line_height
 
     def paintEvent(self,_event):
         try:
@@ -150,7 +217,9 @@ class BroadcastCanvas(QWidget):
         timer_colour=PINK if urgent and beat>.4 else GOLD
         self.text(p,71,201,label,24,MINT,True)
         self.text(p,70,234,d['timer'],108,timer_colour,True,max_width=800)
-        self.text(p,78,366,'ROUND  '+(d['code'] or '—'),22,MUTED,True)
+        self.text(p,78,349,'ROUND  '+(d['code'] or '—'),22,MUTED,True)
+        instruction='VOTE' if d['voting'] else 'ANSWER'
+        self.text(p,78,392,f'{instruction} IN RADIO ARCADE  ›  LIVE GAMES  ›  A–D',18,MINT,True)
         self.text(p,820,359,'VOTES' if d['voting'] else 'ENTRIES',15,MUTED,True)
         self.text(p,1007,374,str(d['total'] if d['voting'] else d['submissions']),35,MINT,True,align='right')
         # Right rail: rankings and special achievements.
@@ -171,55 +240,70 @@ class BroadcastCanvas(QWidget):
         self.text(p,1371,686,'✦  ACHIEVEMENT UNLOCKED',19,MINT,True)
         if notice:
             # Soft entrance pulse lasts under half a second, never flashes.
-            self.box(p,1367,727,470,91,'#18483E',MINT,13,1+round(self.feed.emphasis()*3))
-            self.text(p,1381,736,notice.get('callsign','?'),27,INK,True,max_width=200)
-            self.text(p,1807,742,notice.get('title',''),17,GOLD,True,align='right')
-            self.text(p,1382,781,notice.get('detail',''),18,MUTED,max_width=434)
+            self.box(p,1367,723,470,111,'#18483E',MINT,13,1+round(self.feed.emphasis()*3))
+            self.text(p,1381,728,notice.get('callsign','?'),25,INK,True,max_width=200)
+            self.text(p,1807,734,notice.get('title',''),16,GOLD,True,align='right')
+            self.wrapped(p,1382,776,notice.get('detail',''),435,50,size=17,
+                         min_size=13,max_lines=2,color=MUTED,bold=False)
         else:
             self.text(p,1379,740,'New bands  •  New SDRs',20,MUTED)
             self.text(p,1379,781,'Achievements appear as they happen.',17,MUTED)
         # Round prompt and answer ballot.
         self.box(p,36,448,1256,427,SURFACE,STROKE,23)
-        self.text(p,72,471,d['title'].upper(),23,PURPLE,True)
-        self.text(p,72,511,d['prompt'],30,INK,True,max_width=1178)
+        self.text(p,72,471,d['title'].upper(),23,PURPLE,True,max_width=1165)
+        # The question and choices have separate, measured wrapping regions.
+        # Never draw options across the tally/leaderboard column.
+        self.wrapped(p,72,506,d['prompt'],1178,92,size=27,min_size=16,
+                     max_lines=3,color=INK,bold=True)
         if not d['choices']:
             self.text(p,110,648,'NEXT ROUND STARTING SOON',33,MUTED,True)
         else:
             options=d['choices'][:4]
             active_vote=self.motion.values() if d['voting'] else []
             for i,choice in enumerate(options):
-                y=577+i*68
+                y=606+i*63
                 leading=i in d['leaders']
                 just_changed=d['voting'] and self.motion.pulse(i)
                 accent=ACCENTS[i]
                 highlight=MINT if leading else accent
                 stroke=highlight if leading or just_changed else '#345164'
-                self.box(p,72,y,1182,56,'#1C354B' if leading else '#182D41',stroke,11,2 if leading or just_changed else 1)
+                self.box(p,72,y,1182,58,'#1C354B' if leading else '#182D41',stroke,11,2 if leading or just_changed else 1)
                 if d['voting']:
                     fraction=active_vote[i] if i<len(active_vote) else 0
-                    if fraction>0:self.box(p,75,y+4,max(3,1176*fraction),48,'#245B58' if leading else '#293F63',None,9)
-                self.box(p,82,y+8,41,40,highlight,None,9)
+                    if fraction>0:self.box(p,75,y+4,max(3,1176*fraction),50,'#245B58' if leading else '#293F63',None,9)
+                self.box(p,82,y+9,41,40,highlight,None,9)
                 self.text(p,92,y+15,chr(65+i),19,BG,True)
-                self.text(p,140,y+11,choice,21,INK,True,max_width=765)
+                # The answer takes its own space; markers and counts occupy
+                # a fixed, non-overlapping right-hand segment.
+                answer_width=757 if d['voting'] else 975
+                point_size,lines,line_height=self.fitted_lines(choice,answer_width,50,
+                                        size=19,min_size=13,max_lines=2,bold=True)
+                top=y+max(3,(58-len(lines)*line_height)/2)
+                for j,line in enumerate(lines):
+                    self.text(p,140,top+j*line_height,line,point_size,INK,True)
                 if d['voting']:
                     count=d['counts'][i] if i<len(d['counts']) else 0
-                    pct=100*count/d['total'] if d['total'] else 0
-                    self.text(p,1170,y+13,f'{count}  /  {pct:0.0f}%',20,highlight,True,align='right')
-                    if leading:self.text(p,1008,y+14,'LEADING',15,MINT,True)
-                    elif just_changed:self.text(p,1008,y+14,'NEW VOTE',15,GOLD,True)
+                    if leading or just_changed:
+                        badge='LEADING' if leading else 'NEW VOTE'
+                        self.box(p,914,y+15,111,27,'#164C45' if leading else '#5A4723',None,8)
+                        self.text(p,926,y+18,badge,12,MINT if leading else GOLD,True)
+                    # Always right aligned and bounded strictly after badge.
+                    self.text(p,1221,y+14,vote_tally_label(count,d['total']),18,highlight,True,align='right')
                 elif d['revealed'] and leading:
-                    self.text(p,1180,y+12,'✓  WINNER',19,MINT,True,align='right')
+                    self.text(p,1221,y+15,'✓  WINNER',17,MINT,True,align='right')
         # SDR status: only show a countdown if an upstream controller reports one.
         self.box(p,36,895,1848,153,'#10283B',STROKE,24)
         self.text(p,72,914,'RECEIVING ON',16,MUTED,True)
-        self.text(p,72,942,d['receiver'],28,INK,True,max_width=590)
-        self.text(p,72,987,(d['band'] or 'BAND NOT REPORTED')+'  •  '+d['rx_state'].replace('_',' ').upper(),19,MINT,True)
+        self.wrapped(p,72,940,d['receiver'],620,58,size=24,min_size=15,
+                     max_lines=2,color=INK,bold=True)
+        self.text(p,72,1007,(d['band'] or 'BAND NOT REPORTED')+'  •  '+d['rx_state'].replace('_',' ').upper(),16,MINT,True,max_width=640)
         self.box(p,760,911,1091,117,'#173248',STROKE,17)
         self.text(p,788,922,'NEXT SDR SWITCH  •  PLANNED',17,MUTED,True)
         switch=d['switch']
         if switch:
             self.text(p,789,950,switch['label'],46,GOLD,True)
-            self.text(p,1090,965,switch['next'],22,INK,True,max_width=715)
+            self.wrapped(p,1090,954,switch['next'],718,60,size=22,
+                         min_size=14,max_lines=2,color=INK,bold=True)
         else:
             self.text(p,788,960,'NO SWITCH SCHEDULE REPORTED',24,MUTED,True)
         # Faint entrance line, not a fabricated transition deadline.

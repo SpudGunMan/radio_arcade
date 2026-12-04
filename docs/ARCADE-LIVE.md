@@ -105,3 +105,40 @@ RAGTIME_TEST_SOURCE=/storage5/dev/ragtime-arcade-test-20261204 \
 
 Open `http://10.168.1.109:6093/vnc.html`. The preview is a distinct window
 and does not change the real two-window test container.
+
+## Return-path / client-discovery design
+
+The RF answer path intentionally remains **one Radio Arcade App 1 submission**
+containing the round code and A–D. The host's mode, game choice, band vote,
+leaderboard and next-round instructions are *presentation and discovery data*,
+not part of the tiny answer format. Most importantly, the game host may be a
+strictly **receive-only** station.
+
+`radio_arcade.live_cues.public_cue(snapshot)` now produces a versioned,
+public-safe `radio-arcade.live-cue.v1` object with the current `client_tab`,
+activity, game, options, 8-character round code, deadline and optional
+winner information **only after reveal**. It deliberately omits private
+submissions and unrevealed results. This is a local, pure function, not an
+operational Internet endpoint or on-air announcement.
+
+We can later deliver the same cue through optional transports without
+changing the on-air packet format:
+
+1. **Stream overlay / voice net:** display or read the short code, game and
+   “Radio Arcade → Live Games” instruction. Fully offline clients can enter
+   the code manually and choose A–D.
+2. **Opt-in read-only HTTPS/SSE companion:** clients follow a selected event
+   URL, receive a compact cue on game/round/SDR changes, and display a
+   one-click `Open Live Games` notification. A QR code or shareable stream
+   link could simplify first-time joining. Clients must not auto-transmit or
+   submit private results over this channel. No service is implemented yet.
+3. **Optional authorized RF coordinator:** a separate TX-capable operator
+   could periodically announce the event/round cue on an agreed channel,
+   subject to channel budget and operator control. Never silently transmit
+   from the receive-only host or the stream SDR.
+
+A future game can map `client_tab` to a dedicated UI such as Globus while
+keeping the same answer envelope for multiple-choice rounds. Start with the
+generic Live Games tab so people on standalone and Ragtime plugin can answer
+without a new UI for every game. Public cues are advisory; the host validates
+the live round code and the actual application submission independently.

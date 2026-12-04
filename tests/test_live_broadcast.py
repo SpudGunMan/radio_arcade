@@ -2,7 +2,7 @@
 import json
 import time
 import pytest
-from radio_arcade.live_broadcast import presentation_model, BroadcastCanvas, DemoSource
+from radio_arcade.live_broadcast import presentation_model, BroadcastCanvas, DemoSource, vote_tally_label
 from radio_arcade.live_games import LiveGames, submission
 from radio_arcade.live_receivers import read_status
 from radio_arcade.service import ArcadeService
@@ -69,3 +69,47 @@ def test_qt_broadcast_render(monkeypatch):
     assert not hasattr(board,'_last_draw_error'),getattr(board,'_last_draw_error',None)
     assert frame.pixelColor(100,100)!=frame.pixelColor(950,600)
     board.close()
+
+
+def test_multi_line_wrapping_and_tally_separation():
+    from PySide6.QtWidgets import QApplication
+    app=QApplication.instance() or QApplication([])
+    prompt='When communicating in the amateur radio service, what action should the operator take if the transmitter produces unintended emissions interfering with another station?'
+    size,lines,height=BroadcastCanvas.fitted_lines(prompt,1178,92,size=27,min_size=16,max_lines=3)
+    assert 2 <= len(lines) <= 3
+    assert all(line for line in lines)
+    assert all(not line.endswith('…') for line in lines)
+    assert len(lines)*height<=92
+    choice='Which of the following describes a very long transmitter or antenna impedance mismatch that may impact the radio system efficiency?'
+    size,lines,height=BroadcastCanvas.fitted_lines(choice,757,50,size=19,min_size=13,max_lines=2)
+    assert len(lines)==2
+    assert all(not line.endswith('…') for line in lines)
+    assert len(lines)*height<=50
+    # Badge stops at 1025; the tally occupies only 1037..1221.
+    from PySide6.QtGui import QFont,QFontMetrics
+    for n in (0,1,23,1234,999999,123456789):
+        label=vote_tally_label(n,max(1,n))
+        font=QFont('DejaVu Sans',18);font.setBold(True)
+        width=QFontMetrics(font).horizontalAdvance(label)
+        assert width < 196,(label,width)
+        assert 1221-width>1025,(label,width)
+
+
+def test_public_cue_is_route_metadata_not_radio_packet(tmp_path):
+    from radio_arcade.live_cues import public_cue, SCHEMA
+    live=LiveGames(tmp_path/'event.db',clock=lambda:1000)
+    live.start(1,mode='party',reveal_seconds=1)
+    private=live.snapshot()
+    cue=public_cue(private)
+    assert cue['schema']==SCHEMA
+    assert cue['client_tab']=='arcade:live'
+    assert cue['choice_keys']=='ABCD'
+    assert cue['round_code']==private['round']['code']
+    assert 'winning_choices' not in cue
+    assert 'correct' not in str(cue).lower()
+    assert 'entries' not in cue
+    live.reveal()
+    assert 'winning_choices' in public_cue(live.snapshot())
+    live.end()
+    assert public_cue(live.snapshot())['active'] is False
+    live.close()
