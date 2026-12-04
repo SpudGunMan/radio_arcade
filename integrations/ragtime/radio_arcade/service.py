@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 import secrets
 import threading
 import time
@@ -1740,6 +1741,12 @@ class ArcadeService:
             if packet.kind == Kind.LIVE_SUBMISSION:
                 # Receiver metadata is local ingress context, never player-supplied payload.
                 provenance = (ref or {}).get("receiver_context") or {}
+                if not provenance:
+                    # Explicitly opt into locally reported receiver attribution.
+                    # Never trust an SDR identity embedded in the RF packet.
+                    from .live_receivers import receiver_context
+                    status_path = os.environ.get("RADIO_ARCADE_RECEIVER_STATUS_FILE")
+                    provenance = receiver_context(status_path) if status_path else {}
                 if self.live_games.receive(packet,receiver=provenance.get("id"),band=provenance.get("band")):
                     self._emit("live_games_updated")
                 return  # Never enter the normal game ACK / invite path.

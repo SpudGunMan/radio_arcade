@@ -75,6 +75,25 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+  # Optional, isolated no-RF broadcast presentation preview. Does not share
+  # fake-air, the two Ragtime stations, or any real stream credentials.
+  live-preview:
+    profiles: ["live-preview"]
+    image: ragtime-pixelqso-ux:local
+    init: true
+    shm_size: 256m
+    ports:
+      - "${RAGTIME_TEST_BIND:-10.168.1.109}:${ARCADE_LIVE_PREVIEW_PORT:-6093}:6080"
+    environment:
+      APP_DIR: /workspace
+      APP_COMMAND: /opt/app-venv/bin/python -m radio_arcade.live_broadcast --demo --windowed
+      PYTHONPATH: /workspace
+      SCREEN_WIDTH: "1600"
+      SCREEN_HEIGHT: "900"
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - .:/workspace:ro
+
 volumes:
   ragtime-build:
   ragtime-data:

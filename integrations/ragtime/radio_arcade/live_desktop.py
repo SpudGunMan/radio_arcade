@@ -68,6 +68,11 @@ def show_live_games(parent):
     reveal=QPushButton("Reveal");reveal.clicked.connect(lambda:action(e.live_games.reveal));row.addWidget(reveal)
     next_round=QPushButton("Next round");next_round.clicked.connect(advance);row.addWidget(next_round)
     end=QPushButton("End event");end.clicked.connect(lambda:action(e.live_games.end));row.addWidget(end)
+    from .live_broadcast import show_broadcast
+    screen=QPushButton("Broadcast View  ⛶")
+    screen.setToolTip("Open 16:9 presentation; press F11 for fullscreen, Esc to close")
+    screen.clicked.connect(lambda:show_broadcast(parent))
+    root.insertWidget(2,screen)
     def refresh():
         if parent.engine is not e:d.close();return
         data=e.live_games.snapshot();r=data["round"]

@@ -50,3 +50,58 @@ individual ballot selections remain private in the UI. Existing trivia data is m
 The live-game tests use a controllable clock and temporary database to exercise
 rotation, ballots, scoring, restart persistence, expiration and migration
 without RF.
+
+## 16:9 broadcast board
+
+Open **Live Games → Broadcast View** from standalone Radio Arcade, or run the
+read-only viewer against a locally hosted live event:
+
+```sh
+python3 -m radio_arcade.live_broadcast --db /path/to/radio-arcade.sqlite3.live.sqlite3
+```
+
+The default database is the host's normal `RADIO_ARCADE_HOME` location. Press
+F11 for fullscreen and Esc to close. To exercise animations without RF,
+SQLite files or an SDR, run:
+
+```sh
+python3 -m radio_arcade.live_broadcast --demo --windowed
+```
+
+The banner **DEMO** is always visible in this mode. The viewer never sends,
+changes rounds, tunes SDRs, or starts an internet broadcast. It reads the
+host's persisted game results. The screen has the tournament leaderboard,
+answer/ballot choices, animated vote bars, recipient achievements and a large
+phase deadline. The receiver field reads a local status file (default
+`/run/radio/tuning-status.json`); the next-switch time is displayed as
+*planned*, and **no ETA is shown** unless the rotator supplied one.
+
+Receiver-achievement attribution is an explicit host opt-in:
+
+```sh
+RADIO_ARCADE_RECEIVER_STATUS_FILE=/run/radio/tuning-status.json
+```
+
+Only a valid local `kiwi_requested` visit with a receiver ID, valid band and
+future planned handoff can be attached to a received player packet. No player
+can claim an SDR by sending data. Any other receiver state records the player
+answer but cannot earn an SDR achievement. The host does not create points
+for extra SDR hits. A single answer received through several SDRs is counted
+once, while trusted receiver observations may create separate achievements.
+This is local reported receiver context, not proof of RF coverage or a
+transmitter's physical location.
+
+### Isolated no-RF preview container
+
+The two-station Ragtime fake-air test remains at port `6092`. An independent,
+optional 1600x900 noVNC preview of the Arcade Live broadcast board uses port
+`6093` and synthetic votes (always labeled DEMO). It never starts a modem,
+SDR, encoder or external broadcast:
+
+```sh
+RAGTIME_TEST_SOURCE=/storage5/dev/ragtime-arcade-test-20261204 \
+  docker compose -f compose.ragtime-test.yaml --profile live-preview up -d live-preview
+```
+
+Open `http://10.168.1.109:6093/vnc.html`. The preview is a distinct window
+and does not change the real two-window test container.
