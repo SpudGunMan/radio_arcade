@@ -43,3 +43,36 @@ using the previously built `radio-stream:ragtime-spotting` image, its persistent
 `/state/arcade/stream-python-deps` directory can contain PyYAML 6.0.2 (and be
 added to `PYTHONPATH` in `/opt/stream.sh`). Future images may instead bundle
 PyYAML at build time. The `/config/global-7110.yaml` profile stays untouched.
+
+## Important: separate PulseAudio / PipeWire servers
+
+The production container uses two separate audio graphs: the primary
+PulseAudio at `unix:/run/radio/pulse/native` provides `rx_audio` (the SDR
+sink and Twitch encoder input), while Ragtime/Ear uses its own PipeWire at
+`/run/radio/ear-runtime/pulse/native`. When the stream supervisor is
+launched from `launch-stream.sh`, it inherits Ragtime's PipeWire environment
+unless explicitly corrected. **That causes every SDR to fail with**
+`[PulseAudio outdev] Stream failed` / `Could not write header`, even when
+Kiwi connections successfully deliver PCM samples.
+
+`scripts/stream-session-supervisor.sh` therefore resets `PULSE_SERVER`,
+`PULSE_SINK`, and `PULSE_SOURCE` for itself and all receiver/encoder children.
+The production `launch-stream.sh` also passes those values explicitly as a
+second line of defense. Keep the two audio servers independent—do not change
+Data2G or Ragtime's PipeWire settings. Diagnosis:
+
+```sh
+# Primary PulseAudio MUST contain rx_audio:
+PULSE_SERVER=unix:/run/radio/pulse/native pactl list short sinks
+# Private PipeWire contains d2g_rx, NOT rx_audio:
+PULSE_SERVER=unix:/run/radio/ear-runtime/pulse/native pactl list short sinks
+# Current audio samples should update the heartbeat at least once a second:
+stat /run/radio/kiwi-audio-heartbeat
+```
+
+For a reproducible production smoke test, run an authorized receiver through
+`kiwi-once.py` to the same FFmpeg/PulseAudio path, then check that
+`/run/radio/tuning-status.json` reports an active receiver and a fresh
+`/run/radio/kiwi-audio-heartbeat`. Never treat encoder-alive alone as
+receiver-audio-alive. A fresh audio heartbeat and signal energy on
+`rx_audio.monitor` are independent evidence that real audio flows.
