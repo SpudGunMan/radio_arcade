@@ -103,3 +103,51 @@ def test_atlas_version_is_stable_for_published_four_hex_codes():
         {'lat':-54.48,'lon':-37.08,'letter':'C'},
         {'lat':-15.97,'lon':-5.72,'letter':'D'},
     ]
+
+
+def test_recent_geography_targets_and_clues_do_not_repeat_across_events(tmp_path,monkeypatch):
+    from radio_arcade import live_games
+    from radio_arcade.live_extended import reconstruct
+    path=tmp_path/'variety.db'
+    clock=Clock()
+    host=LiveGames(path,clock)
+    # Force the starting code toward the same map on every new event.
+    monkeypatch.setattr(live_games,'new_typed_code',lambda key:0x548E)
+    seen=[];prompts=[];codes=set()
+    for i in range(45):
+        host.start(1,mode='fixed',game='geography')
+        r=host.snapshot()['round']
+        assert r['code'] not in codes
+        codes.add(r['code'])
+        assert reconstruct(r['extended_code'])['prompt']==r['question']
+        row=host.db.execute('SELECT correct FROM live_rounds WHERE code=?',(int(r['code'],16),)).fetchone()
+        country=markers_for_code(r['code'])[row[0]].answer.casefold()
+        assert country not in seen[-40:]
+        assert r['question'] not in prompts[-40:]
+        seen.append(country);prompts.append(r['question'])
+        host.reveal();host.end()
+        if i==20:
+            host.close();host=LiveGames(path,clock)
+    host.close()
+
+
+def test_country_and_prefix_share_recent_target_history(tmp_path,monkeypatch):
+    from radio_arcade import live_games
+    host=LiveGames(tmp_path/'shared.db',Clock())
+    # Locate the same target by country and prefix using real atlas codes.
+    country_code=next(c for c in range(0x5000,0x5800) if any(m.answer=='Saudi Arabia' for m in markers_for_code(f'{c:04X}')))
+    prefix_code=next(c for c in range(0x5800,0x6000) if any(m.clue=='HZ' for m in markers_for_code(f'{c:04X}')))
+    marker=next(i for i,m in enumerate(markers_for_code(f'{country_code:04X}')) if m.answer=='Saudi Arabia')
+    monkeypatch.setattr(live_games,'new_typed_code',lambda key:country_code)
+    monkeypatch.setattr(live_games.secrets,'randbelow',lambda n:marker)
+    host.start(1,game='geography')
+    assert host.snapshot()['round']['question']=='Locate the country: Saudi Arabia'
+    host.reveal();host.end()
+    monkeypatch.setattr(live_games,'new_typed_code',lambda key:prefix_code)
+    monkeypatch.setattr(live_games.secrets,'randbelow',lambda n:0)
+    host.start(1,game='geography')
+    r=host.snapshot()['round']
+    row=host.db.execute('SELECT correct FROM live_rounds WHERE code=?',(int(r['code'],16),)).fetchone()
+    assert markers_for_code(r['code'])[row[0]].answer!='Saudi Arabia'
+    assert r['question']!='Find callsign prefix: HZ'
+    host.close()

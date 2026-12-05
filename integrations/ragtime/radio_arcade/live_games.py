@@ -18,6 +18,7 @@ TRIVIA = 20
 POINTS = 100
 DEFAULT_MINUTES = 60
 REVEAL_SECONDS = 90
+GEO_RECENT_ROUNDS = 40
 # Pinned NCVEC public-domain pools, excluding figure-dependent questions.
 # The ordering is frozen because extended codes reconstruct questions offline.
 from .live_trivia_bank import trivia_questions,TRIVIA_PERMUTATIONS
@@ -121,6 +122,47 @@ class LiveGames:
         r = self.db.execute("SELECT * FROM live_rounds WHERE event=? ORDER BY ordinal DESC,deadline DESC LIMIT 1", (event["id"],)).fetchone()
         return event, r
 
+    def _new_geography_target(self, code):
+        """Prefer unseen recent targets, not just distinct round IDs.
+
+        Persisted round history covers both clue modes and event boundaries.
+        Existing codes still reconstruct exactly the same four markers.
+        If the remaining nonce space cannot supply a fresh target, select
+        the least recently used available target rather than reusing a code.
+        """
+        recent = self.db.execute(
+            "SELECT code,correct,prompt FROM live_rounds WHERE game_key='geography' "
+            "ORDER BY rowid DESC LIMIT ?", (GEO_RECENT_ROUNDS,)).fetchall()
+        countries,clues = {},{}
+        for age,row in enumerate(recent):
+            if not 0 <= row['correct'] < 4:
+                continue
+            old_code=f"{row['code']:04X}"
+            marker=markers_for_code(old_code)[row['correct']]
+            countries.setdefault(marker.answer.casefold(),age)
+            clues.setdefault((row['prompt'] or clue_for(old_code,row['correct'])).casefold(),age)
+        used={r[0] for r in self.db.execute(
+            "SELECT code FROM live_rounds WHERE code BETWEEN 20480 AND 24575")}
+        best=None
+        for _ in range(NONCE_SIZE):
+            if code not in used:
+                short=f'{code:04X}'
+                markers=markers_for_code(short)
+                ages=[min(countries.get(m.answer.casefold(),GEO_RECENT_ROUNDS),
+                          clues.get(clue_for(short,i).casefold(),GEO_RECENT_ROUNDS))
+                      for i,m in enumerate(markers)]
+                fresh=[i for i,age in enumerate(ages) if age==GEO_RECENT_ROUNDS]
+                if fresh:
+                    return code,fresh[secrets.randbelow(len(fresh))]
+                age=max(ages)
+                if best is None or age>best[0]:
+                    best=(age,code,[i for i,v in enumerate(ages) if v==age])
+            code=next_candidate(code)
+        if best is not None:
+            _,code,indices=best
+            return code,indices[secrets.randbelow(len(indices))]
+        raise ValueError("No unused four-character codes remain for this game type; create a fresh isolated event database after archiving the old one")
+
     def _new_round(self, event, game_key, options=None):
         eid = event["id"]
         if game_key == "dx_checkin":
@@ -146,20 +188,18 @@ class LiveGames:
         # be accepted for a later round. Search the complete 4096-code type
         # space before failing closed rather than guessing/reusing a code.
         code = new_typed_code(game_key)
-        for _ in range(NONCE_SIZE):
-            if not self.db.execute("SELECT 1 FROM live_rounds WHERE code=?", (code,)).fetchone():
-                break
-            code = next_candidate(code)
-        else:
-            raise ValueError("No unused four-character codes remain for this game type; create a fresh isolated event database after archiving the old one")
         if game_key == "geography":
-            # The correct marker is deliberately NOT deterministically
-            # derivable from the code; the host selects it separately.
-            correct = secrets.randbelow(4)
-            marker_code = f'{code:04X}'
-            prompt = clue_for(marker_code,correct)
+            code,correct = self._new_geography_target(code)
+            prompt = clue_for(f'{code:04X}',correct)
             choices = ['Map location '+letter for letter in 'ABCD']
             index = -1
+        else:
+            for _ in range(NONCE_SIZE):
+                if not self.db.execute("SELECT 1 FROM live_rounds WHERE code=?", (code,)).fetchone():
+                    break
+                code = next_candidate(code)
+            else:
+                raise ValueError("No unused four-character codes remain for this game type; create a fresh isolated event database after archiving the old one")
         descriptor=make_descriptor(game_key,f'{code:04X}',question_index=index,
                                    choices=choices,correct=correct,options=options)
         ordinal = self.db.execute("SELECT COALESCE(MAX(ordinal),0)+1 FROM live_rounds WHERE event=?", (eid,)).fetchone()[0]
