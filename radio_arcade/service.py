@@ -14,6 +14,7 @@ from .discovery import (Availability, STATUS_CHOICES, STATUS_LABELS, Hand, decod
                         decode_request, decode_ragtime_hand, encode_hand, encode_request, game_bits,
                         interested, response_channel, round_tag)
 from .debuglog import opaque_logger
+from .live_rx_diagnostics import trace as trace_live_rx
 from .store import SessionStore
 from .wire import (Kind, Packet, CompactFrame, decode, decode_action, decode_roster, decode_roster_state, encode,
                    encode_action, encode_roster, encode_roster_state, encode_snapshot, decode_snapshot,
@@ -1758,23 +1759,31 @@ class ArcadeService:
             if packet.source != self.callsign:
                 self._last_rx_activity = time.monotonic()
             if packet.kind == Kind.LIVE_SUBMISSION:
-                # Receiver metadata is local ingress context, never player-supplied payload.
-                provenance = (ref or {}).get("receiver_context") or {}
+                # Data2G's monitor sees many frames that are not Arcade App
+                # packets. This log begins only after a complete wire decode.
+                ingress=(ref or {}).get('group') or 'D2G'
+                code=f'{packet.session:04X}'
+                trace_live_rx('packet_decoded',group=ingress,callsign=packet.source,code=code)
+                provenance=(ref or {}).get('receiver_context') or {}
                 if not provenance:
-                    # Explicitly opt into locally reported receiver attribution.
-                    # Never trust an SDR identity embedded in the RF packet.
                     from .live_receivers import receiver_context
-                    status_path = os.environ.get("RADIO_ARCADE_RECEIVER_STATUS_FILE")
-                    provenance = receiver_context(status_path) if status_path else {}
+                    status_path=os.environ.get('RADIO_ARCADE_RECEIVER_STATUS_FILE')
+                    provenance=receiver_context(status_path) if status_path else {}
+                def report(stage,reason):
+                    trace_live_rx(stage,group=ingress,callsign=packet.source,code=code,
+                                  reason=reason,receiver=provenance.get('id') or 'unknown',
+                                  band=provenance.get('band') or 'unknown')
                 if self.live_games.receive(packet,receiver=provenance.get('id'),
                         band=provenance.get('band'),receiver_lat=provenance.get('lat'),
-                        receiver_lon=provenance.get('lon')):
-                    self._emit("live_games_updated")
+                        receiver_lon=provenance.get('lon'),diagnostic=report):
+                    self._emit('live_games_updated')
                 return  # Never enter the normal game ACK / invite path.
             if self._score_witness is not None:
                 self._score_witness.receive(packet)  # observe public packets only; no RF side effects
             self._handle(packet,ref=ref)
         except (ValueError, KeyError, IndexError, UnicodeDecodeError) as exc:
+            trace_live_rx('invalid_wire_packet',group=(ref or {}).get('group') or 'D2G',
+                          reason=type(exc).__name__)
             self._emit("protocol_error", error=str(exc))
 
     def _observe(self, packet: Packet) -> None:

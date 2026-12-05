@@ -20,7 +20,7 @@ class Settings:
     group: str = "RAGAMES"
     broadcast_mode: str = ""
     # Explicit opt-in until live on-air/Hands interoperability is verified.
-    broadcast_framing: str = "native"  # native, ragtime
+    broadcast_framing: str = "ragtime"  # recommended D2G; native remains opt-in for old RAGAMES
     color_scheme: str = "midnight"
     sound_enabled: bool = False
     ai_difficulty: str = "standard"  # casual, standard, challenging; practice only

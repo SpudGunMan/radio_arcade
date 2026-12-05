@@ -13,7 +13,7 @@ Siege have playable native boards and controls. More specialized games use
 browser interface. The lobby also retains **Open full app** for the complete
 standalone experience. Old Ragtime builds without plugin tabs fall back to
 that same desktop/browser frontend. All views share the existing v6 game engine; the
-plugin never opens Data2G itself. The native canvas deliberately retains
+plugin never opens Data2G itself for transmission. An explicitly enabled, receive-only stream compatibility listener can optionally open the legacy RAGAMES group to count old native Arcade Live packets. The native canvas deliberately retains
 Radio Arcade's midnight-blue arena, mint/violet/amber visual identity, branded
 game cards and turn banners, while Ragtime renders its own tabs, menus, lists
 and input controls. Game boards stay readable in both Ragtime themes.
@@ -388,3 +388,11 @@ There is **no Cancel CQ control or new timeout/expiry feature**. Ragtime's
 plugin SDK cannot withdraw an accepted outgoing packet, so such controls
 would be misleading. Queued broadcasts report Ragtime's actual state.
 See `docs/ragtime-plugin-hand-support.md`.
+
+## Legacy Arcade Live receive compatibility (stream only)
+
+Standalone Radio Arcade now defaults to **Ragtime-compatible (D2G)** framing on fresh settings. Existing explicitly saved `native`/RAGAMES preferences remain unchanged. Choose the framing option in the standalone settings to switch.
+
+On a stream with a local Data2G host, set `RADIO_ARCADE_LEGACY_RX_ENABLED=1` in the Ragtime plugin process environment. It starts a separate **receive-only** KISS client and opens `BCAST OPEN RAGAMES` locally. It forwards *only* decoded native `LIVE_SUBMISSION` records to the existing live game engine. It cannot transmit, acknowledge, join tables or change a radio mode. Set optional `RADIO_ARCADE_LEGACY_RX_HOST`, `RADIO_ARCADE_LEGACY_RX_COMMAND_PORT` and `RADIO_ARCADE_LEGACY_RX_KISS_PORT` if needed (defaults `127.0.0.1:8300` and KISS `8100`). This helper requires local access to the Data2G command and KISS ports; do not expose them publicly. It reconnects on failure, and remains disabled on normal Ragtime client installations.
+
+Set `RADIO_ARCADE_RX_TRACE_FILE=/state/arcade/live-ingress.log` to log `packet_decoded`, accepted, duplicate and rejected Live game submissions by **group, callsign, round code and reason**. Ragtime-framed packets also log `ragtime_app_record`; legacy listener connection health logs `legacy_group_opened` or `legacy_group_unavailable`. Missing receiver coordinates are identified as valid but unscored DX check-ins. This log contains no raw RF payload, user-entered answers, secrets or credentials. A callsign in the Data2G monitor alone is not a confirmed application check-in.

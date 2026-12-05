@@ -597,6 +597,10 @@ class RagtimeTransport:
                 frame = encode(packet)
             else:
                 packet = decode(frame)
+            if isinstance(packet, Packet) and packet.kind == Kind.LIVE_SUBMISSION:
+                from .live_rx_diagnostics import trace as trace_live_rx
+                trace_live_rx('ragtime_app_record',group='D2G',callsign=sender,
+                              code=f'{packet.session:04X}')
             # The outer App sender is authenticated by Ragtime's record header;
             # never accept a contradictory Radio Arcade sender claim.
             if isinstance(packet, Packet):
@@ -754,6 +758,7 @@ class RagtimeArcade:
         self.transport = RagtimeTransport(plugin)
         self.transport.compact_game_frames = not self.legacy_game_wire
         self.engine = None
+        self.legacy_listener = None
         self.spectators = None
         self._watch_card_state = {}
         self.controller = None
@@ -865,6 +870,9 @@ class RagtimeArcade:
             self.plugin.log("Cannot persist Radio Arcade compatibility mode:", exc)
 
     def _create_engine(self):
+        if self.legacy_listener is not None:
+            self.legacy_listener.close()
+            self.legacy_listener = None
         self.geo_challenge.stop()
         if self.world_globus.session_id:
             self.world_globus.disable()  # New station/engine must not reuse prior game overlay.
@@ -908,6 +916,18 @@ class RagtimeArcade:
             self._card_queue_timer.cancel()
             self._card_queue_timer = None
         self.engine.subscribe(self._engine_event)
+        # Optional stream-side read-only compatibility for native RAGAMES
+        # submissions. Never instantiates a second transmitting engine.
+        if os.getenv('RADIO_ARCADE_LEGACY_RX_ENABLED') == '1':
+            from .live_legacy_listener import LegacyLiveListener
+            try:
+                self.legacy_listener = LegacyLiveListener(
+                    self._legacy_live_frame,
+                    host=os.getenv('RADIO_ARCADE_LEGACY_RX_HOST', '127.0.0.1'),
+                    command_port=int(os.getenv('RADIO_ARCADE_LEGACY_RX_COMMAND_PORT', '8300')),
+                    kiss_port=int(os.getenv('RADIO_ARCADE_LEGACY_RX_KISS_PORT', '8100')))
+            except (ValueError, OSError) as exc:
+                self.plugin.log('Read-only legacy receive listener unavailable:', exc)
         settings = Settings(callsign=self.plugin.call, transport="broadcast",
                             host="Ragtime", group="RAGTIME",
                             tx_enabled=True, station_id_mode="auto")
@@ -1689,7 +1709,14 @@ class RagtimeArcade:
         if not self.plugin.poll():
             self.qt_app.quit()
 
+    def _legacy_live_frame(self, frame, ref):
+        if self.engine is not None:
+            self.engine.receive_frame(frame, ref=ref)
+
     def _close_engine(self):
+        if self.legacy_listener is not None:
+            self.legacy_listener.close()
+            self.legacy_listener = None
         if getattr(self, "_activity_filter", None) is not None and self.qt_app is not None:
             self.qt_app.removeEventFilter(self._activity_filter)
             self._activity_filter = None

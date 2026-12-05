@@ -291,43 +291,62 @@ class LiveGames:
                 self._new_round(e,e["game_key"])
             return True
 
-    def receive(self,p, *, receiver=None, band=None, receiver_lat=None, receiver_lon=None):
+    def receive(self,p, *, receiver=None, band=None, receiver_lat=None, receiver_lon=None,
+                diagnostic=None):
+        def report(stage, reason):
+            if diagnostic is not None:
+                diagnostic(stage, reason)
+
         if (p.kind!=Kind.LIVE_SUBMISSION or p.game!=TRIVIA or p.destination!="*" or p.sequence or p.revision or p.flags
                 or not re.fullmatch(r"[A-Z0-9/-]{1,15}",p.source)):
+            report('rejected', 'invalid_app_header')
             return False
         with self.lock,self.db:
             e,r=self._active()
-            if not e or not r or e['ended'] is not None or r['revealed'] is not None or r['code']!=p.session or self.clock()>=r['deadline']:
+            if not e or not r or e['ended'] is not None:
+                report('rejected', 'no_active_event')
+                return False
+            if r['code']!=p.session:
+                report('rejected', 'round_code_mismatch')
+                return False
+            if r['revealed'] is not None:
+                report('rejected', 'round_already_revealed')
+                return False
+            if self.clock()>=r['deadline']:
+                report('rejected', 'round_deadline_expired')
                 return False
             if r['game_key']=='dx_checkin':
                 try:grid=decode_grid(p.payload)
-                except ValueError:return False
-                return self._receive_dx(e,r,p.source,grid,receiver,band,receiver_lat,receiver_lon)
-            if len(p.payload)!=1 or p.payload[0]>3:
+                except ValueError:
+                    report('rejected', 'invalid_dx_grid')
+                    return False
+                return self._receive_dx(e,r,p.source,grid,receiver,band,receiver_lat,receiver_lon,
+                                        report=report)
+            if len(p.payload)!=1 or p.payload[0]>=len(json.loads(r['choices'])):
+                report('rejected', 'invalid_choice')
                 return False
-            if (not e or e["ended"] is not None or not r or r["code"]!=p.session or r["revealed"] is not None
-                    or self.clock()>=r["deadline"] or p.payload[0]>=len(json.loads(r["choices"]))):
+            now=self.clock()
+            inserted=self.db.execute("INSERT OR IGNORE INTO live_entries VALUES(?,?,?,?)",(p.session,p.source,p.payload[0],now)).rowcount==1
+            stored=self.db.execute("SELECT answer FROM live_entries WHERE code=? AND callsign=?", (p.session,p.source)).fetchone()
+            if not stored or stored[0]!=p.payload[0]:
+                report('rejected', 'changed_answer_after_submission')
                 return False
-            now = self.clock()
-            inserted = self.db.execute("INSERT OR IGNORE INTO live_entries VALUES(?,?,?,?)",(p.session,p.source,p.payload[0],now)).rowcount==1
-            # Only the receiving host may supply provenance. A repeated,
-            # identical answer can add coverage, never another answer/vote.
-            stored = self.db.execute("SELECT answer FROM live_entries WHERE code=? AND callsign=?", (p.session,p.source)).fetchone()
-            if not stored or stored[0] != p.payload[0]:
-                return inserted
             if r["game_key"] not in GAMES:
+                report('accepted' if inserted else 'duplicate', 'vote_recorded' if inserted else 'vote_already_recorded')
                 return inserted
             if inserted:
                 self._achievement(e,r,p.source,"Answer received","New submission",now)
-            receiver = str(receiver or "").strip()[:100]
-            band = str(band or "").strip()[:30]
+            receiver=str(receiver or "").strip()[:100]
+            band=str(band or "").strip()[:30]
             if not receiver:
+                report('accepted' if inserted else 'duplicate', 'answer_recorded' if inserted else 'answer_already_recorded')
                 return inserted
-            before = self.db.execute("""SELECT DISTINCT x.receiver,x.band FROM live_receptions x
+            before=self.db.execute("""SELECT DISTINCT x.receiver,x.band FROM live_receptions x
                 JOIN live_rounds r ON x.code=r.code WHERE r.event=? AND x.callsign=?""", (e["id"],p.source)).fetchall()
-            round_receivers = {x[0] for x in self.db.execute("SELECT DISTINCT receiver FROM live_receptions WHERE code=? AND callsign=?", (p.session,p.source))}
-            added = self.db.execute("INSERT OR IGNORE INTO live_receptions VALUES(?,?,?,?,?)", (p.session,p.source,receiver,band,now)).rowcount
+            round_receivers={x[0] for x in self.db.execute("SELECT DISTINCT receiver FROM live_receptions WHERE code=? AND callsign=?", (p.session,p.source))}
+            added=self.db.execute("INSERT OR IGNORE INTO live_receptions VALUES(?,?,?,?,?)", (p.session,p.source,receiver,band,now)).rowcount
             if not added:
+                report('accepted' if inserted else 'duplicate', 'answer_recorded' if inserted else 'reception_already_recorded')
                 return inserted
             if receiver not in {x[0] for x in before}:
                 self._achievement(e,r,p.source,"New SDR",receiver,now)
@@ -335,13 +354,16 @@ class LiveGames:
                 self._achievement(e,r,p.source,"New band",band,now)
             if round_receivers and receiver not in round_receivers:
                 self._achievement(e,r,p.source,f"SDR #{len(round_receivers)+1} this round",receiver,now)
+            report('accepted', 'answer_recorded' if inserted else 'new_receiver_reception')
             return True
 
-    def _receive_dx(self,e,r,callsign,grid,receiver,band,lat,lon):
+    def _receive_dx(self,e,r,callsign,grid,receiver,band,lat,lon,*,report=None):
+        report=report or (lambda *_args: None)
         now=self.clock()
         prior=self.db.execute('SELECT grid FROM live_dx_checkins WHERE code=? AND callsign=?',
                               (r['code'],callsign)).fetchone()
         if prior is not None and prior['grid']!=grid:
+            report('rejected', 'changed_grid_after_checkin')
             return False  # Cannot switch claimed location mid-round.
         fresh=self.db.execute('INSERT OR IGNORE INTO live_dx_checkins VALUES(?,?,?,?)',
                               (r['code'],callsign,grid,now)).rowcount==1
@@ -351,6 +373,8 @@ class LiveGames:
         band=str(band or '').strip()[:30]
         # Only receiver-side coordinates can create a DX record.
         if not receiver or position is None:
+            report('accepted' if fresh else 'duplicate',
+                   'dx_checkin_unscored_missing_receiver_coordinates' if fresh else 'dx_checkin_already_recorded')
             return fresh
         km=distance_km(grid,*position)
         prior=self.db.execute('SELECT receiver,band,distance_km FROM live_dx_receptions WHERE code=? AND callsign=?',
@@ -372,7 +396,9 @@ class LiveGames:
                 self._achievement(e,r,callsign,'Personal DX record',f'{km:,.0f} km via {receiver}',now)
             elif km>best:
                 self._achievement(e,r,callsign,'Round DX record',f'{km:,.0f} km via {receiver}',now)
+            report('accepted', 'dx_checkin_scored' if fresh else 'dx_new_receiver_scored')
             return True
+        report('accepted' if fresh else 'duplicate', 'dx_checkin_scored' if fresh else 'dx_reception_already_recorded')
         return fresh
 
     def _dx_leaders(self,code):

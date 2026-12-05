@@ -860,8 +860,8 @@ class SettingsDialog(QDialog):
         self.transport.setCurrentIndex(max(0, self.transport.findData(settings.transport)))
         self.group = QLineEdit(settings.group)
         self.broadcast_framing = QComboBox()
+        self.broadcast_framing.addItem("Ragtime compatible (D2G) · recommended", "ragtime")
         self.broadcast_framing.addItem("Native / legacy (RAGAMES)", "native")
-        self.broadcast_framing.addItem("Ragtime compatible (D2G)", "ragtime")
         self.broadcast_framing.setCurrentIndex(max(
             0, self.broadcast_framing.findData(settings.broadcast_framing)))
         self.broadcast_mode = QLineEdit(settings.broadcast_mode)
