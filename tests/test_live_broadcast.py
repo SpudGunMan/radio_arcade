@@ -67,7 +67,7 @@ def test_qt_broadcast_render(monkeypatch):
     frame=QImage(1280,720,QImage.Format.Format_RGB32)
     board.render(frame)
     assert not hasattr(board,'_last_draw_error'),getattr(board,'_last_draw_error',None)
-    assert frame.pixelColor(100,100)!=frame.pixelColor(950,600)
+    assert frame.pixelColor(100,100)!=frame.pixelColor(12,100)  # panel vs quiet backdrop
     board.close()
 
 

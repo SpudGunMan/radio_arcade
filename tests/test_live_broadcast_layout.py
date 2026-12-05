@@ -84,10 +84,10 @@ def test_shows_end_and_no_receiver_without_crash():
 
 def test_header_pills_fit_and_layout_preserves_aspect_ratio():
     app=QApplication.instance() or QApplication([])
-    brand=QFont('DejaVu Sans',36);brand.setBold(True)
-    simulation=QFont('DejaVu Sans',13);simulation.setBold(True)
-    assert 149+QFontMetrics(brand).horizontalAdvance('RADIO ARCADE')+22 < 585
-    assert QFontMetrics(simulation).horizontalAdvance('SIMULATION') < 195-30
+    brand=QFont('DejaVu Sans',32);brand.setBold(True)
+    simulation=QFont('DejaVu Sans',16);simulation.setBold(True)
+    assert 124+QFontMetrics(brand).horizontalAdvance('RADIO ARCADE')+12 < 508
+    assert QFontMetrics(simulation).horizontalAdvance('DEMO') < 125-30
     board=BroadcastCanvas(lambda:sample_state(voting=False,code='1E7B',
                              choices=['A','B','C','D']),lambda:{},demo=True)
     for w,h in ((1920,1080),(1366,768),(1280,800),(960,540)):
@@ -116,7 +116,7 @@ def test_geography_stream_map_renders_before_and_after_reveal(tmp_path):
         assert not hasattr(board,'_last_draw_error')
         # Map has at least ocean, land, and four distinguishable pin colors.
         from PySide6.QtGui import QColor
-        x,y,w,h=79,607,1170,242
+        x,y,w,h=76,522,1178,305
         sx,sy=1280/1920,720/1080
         px=screenshot.pixelColor(int((x+10)*sx),int((y+10)*sy))
         py=screenshot.pixelColor(int((x+w/2)*sx),int((y+h/2)*sy))
@@ -134,4 +134,22 @@ def test_reception_banner_and_roster_render():
     image=QImage(1280,720,QImage.Format.Format_RGB32);board.render(image)
     assert not hasattr(board,'_last_draw_error'),getattr(board,'_last_draw_error',None)
     assert board.receptions.current[0]=='K0ABC'
+    board.close()
+
+
+def test_full_and_compact_result_cards_keep_clock_and_question_readable():
+    app=QApplication.instance() or QApplication([])
+    state=sample_state(voting=False,code='3ABC',choices=['A','B','C','D'])
+    board=LayoutProbe(lambda:state,lambda:{},demo=True)
+    board.resize(1280,720);board.show();app.processEvents()
+    result={'code':'3ABC','answer':'A · Example correct answer','revealed_at':time.time(),
+            'awards':[{'callsign':f'K{i}ABC','points':100 if i<4 else 0} for i in range(12)]}
+    state['round']['revealed']=True;state['last_result']=result
+    frame=QImage(1280,720,QImage.Format.Format_RGB32);board.render(frame)
+    assert board.reveals.current==result
+    assert not hasattr(board,'_last_draw_error')
+    state['round']['code']='1ABD';state['round']['revealed']=False
+    board.render(frame)
+    assert board.reveals.current==result
+    assert not hasattr(board,'_last_draw_error')
     board.close()

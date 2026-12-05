@@ -147,8 +147,8 @@ def test_broadcast_renders_previous_result_without_covering_glory():
         board.resize(*size);board.show();app.processEvents()
         image=QImage(*size,QImage.Format.Format_RGB32);board.render(image)
         assert not hasattr(board,'_last_draw_error'),getattr(board,'_last_draw_error',None)
-        assert any(x==1370 and y==567 and v==state['last_result']['question'] for x,y,v in board.seen)
-        assert any(x==1370 and y==631 and v==state['last_result']['answer'] for x,y,v in board.seen)
+        assert any(x==1340 and y==819 and v==state['last_result']['answer'] for x,y,v in board.seen)
+        assert any(x==72 and y==389 and v==state['round']['question'] for x,y,v in board.seen)
     board.close()
 
 
