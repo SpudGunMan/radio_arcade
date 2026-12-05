@@ -1486,6 +1486,8 @@ class NativeArcadeTabs:
     def _status(self, row):
         status = row.get("status", "unknown")
         if status == "active":
+            if row.get("error") and any(word in row["error"].lower() for word in ("missed moves","state conflict","unconfirmed")):
+                return row["error"]
             if row.get("has_pending_action") or row.get("pending_action"):
                 return "Move pending · awaiting confirmation"
             next_call = row.get("current_player")
@@ -2277,6 +2279,9 @@ class NativeArcadeTabs:
                 ui.item("replay", "Instant Replay", enabled=row.get("revision", 0) > 0),
                 ui.separator(),
             ]
+        if state in ("active","joining","finished") and not replay:
+            toolbar.append(ui.button("sync", "Send state" if row["coordinator"]==me else "Resync table",
+                                     tip="Transmit current state" if row["coordinator"]==me else "Transmit a state request"))
         toolbar += [
             ui.stretch(),
             ui.menu(

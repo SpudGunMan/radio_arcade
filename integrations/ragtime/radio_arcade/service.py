@@ -385,6 +385,11 @@ class ArcadeService:
         with self._lock:
             row = self._sessions[sid]
             result = dict(row)
+            failed=self.store.failed_outgoing(session=sid)
+            recovery=[item for item in failed if item["kind"] in
+                      (int(Kind.ACTION),int(Kind.COMMIT),int(Kind.SNAPSHOT),int(Kind.SYNC_REQUEST),int(Kind.START),int(Kind.RESIGN))]
+            if recovery and row["status"] in ("active","joining","finished"):
+                result["error"]=row.get("error") or "Move delivery unconfirmed · resync table"
             game = self.registry.by_id(row["game_id"])
             result["game"] = game.name
             result["archived"] = self.store.is_archived(sid)
@@ -1574,15 +1579,19 @@ class ArcadeService:
         self._require_player()
         with self._lock:
             row = self._sessions[self._sid(session_id)]
-            if not row.get("hosted") or row["coordinator"] == self.callsign or row["pending_action"] is None:
-                raise ValueError("no hosted move waiting to be retried")
+            if row["coordinator"] == self.callsign or row["pending_action"] is None:
+                raise ValueError("no move waiting to be retried")
             action = row["pending_action"]
             if action == FORFEIT_ACTION:
                 self._reliable(row, row["coordinator"], Kind.RESIGN, row["sequence"] + 1, row["revision"])
                 return
-            self._transmit(self._make(row, row["coordinator"], Kind.ACTION,
-                                      row["sequence"] + 1, row["revision"],
-                                      encode_action(self.callsign, action)))
+            payload=encode_action(self.callsign, action)
+            if row.get("hosted"):
+                self._transmit(self._make(row, row["coordinator"], Kind.ACTION,
+                                          row["sequence"] + 1, row["revision"], payload))
+            else:
+                self._reliable(row,row["coordinator"],Kind.ACTION,
+                               row["sequence"]+1,row["revision"],payload)
 
     def cancel_invitation(self, session_id: str | int, peer: str) -> None:
         self._require_player()
@@ -2068,6 +2077,11 @@ class ArcadeService:
                 if not self.store.acknowledge(f"{packet.session:016X}", packet.source,
                                               int(kind), packet.sequence):
                     return
+                if kind == Kind.SNAPSHOT and row["coordinator"] == self.callsign:
+                    self.store.retire_confirmed_turns(sid, packet.source, int(Kind.COMMIT), packet.sequence)
+                    self._emit("session_updated", sid, session=self.session(sid))
+                if kind == Kind.COMMIT:
+                    self._emit("session_updated", sid, session=self.session(sid))
                 if kind == Kind.CHAT:
                     remaining = self.store.count_outgoing(f"{packet.session:016X}", int(kind), packet.sequence)
                     state = "delivered" if remaining == 0 else "pending"
@@ -2133,7 +2147,8 @@ class ArcadeService:
             elif packet.kind == Kind.ACTION:
                 self._receive_action(row, packet)
             elif packet.kind == Kind.COMMIT:
-                self._receive_commit(row, packet)
+                if not self._receive_commit(row, packet):
+                    return
             elif packet.kind == Kind.SYNC_REQUEST:
                 if row["coordinator"] == self.callsign:
                     self._send_snapshot(row, packet.source)
@@ -2373,8 +2388,8 @@ class ArcadeService:
                     # until the other station ACKs it. Don't pile another
                     # COMMIT onto a slow Ragtime TX queue for every repeated
                     # ACTION; the normal retry loop will re-send the delta.
-                    if not self.store.count_outgoing(row["id"], int(Kind.COMMIT),
-                                                     packet.sequence):
+                    if not self.store.outgoing_retry_active(row["id"], actor, int(Kind.COMMIT),
+                                                           packet.sequence):
                         self._reliable(row, actor, Kind.COMMIT,
                                        row["sequence"], row["revision"], payload)
             else:
@@ -2404,43 +2419,55 @@ class ArcadeService:
         except ValueError as exc:
             self._send_reject(row, actor, packet, str(exc))
 
-    def _receive_commit(self, row: dict[str, Any], packet: Packet) -> None:
-        if packet.source != row["coordinator"] or row["state"] is None:
-            return
-        if packet.sequence <= row["sequence"] and packet.revision <= row["revision"]:
-            return
-        if packet.sequence != row["sequence"] + 1 or packet.revision != row["revision"] + 1:
-            if self.observer_mode:
-                row["error"] = "Missed moves · request sync to recover"
-                self._save(row)
-                self._emit("session_updated", row["id"], session=self.session(row["id"]))
-            else:
+    def _recover_commit_gap(self, row, reason):
+        row["error"] = reason + " · request sync to recover"
+        self._save(row)
+        self._emit("session_updated", row["id"], session=self.session(row["id"]))
+        # A burst of out-of-order commits must not enqueue a burst of sync requests.
+        if (not self.observer_mode and self.tx_enabled
+                and time.time() - row.get("sync_requested_at", 0) >= 30):
+            ready=getattr(self.transport,"app_retries_ready",None)
+            if not callable(ready) or ready():
                 self.request_sync(row["id"])
-            return
+
+    def _receive_commit(self, row: dict[str, Any], packet: Packet) -> bool:
+        if packet.source != row["coordinator"] or row["state"] is None:
+            return False
+        if packet.sequence <= row["sequence"] and packet.revision <= row["revision"]:
+            actor, action = decode_action(packet.payload)
+            if actor not in row["players"]:
+                return False
+            if (packet.sequence == row["sequence"] and packet.revision == row["revision"]
+                    and row.get("last_actor") is not None
+                    and (actor != row["last_actor"] or action != row["last_action"])):
+                self._recover_commit_gap(row, "State conflict")
+                return False
+            return True
+        if packet.sequence != row["sequence"] + 1 or packet.revision != row["revision"] + 1:
+            self._recover_commit_gap(row, "Missed moves")
+            return False
         actor, action = decode_action(packet.payload)
+        if actor not in row["players"]:
+            return False
         if action == FORFEIT_ACTION:
             if row["status"] != "active":
-                return
+                return False
             self._record_forfeit(row, actor, packet.sequence, packet.revision)
-            return
+            return True
         if row["status"] == "finished":
-            return
+            return False
         game = self.registry.by_id(row["game_id"])
         state = game.decode_state(row["state"])
         try:
             new_state = game.apply_action(state, tuple(row["players"]), actor, action)
         except ValueError:
-            if self.observer_mode:
-                row["error"] = "State conflict · request sync to recover"
-                self._save(row)
-                self._emit("session_updated", row["id"], session=self.session(row["id"]))
-            else:
-                self.request_sync(row["id"])
-            return
+            self._recover_commit_gap(row, "State conflict")
+            return False
         row["state"] = game.encode_state(new_state)
-        if actor == self.callsign and row["pending_action"] == action:
-            # A coordinator commit is stronger evidence than an ACTION ack.
-            self.store.acknowledge(row["id"], row["coordinator"], int(Kind.ACTION), packet.sequence)
+        if row["pending_action"] is not None:
+            # A validated coordinator commit consumes this sequence, even if
+            # another station's move was selected instead of our request.
+            self.store.retire_confirmed_turns(row["id"], row["coordinator"], int(Kind.ACTION), packet.sequence)
         row["sequence"], row["revision"] = packet.sequence, packet.revision
         row["last_actor"], row["last_action"] = actor, action
         row["pending_action"], row["error"] = None, ""
@@ -2456,6 +2483,7 @@ class ArcadeService:
         self._emit("session_updated", row["id"], session=self.session(row["id"]),
                    action=packet.payload, committed=True)
         self._resolve_battleship_pending(row)
+        return True
 
     def _send_reject(self, row: dict[str, Any], peer: str, packet: Packet, reason: str) -> None:
         payload = reason.encode("utf-8")[:120]
@@ -2641,6 +2669,34 @@ class ArcadeService:
             return []
         return self.store.due_outgoing(target=target)
 
+    def _recover_failed_commit(self, item):
+        if item["kind"] != int(Kind.COMMIT) or not self.tx_enabled:
+            return False
+        ready=getattr(self.transport,"app_retries_ready",None)
+        if callable(ready) and not ready():
+            return False
+        target=getattr(self.transport,"retry_target",None)
+        if callable(target) and target()!=item["target"]:
+            return False
+        with self._lock:
+            row=self._sessions.get(item["session"])
+            if (not row or row.get("hosted") or row["coordinator"]!=self.callsign
+                    or row["status"] not in ("active","finished")
+                    or item["target"] not in row["players"]
+                    or not self.store.outgoing_retry_exhausted(row["id"],item["target"],int(Kind.COMMIT),item["sequence"])):
+                return False
+            # Existing snapshot (including an exhausted one) is the bounded
+            # recovery attempt. Do not reset its retry budget.
+            if not self.store.has_outgoing(row["id"],item["target"],int(Kind.SNAPSHOT),row["sequence"]):
+                try:
+                    self._send_snapshot(row,item["target"])
+                except (ValueError, OSError, RuntimeError) as exc:
+                    self._emit("protocol_error",row["id"],error=str(exc))
+                    return False
+            self.store.retire_confirmed_turns(row["id"],item["target"],int(Kind.COMMIT),row["sequence"])
+            self._emit("session_updated",row["id"],session=self.session(row["id"]))
+            return True
+
     def _retry_loop(self) -> None:
         while not self._stop.wait(0.5):
             if self.live_games.tick(): self._emit("live_games_updated")
@@ -2670,12 +2726,17 @@ class ArcadeService:
             for item in self.store.failed_outgoing():
                 if item["session"] not in self._sessions:
                     continue
+                if self._recover_failed_commit(item):
+                    continue
                 key = (item["session"], item["target"], item["kind"], item["sequence"])
                 if key not in self._reported_failed:
                     self._reported_failed.add(key)
                     self._emit("delivery", item["session"], target=item["target"],
                                kind=Kind(item["kind"]).name, sequence=item["sequence"],
                                state="unconfirmed")
+                    with self._lock:
+                        if item["session"] in self._sessions:
+                            self._emit("session_updated",item["session"],session=self.session(item["session"]))
 
     def close(self) -> None:
         if self._closed:

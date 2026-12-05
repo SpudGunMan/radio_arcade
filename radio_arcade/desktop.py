@@ -2811,7 +2811,7 @@ class ArcadeWindow(QMainWindow):
         sessions = []
         for session in all_sessions:
             pending = session.get("sync_requested_at", 0) > session.get("sync_at", 0)
-            needs_sync = pending or any(word in (session.get("error") or "").lower() for word in ("missed moves", "state conflict", "awaiting snapshot"))
+            needs_sync = pending or any(word in (session.get("error") or "").lower() for word in ("missed moves", "state conflict", "awaiting snapshot", "delivery unconfirmed"))
             own_turn = not self.settings.observer_mode and session.get("current_player") == self.settings.callsign
             last = session.get("last_move") or {}
             other = next((p for p in session["players"] if p != self.settings.callsign), session["coordinator"])
@@ -2835,7 +2835,7 @@ class ArcadeWindow(QMainWindow):
         for session in sessions:
             opponent = (" / ".join(session["players"]) or session["coordinator"]) if self.settings.observer_mode else next((p for p in session["players"] if p != self.settings.callsign), "Open lobby")
             pending = session.get("sync_requested_at", 0) > session.get("sync_at", 0)
-            needs_sync = pending or any(word in (session.get("error") or "").lower() for word in ("missed moves", "state conflict", "awaiting snapshot"))
+            needs_sync = pending or any(word in (session.get("error") or "").lower() for word in ("missed moves", "state conflict", "awaiting snapshot", "delivery unconfirmed"))
             own_turn = session["status"] == "active" and not self.settings.observer_mode and session.get("current_player") == self.settings.callsign
             turn = "resync requested" if pending else "needs resync" if needs_sync else "your move" if own_turn else "waiting" if session["status"] == "active" else session["status"]
             last = session.get("last_move")
@@ -2922,7 +2922,7 @@ class ArcadeWindow(QMainWindow):
             try: session = self.engine.session(sid)
             except KeyError: return
             pending_sync = session.get("sync_requested_at", 0) > session.get("sync_at", 0)
-            needs_sync = pending_sync or any(word in (session.get("error") or "").lower() for word in ("missed moves", "state conflict", "awaiting snapshot"))
+            needs_sync = pending_sync or any(word in (session.get("error") or "").lower() for word in ("missed moves", "state conflict", "awaiting snapshot", "delivery unconfirmed"))
             session["resync_pending"] = needs_sync
             self._refresh_table_feedback(session)
             signature = (sid, session["status"], session["revision"], session["sequence"],
@@ -3022,10 +3022,10 @@ class ArcadeWindow(QMainWindow):
         state = session["view"]
         current = session["current_player"]
         sync_available = self.settings.transport != "practice" and (self.settings.observer_mode or session["status"] in ("active", "finished"))
-        self.sync_button.setVisible(sync_available and needs_sync)
+        self.sync_button.setVisible(sync_available)
         self.sync_menu_action.setVisible(sync_available)
         self.sync_menu_action.setText(self._sync_label_for_session(session).replace("↻  ", ""))
-        self.retry_button.setVisible(not self.settings.observer_mode and session.get("hosted", False) and session["pending_action"] is not None)
+        self.retry_button.setVisible(not self.settings.observer_mode and session["pending_action"] is not None)
         self.sync_button.setText(self._sync_label_for_session(session))
         self.sync_button.setToolTip("Resynchronization is always available. Your moves are held until the latest table state arrives." if needs_sync else "Request or send the latest shared table state.")
         self.sync_button.setEnabled((self.settings.transport == "practice" or self.settings.tx_enabled) and not pending_sync)
@@ -5632,7 +5632,7 @@ class ArcadeWindow(QMainWindow):
     def _submit_action(self, action: bytes):
         if self.engine and self.selected_id:
             session = self.engine.session(self.selected_id)
-            if session.get("sync_requested_at", 0) > session.get("sync_at", 0) or any(word in (session.get("error") or "").lower() for word in ("missed moves", "state conflict", "awaiting snapshot")):
+            if session.get("sync_requested_at", 0) > session.get("sync_at", 0) or any(word in (session.get("error") or "").lower() for word in ("missed moves", "state conflict", "awaiting snapshot", "delivery unconfirmed")):
                 self.footer_label.setText("Resync this table before sending your move.")
                 return
             sid = self.selected_id

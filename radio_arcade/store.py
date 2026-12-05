@@ -598,9 +598,11 @@ class SessionStore:
                  "sequence": row["sequence"], "frame": bytes(row["frame"]), "attempts": row["attempts"] + 1}
                 for row in rows]
 
-    def failed_outgoing(self) -> list[dict[str, Any]]:
+    def failed_outgoing(self, session=None) -> list[dict[str, Any]]:
         with self._lock:
-            rows = self.db.execute(f"SELECT session,target,kind,sequence FROM outbox WHERE attempts>={self._retry_limit_sql()}").fetchall()
+            sql=f"SELECT session,target,kind,sequence FROM outbox WHERE attempts>={self._retry_limit_sql()}"
+            rows = self.db.execute(sql+(" AND session=?" if session is not None else ""),
+                                   (session,) if session is not None else ()).fetchall()
         return [dict(row) for row in rows]
 
     def resume_outgoing(self, target: str | None = None) -> None:
@@ -629,6 +631,28 @@ class SessionStore:
             row = self.db.execute("SELECT COUNT(*) AS n FROM outbox WHERE session=? AND kind=? AND sequence=?",
                                   (session, kind, sequence)).fetchone()
         return int(row["n"])
+
+    def has_outgoing(self, session, target, kind, sequence):
+        with self._lock:
+            return self.db.execute("SELECT 1 FROM outbox WHERE session=? AND target=? AND kind=? AND sequence=?",
+                                   (session,target,kind,sequence)).fetchone() is not None
+
+    def outgoing_retry_active(self, session, target, kind, sequence):
+        with self._lock:
+            return self.db.execute(f"SELECT 1 FROM outbox WHERE session=? AND target=? AND kind=? AND sequence=? AND attempts<{self._retry_limit_sql()}",
+                                   (session,target,kind,sequence)).fetchone() is not None
+
+    def outgoing_retry_exhausted(self, session, target, kind, sequence, now=None):
+        """Allow the final retry its response window before escalating."""
+        now=time.time() if now is None else now
+        with self._lock:
+            return self.db.execute(f"SELECT 1 FROM outbox WHERE session=? AND target=? AND kind=? AND sequence=? AND attempts>={self._retry_limit_sql()} AND next_at<=?",
+                                   (session,target,kind,sequence,now)).fetchone() is not None
+
+    def retire_confirmed_turns(self, session, target, kind, sequence):
+        with self._lock,self.db:
+            self.db.execute("DELETE FROM outbox WHERE session=? AND target=? AND kind=? AND sequence<=?",
+                            (session,target,kind,sequence))
 
     def acknowledge(self, session: str, target: str, kind: int, sequence: int) -> bool:
         with self._lock, self.db:

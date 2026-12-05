@@ -127,6 +127,71 @@ class SessionScenarios(unittest.TestCase):
         self.assertEqual(guest.session(sid)["status"], "finished")
         self.assertEqual(guest.session(sid)["view"]["winner"], "N0AAA")
 
+    def test_both_waiting_after_lost_commit_recovers_with_bounded_snapshot(self):
+        host, guest = self.engines
+        sid = self.start()
+        self.links[0].drop_kind = Kind.COMMIT
+        host.legal_action(sid, b"\x00")
+        self.pump()
+        self.assertEqual(host.session(sid)["current_player"], guest.callsign)
+        self.assertEqual(guest.session(sid)["current_player"], host.callsign)
+        # Simulate all attempts exhausted after the last response window,
+        # without sleeping or making an actual transmission.
+        with host.store._lock, host.store.db:
+            host.store.db.execute("UPDATE outbox SET attempts=12,next_at=0 WHERE session=? AND kind=?",
+                                  (sid,int(Kind.COMMIT)))
+        failed=host.store.failed_outgoing(session=sid)
+        self.assertEqual(len(failed),1)
+        self.assertIn("unconfirmed",host.session(sid)["error"])
+        self.assertTrue(host._recover_failed_commit(failed[0]))
+        self.assertFalse(host._recover_failed_commit(failed[0]))
+        self.pump()
+        self.assertEqual(host.session(sid)["state"],guest.session(sid)["state"])
+        self.assertEqual(guest.session(sid)["current_player"],guest.callsign)
+        self.assertFalse(host.store.failed_outgoing(session=sid))
+        guest.legal_action(sid,b"\x01")
+        self.pump()
+        self.assertEqual(host.session(sid)["state"],guest.session(sid)["state"])
+
+    def test_gap_does_not_ack_unapplied_commit_or_flood_sync(self):
+        host,guest=self.engines
+        sid=self.start()
+        from radio_arcade.wire import encode_action
+        p=Packet(1,Kind.COMMIT,int(sid,16),2,2,host.callsign,guest.callsign,
+                 encode_action(guest.callsign,b"\x01"))
+        guest.receive_frame(encode(p))
+        guest.receive_frame(encode(p))
+        sent=[decode(frame) for frame in self.links[0].inbox]
+        self.assertEqual([p.kind for p in sent],[Kind.SYNC_REQUEST])
+        self.assertEqual(guest.session(sid)["revision"],0)
+        self.assertIn("Missed moves",guest.session(sid)["error"])
+
+    def test_manual_retry_directed_pending_move(self):
+        host,guest=self.engines
+        sid=self.start()
+        host.legal_action(sid,b"\x00")
+        self.pump()
+        self.links[1].drop_kind=Kind.ACTION
+        guest.legal_action(sid,b"\x01")
+        self.pump()
+        self.assertIsNotNone(guest.session(sid)["pending_action"])
+        guest.resend_pending_action(sid)
+        self.pump()
+        self.assertEqual(host.session(sid)["state"],guest.session(sid)["state"])
+        self.assertIsNone(guest.session(sid)["pending_action"])
+
+    def test_snapshot_ack_retires_older_unconfirmed_commit(self):
+        host,guest=self.engines
+        sid=self.start()
+        self.links[0].drop_kind=Kind.COMMIT
+        host.legal_action(sid,b"\x00")
+        self.pump()
+        self.assertTrue(host.store.has_outgoing(sid,guest.callsign,int(Kind.COMMIT),1))
+        guest.request_sync(sid)
+        self.pump()
+        self.assertFalse(host.store.has_outgoing(sid,guest.callsign,int(Kind.COMMIT),1))
+        self.assertEqual(host.session(sid)["state"],guest.session(sid)["state"])
+
     def test_invalid_start_is_not_acknowledged(self):
         host, guest = self.engines
         sid = host.create_game("tic-tac-toe", "N0BBB")

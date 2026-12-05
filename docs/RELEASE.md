@@ -13,6 +13,18 @@ runs a packaged, offscreen smoke test (welcome/settings, local practice
 engine, Live view, bundled question/map/word data). No RF is used. The
 Ragtime source packaging test exercises a simulated station handshake.
 
+## Multiplayer recovery
+
+Directed games now acknowledge only successfully applied or valid duplicate
+commits. A missing revision triggers a rate-limited sync request; an
+exhausted directed COMMIT escalates to the existing reliable snapshot
+protocol after its last response window. A received snapshot ACK retires
+older covered commit retries. Players can explicitly resync or resend a
+pending move without restarting a game. Hosted broadcast games retain their
+existing manual recovery model to avoid per-player automatic ACK bursts.
+Same-revision conflicting snapshots remain rejected; investigate actual
+deterministic divergence separately. No packet format or game code changes.
+
 ## Before publishing
 
 - [ ] Investigate and resolve remaining broad-suite failures; do not hide
