@@ -2414,6 +2414,12 @@ class ArcadeService:
         except ValueError as exc:
             self._send_reject(row, actor, packet, str(exc))
             return
+        # A valid next action proves this peer has the prior revision.
+        # Retire its covered deltas and snapshots even if their ACKs were lost.
+        # Other players may still be behind, so never retire their packets.
+        if not row.get("hosted"):
+            for kind in (Kind.COMMIT, Kind.SNAPSHOT):
+                self.store.retire_confirmed_turns(row["id"],actor,int(kind),row["sequence"])
         try:
             self._commit(row, actor, action)
         except ValueError as exc:
@@ -2714,29 +2720,34 @@ class ArcadeService:
                     self._send_station_id(force=True)
                 elif active and self._last_id_at is not None and self._sent_since_id:
                     self._send_station_id()
-            due = self._due_retry_outgoing()
-            for item in due:
-                if item["session"] not in self._sessions:
-                    continue  # never retransmit outbox packets for a retired game
-                self._transmit(item["frame"])
+            self._retry_game_packets()
+            self._maybe_gossip()
+
+    def _retry_game_packets(self):
+        if not self.tx_enabled:
+            return
+        due = self._due_retry_outgoing()
+        for item in due:
+            if item["session"] not in self._sessions:
+                continue  # never retransmit outbox packets for a retired game
+            self._transmit(item["frame"])
+            self._emit("delivery", item["session"], target=item["target"],
+                       kind=Kind(item["kind"]).name, sequence=item["sequence"],
+                       state="retry", attempt=item["attempts"])
+        for item in self.store.failed_outgoing():
+            if item["session"] not in self._sessions:
+                continue
+            if self._recover_failed_commit(item):
+                continue
+            key = (item["session"], item["target"], item["kind"], item["sequence"])
+            if key not in self._reported_failed:
+                self._reported_failed.add(key)
                 self._emit("delivery", item["session"], target=item["target"],
                            kind=Kind(item["kind"]).name, sequence=item["sequence"],
-                           state="retry", attempt=item["attempts"])
-            self._maybe_gossip()
-            for item in self.store.failed_outgoing():
-                if item["session"] not in self._sessions:
-                    continue
-                if self._recover_failed_commit(item):
-                    continue
-                key = (item["session"], item["target"], item["kind"], item["sequence"])
-                if key not in self._reported_failed:
-                    self._reported_failed.add(key)
-                    self._emit("delivery", item["session"], target=item["target"],
-                               kind=Kind(item["kind"]).name, sequence=item["sequence"],
-                               state="unconfirmed")
-                    with self._lock:
-                        if item["session"] in self._sessions:
-                            self._emit("session_updated",item["session"],session=self.session(item["session"]))
+                           state="unconfirmed")
+                with self._lock:
+                    if item["session"] in self._sessions:
+                        self._emit("session_updated",item["session"],session=self.session(item["session"]))
 
     def close(self) -> None:
         if self._closed:
