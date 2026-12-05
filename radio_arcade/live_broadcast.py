@@ -23,7 +23,6 @@ BG="#07121F"; SURFACE="#102437"; PANEL="#152C42"; STROKE="#315066"
 INK="#EFF9FE"; MUTED="#92B1C7"; MINT="#46E7B6"; GOLD="#FFCB67"
 BLUE="#55B9FF"; PINK="#FF81AD"; PURPLE="#BDA5FF"
 ACCENTS=[MINT, BLUE, GOLD, PINK]
-from .live_pin import NETBIRD_PIN_ENV, configured_netbird_pin
 
 
 def presentation_model(data,receiver=None,now=None):
@@ -71,12 +70,13 @@ def vote_tally_label(count,total):
 
 class BroadcastCanvas(QWidget):
     """Screen-only display: no transport, controllers, or game mutations."""
-    def __init__(self,snapshot,receiver=None,*,demo=False,parent=None):
+    def __init__(self,snapshot,receiver=None,*,demo=False,parent=None,sounds=False):
         super().__init__(parent)
         self.snapshot=snapshot
         self.receiver=receiver or (lambda:{})
         self.demo=demo
-        self.netbird_pin=configured_netbird_pin()
+        from .live_sounds import BroadcastSounds
+        self.sounds=BroadcastSounds(self,enabled=sounds)
         self.motion=VoteMotion()
         self.feed=AchievementFeed()
         self.receptions=ReceptionCelebration()
@@ -185,6 +185,7 @@ class BroadcastCanvas(QWidget):
             key=(display['phase'],display['code'])
             if key!=self.phase_key:
                 self.phase_key=key;self.phase_time=time.monotonic()
+            self.sounds.update(data)
             self.motion.update(data)
             notice=self.feed.update(data)
             reception=self.receptions.update(data)
@@ -270,11 +271,7 @@ class BroadcastCanvas(QWidget):
         self.pill(p,508,43,'DEMO' if self.demo else 'LIVE',accent=BG,fill=GOLD if self.demo else MINT,w=125,h=34,size=16)
         self.text(p,125,77,'THE ON-AIR GAME SHOW',13,MUTED,True)
         self.fitted_text(p,700,42,d['title'],740,size=25,min_size=17,color=INK)
-        if self.netbird_pin:
-            self.fitted_text(p,1482,36,'WEB VIEWER PIN',385,size=14,min_size=12,color=MUTED)
-            self.fitted_text(p,1482,60,self.netbird_pin,385,size=24,min_size=17,color=GOLD)
-        else:
-            self.fitted_text(p,1500,43,d['mode'].upper(),350,size=18,min_size=13,color=MUTED)
+        self.fitted_text(p,1500,43,d['mode'].upper(),350,size=18,min_size=13,color=MUTED)
         p.setPen(QPen(QColor(STROKE),1));p.drawLine(40,114,1880,114)
         # Compact, aligned clock and code; no decorative pseudo-progress bars.
         self.box(p,40,132,700,164,SURFACE,STROKE,20)
@@ -527,6 +524,7 @@ def main(argv=None):
     p.add_argument('--demo-game',choices=('trivia','minority','geography','dx_checkin'),default='trivia',
                    help='First simulated minigame (requires --demo)')
     p.add_argument('--windowed',action='store_true')
+    p.add_argument('--sounds',action='store_true',help='Play broadcast-only effects through broadcast_fx')
     args=p.parse_args(argv)
     if args.demo and args.db:p.error('--demo and --db cannot be combined')
     app=QApplication.instance() or QApplication([])
@@ -544,7 +542,7 @@ def main(argv=None):
     from .live_feed_http import start_from_env
     server=start_from_env(snapshot,receiver)
     if server:print(f'Arcade Live public read-only feed listening on {server.address[0]}:{server.address[1]}',flush=True)
-    window=BroadcastCanvas(snapshot,receiver,demo=args.demo)
+    window=BroadcastCanvas(snapshot,receiver,demo=args.demo,sounds=args.sounds)
     window.show() if args.windowed else window.showFullScreen()
     try:return app.exec()
     finally:

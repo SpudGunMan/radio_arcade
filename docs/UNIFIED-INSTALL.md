@@ -7,13 +7,13 @@ Plugins → Install plugin**. Enable Radio Arcade. Ragtime owns the radio,
 transmissions, PTT, rig control and budget; the plugin owns the game engine.
 Native Ragtime game tabs and the game board work without PySide6. Clicking
 **Open full app** opens the full web-based game interface in a **separate,
-self-contained Qt window** built for the same OS, or falls back to a local
+self-contained native viewer** built for the same OS, or falls back to a local
 browser if unavailable. No duplicate engine or Data2G connection is started.
 
 ### Native executable packaging
 
-`workflow_dispatch` in `.github/workflows/unified-plugin.yml` runs three native
-jobs (Linux x64, Intel macOS (15), Windows x64):
+`workflow_dispatch` in `.github/workflows/unified-plugin.yml` runs four native
+jobs (Linux x64, Intel macOS, Apple Silicon macOS, Windows x64):
 
 1. Freeze the Python **plugin backend** with PyInstaller into one binary. This
    eliminates the need for users to install Python for the plugin itself.

@@ -23,6 +23,7 @@ class LivePlayerPanel(QFrame):
         self.choice=None
         self.game=None
         self.challenge=None
+        self.feed_blocked=False
         self.setObjectName('arcade-live-player')
         self.setStyleSheet('''QFrame#arcade-live-player{background:#112C3F;
             border:1px solid #42637B;border-radius:15px;} QLabel{color:#EAF7FD}
@@ -40,7 +41,7 @@ class LivePlayerPanel(QFrame):
         root.addWidget(title)
         line=QHBoxLayout();root.addLayout(line)
         self.input=QLineEdit();self.input.setObjectName('arcade-live-code')
-        self.input.setPlaceholderText('4-hex code or 8-hex extended')
+        self.input.setPlaceholderText('Game code from the show')
         self.input.setMaxLength(9)
         self.input.returnPressed.connect(self.load)
         line.addWidget(self.input,1)
@@ -50,7 +51,7 @@ class LivePlayerPanel(QFrame):
         self.heading.setStyleSheet('font-size:19px;font-weight:800')
         self.heading.setWordWrap(True)
         root.addWidget(self.heading)
-        self.prompt=QLabel('No radio activity until you press Transmit.')
+        self.prompt=QLabel('Choose a show or load the announced game code.')
         self.prompt.setWordWrap(True)
         self.prompt.setStyleSheet('font-size:15px;color:#BBD7E5')
         root.addWidget(self.prompt)
@@ -91,7 +92,7 @@ class LivePlayerPanel(QFrame):
 
     def _show_inputs(self,dx):
         self.grid_line.setVisible(dx)
-        for button in self.buttons:button.setVisible(not dx)
+        for button in self.buttons:button.setVisible(bool(self.code) and not dx)
         if self.map:self.map.setVisible(not dx and self.game=='geography')
         self._ready()
 
@@ -132,9 +133,20 @@ class LivePlayerPanel(QFrame):
             self.grid_entry.setText(remembered_grid(self.engine))
             self.send.setText('Transmit DX check-in')
         else:self.send.setText('Transmit '+('vote' if hint['activity']=='vote' else 'answer'))
-        self.status.setText('Challenge loaded · select an answer (no RF yet)')
+        self.status.setText('Check your locator, then transmit' if self.game=='dx_checkin' else 'Choose an answer, then transmit')
         self._show_inputs(self.game=='dx_checkin')
         return True
+
+    def apply_cue(self,cue):
+        if not cue:return
+        if cue.get('prompt'):self.prompt.setText(str(cue['prompt']))
+        options=cue.get('options') or []
+        if options and self.game!='dx_checkin':
+            for i,button in enumerate(self.buttons):
+                button.setVisible(i<len(options))
+                if i<len(options):button.setText('ABCD'[i]+' · '+str(options[i]))
+            if self.choice and self.choice not in 'ABCD'[:len(options)]:self.choice=None
+        self._ready()
 
     def select(self,letter):
         if letter not in 'ABCD' or not self.code or self.game=='dx_checkin':return
@@ -142,7 +154,7 @@ class LivePlayerPanel(QFrame):
         for i,button in enumerate(self.buttons):button.setChecked('ABCD'[i]==letter)
         if self.map:
             self.map.selected=letter;self.map.update()
-        self.status.setText('Answer '+letter+' locked locally · press Transmit when ready')
+        self.status.setText('Answer '+letter+' selected · click Transmit when ready')
         self._ready()
 
     def _ready(self,*_):
@@ -150,7 +162,7 @@ class LivePlayerPanel(QFrame):
         if self.game=='dx_checkin':
             try:normalize_grid(self.grid_entry.text());ok=bool(self.code)
             except ValueError:ok=False
-        self.send.setEnabled(ok)
+        self.send.setEnabled(ok and not self.feed_blocked and self.engine.tx_enabled and not self.engine.observer_mode)
 
     def _send(self):
         if not self.send.isEnabled() or not self.code:return

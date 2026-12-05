@@ -90,7 +90,8 @@ def test_stream_link_validation_and_escaping():
     assert stream_href('javascript:alert(1)') is None
     assert stream_href('data:text/html,x') is None
     assert stream_href('https://user:pass@example.com') is None
-    assert 'href=' not in landing_html('javascript:alert(1)')
+    assert 'href="javascript:' not in landing_html('javascript:alert(1)')
+    assert 'New here? Play along on the radio' in landing_html('javascript:alert(1)')
     assert 'Watch Live' in landing_html('https://example.org/watch')
     assert '" onmouseover="' not in landing_html('https://example.org/?x=" onmouseover="alert(1)')
     assert 'href="https://example.org/?x=&quot; onmouseover=&quot;alert(1)"' in landing_html('https://example.org/?x=" onmouseover="alert(1)')

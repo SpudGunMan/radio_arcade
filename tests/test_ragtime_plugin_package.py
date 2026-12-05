@@ -61,7 +61,7 @@ class PluginSourceAndZipTests(unittest.TestCase):
 
     def test_source_folder_is_self_contained_and_synced(self):
         manifest = json.loads((PLUGIN / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.3.3")
+        self.assertEqual(manifest["version"], "0.4.0")
         self.assertEqual(manifest["id"], "radio-arcade")
         self.assertFalse(any(compare_folder(ROOT / "radio_arcade", PLUGIN / "radio_arcade")))
         self.assertEqual((PLUGIN / "LICENSE").read_bytes(), (ROOT / "LICENSE").read_bytes())
@@ -84,7 +84,7 @@ class PluginSourceAndZipTests(unittest.TestCase):
             self.assertTrue((folder / "radio_arcade" / "ragtime_tabs.py").is_file())
             installed = json.loads((folder / "plugin.json").read_text(encoding="utf-8"))
             self.assertEqual(installed["run"], [sys.executable, "main.py"])
-            self.assertEqual(installed["version"], "0.3.3")
+            self.assertEqual(installed["version"], "0.4.0")
             self.smoke(folder)
             if i == 0:
                 (folder / "obsolete.txt").write_text("should be replaced", encoding="utf-8")
@@ -108,7 +108,7 @@ class PluginSourceAndZipTests(unittest.TestCase):
                 self.assertEqual(manifest["run"], expected)
                 self.assertEqual((manifest["api"], manifest["app"], manifest["id"]),
                                  (1, 1, "radio-arcade"))
-                self.assertEqual(manifest["version"], "0.3.3")
+                self.assertEqual(manifest["version"], "0.4.0")
                 self.assertIn("tabs", manifest["uses"])
                 self.assertIn("globus", manifest["uses"])
                 self.assertIn(b'__version__ = "1.9.0"', zf.read("radio-arcade/ragtime_plugin/__init__.py"))

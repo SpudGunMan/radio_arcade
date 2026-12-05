@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.parse import urlsplit
 import pytest
 from radio_arcade.live_feed_client import LiveFeedFollower,auth_header_from_env
-from radio_arcade.live_broadcast import configured_netbird_pin
+from radio_arcade.live_pin import configured_netbird_pin
 
 
 def test_client_auth_headers_use_explicit_exact_credentials_and_https(monkeypatch):
@@ -103,7 +103,7 @@ def test_netbird_stream_pin_is_optional_numeric_and_distinct_from_client_secret(
         with pytest.raises(ValueError):configured_netbird_pin(bad)
 
 
-def test_pin_is_visible_only_in_broadcast_header_when_configured(monkeypatch):
+def test_pin_is_not_drawn_even_when_configured(monkeypatch):
     pytest.importorskip('PySide6')
     from PySide6.QtWidgets import QApplication
     from PySide6.QtGui import QImage
@@ -113,6 +113,9 @@ def test_pin_is_visible_only_in_broadcast_header_when_configured(monkeypatch):
         def __init__(self,*args,**kw):
             self.pills=[]
             super().__init__(*args,**kw)
+        def fitted_text(self,p,x,y,label,*args,**kwargs):
+            self.pills.append((x,y,label))
+            return super().fitted_text(p,x,y,label,*args,**kwargs)
         def pill(self,p,x,y,label,**kwargs):
             self.pills.append((x,y,label))
             return super().pill(p,x,y,label,**kwargs)
@@ -135,6 +138,6 @@ def test_pin_is_visible_only_in_broadcast_header_when_configured(monkeypatch):
     font=QFont('DejaVu Sans',18);font.setBold(True)
     assert QFontMetrics(font).horizontalAdvance(label)+42<=420
     assert not any(' PIN ' in pill[2] for pill in pills)
-    assert not any('private-secret' in str(pill) for pill in pills)
+    assert not any('private-secret' in str(pill) or '246810' in str(pill) for pill in pills)
     monkeypatch.delenv('RADIO_ARCADE_LIVE_NETBIRD_PIN')
     assert not any(' PIN ' in pill[2] for pill in paint())

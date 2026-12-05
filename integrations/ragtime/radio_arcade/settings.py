@@ -13,6 +13,7 @@ from .store import default_data_dir
 @dataclass
 class Settings:
     callsign: str = ""
+    locator: str = ""
     host: str = "127.0.0.1"
     transport: str = "broadcast"
     kiss_port: int = 8100

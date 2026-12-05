@@ -3,7 +3,7 @@ from html import escape
 from PySide6.QtCore import QTimer,QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QPushButton,QLabel,
-    QTextBrowser,QInputDialog,QMessageBox)
+    QTextBrowser,QInputDialog,QMessageBox,QWidget,QCheckBox)
 
 def show_live_games(parent):
     e=parent.engine
@@ -30,21 +30,12 @@ def show_live_games(parent):
     """)
     from .live_feed_hosts import ShowHosts,selected_stream_url
     follower=ShowHosts(e)
-    d.setWindowTitle("Radio Arcade · Live Games");d.resize(850,680)
+    d.setWindowTitle("Radio Arcade · Live Games");d.resize(900,720)
     root=QVBoxLayout(d)
-    row=QHBoxLayout();root.addLayout(row)
+    row=QHBoxLayout()
     heading=QLabel("RADIO ARCADE LIVE")
     heading.setStyleSheet("font-size:20px;font-weight:bold;color:#00cfa7")
     root.addWidget(heading)
-    # The spectator PIN is public by design; never display header credentials.
-    from .live_pin import configured_netbird_pin
-    pin=configured_netbird_pin()
-    if pin:
-        pin_label=QLabel('WEB VIEWER PIN  '+pin+'   ·   arcade-live.ag7su.com')
-        pin_label.setStyleSheet('color:#FFCF78;background:#3D3022;'
-            'border:1px solid #927144;border-radius:9px;padding:11px;'
-            'font-size:19px;font-weight:900')
-        root.addWidget(pin_label)
     from .live_presentation import countdown, VoteMotion, AchievementFeed
     motion=VoteMotion()
     feed=AchievementFeed()
@@ -59,7 +50,7 @@ def show_live_games(parent):
         bar=QProgressBar();bar.setRange(0,1000);bar.setTextVisible(False);bar.setFixedHeight(14)
         root.addWidget(label);root.addWidget(bar);votes.append((label,bar))
         label.hide();bar.hide()
-    view=QTextBrowser();root.addWidget(view)
+    view=QTextBrowser();view.setMaximumHeight(125);root.addWidget(view)
     def action(fn):
         try:fn()
         except (ValueError,OSError,RuntimeError) as ex:QMessageBox.warning(d,"Live Games",str(ex))
@@ -87,23 +78,39 @@ def show_live_games(parent):
     player_scroll.setObjectName('arcade-player-scroll')
     player_scroll.setWidgetResizable(True)
     player_scroll.setWidget(player)
-    player_scroll.setMinimumHeight(280)
-    player_scroll.setMaximumHeight(495)
+    player_scroll.setMinimumHeight(240)
     player_scroll.setStyleSheet('QScrollArea{border:0;background:#081B2B}')
     follow_show=[False]
     # The first thing a player sees is the playable controller, not a popup.
-    root.insertWidget(3,player_scroll)
+    root.insertWidget(2,player_scroll,1)
     def submit(code_override=None):
         # Retain the public button name for existing workflows, but it only
         # loads a game into the panel. It does not transmit over RF.
         if code_override:
             follow_show[0]=True
             player.load(code_override)
+            player.apply_cue(follower.current())
+            refresh()
         else:
             follow_show[0]=False
+            player.feed_blocked=False
             player.input.setFocus()
             if player.input.text().strip():player.load()
     def transmit(code,answer,remember):
+        if follow_show[0]:
+            import time
+            from .live_round_codes import split_code
+            cue=follower.current() if not follower.status() else None
+            try:
+                current=cue and (cue.get('extended_code') or cue.get('round_code'))
+                matches=bool(current and split_code(current)[0]==split_code(code)[0])
+            except ValueError:matches=False
+            deadline=(cue or {}).get('deadline')
+            if (not matches or not cue.get('active') or cue.get('state')=='revealed'
+                    or isinstance(deadline,(int,float)) and deadline<=time.time()):
+                player.feed_blocked=True
+                player.status.setText('Round changed or closed · waiting for show')
+                player._ready();return
         from .live_dx_profile import save_grid
         def send():
             if answer in 'ABCD' and len(answer)==1:
@@ -115,19 +122,19 @@ def show_live_games(parent):
         action(send)
     player.transmit.connect(transmit)
     host=QPushButton("Host event");host.clicked.connect(start);row.addWidget(host)
-    send=QPushButton("Load game code");send.clicked.connect(lambda:submit());row.addWidget(send)
+    send=QPushButton("Load game code");send.clicked.connect(lambda:submit());send.hide()
     join=QPushButton('Join current show');join.clicked.connect(lambda:submit(
         (follower.current().get('extended_code') or follower.current().get('round_code'))
         if follower and follower.current() and follower.current().get('active') else None))
-    row.addWidget(join)
     def open_sources():
         from .live_feed_settings_ui import configure_show_hosts
         configure_show_hosts(d,follower)
         follow_show[0]=False
+        player.code=None;player.choice=None;player._ready()
         refresh()
     sources=QPushButton('Show sources…')
     sources.clicked.connect(open_sources)
-    source_row=QHBoxLayout();source_row.addWidget(sources)
+    source_row=QHBoxLayout();source_row.addWidget(join,1);source_row.addWidget(sources)
     watch=QPushButton('▶ Watch Live')
     def open_stream():
         url=selected_stream_url(follower)
@@ -135,7 +142,7 @@ def show_live_games(parent):
             QMessageBox.information(d,'Watch Live','Open this stream in your browser:\n'+url)
     watch.clicked.connect(open_stream)
     source_row.addWidget(watch)
-    root.insertLayout(3,source_row)
+    root.insertLayout(1,source_row)
     reveal=QPushButton("Reveal");reveal.clicked.connect(lambda:action(e.live_games.reveal));row.addWidget(reveal)
     next_round=QPushButton("Next round");next_round.clicked.connect(advance);row.addWidget(next_round)
     end=QPushButton("End event");end.clicked.connect(lambda:action(e.live_games.end));row.addWidget(end)
@@ -143,11 +150,21 @@ def show_live_games(parent):
     screen=QPushButton("Broadcast View  ⛶")
     screen.setToolTip("Open 16:9 presentation; press F11 for fullscreen, Esc to close")
     screen.clicked.connect(lambda:show_broadcast(parent))
-    root.insertWidget(2,screen)
+    row.addWidget(screen)
+    host_controls=QWidget(d);host_controls.setLayout(row)
+    root.addWidget(host_controls)
+    host_toggle=QCheckBox("Host tools");root.addWidget(host_toggle)
+    host_toggle.toggled.connect(lambda _:refresh())
+    player.load_button.clicked.connect(lambda _:follow_show.__setitem__(0,False))
+    player.input.returnPressed.connect(lambda:follow_show.__setitem__(0,False))
     def refresh():
         if parent.engine is not e:d.close();return
         data=e.live_games.snapshot();r=data["round"]
         label,value=countdown(data);clock_label.setText(label+"  "+value)
+        hosting=bool(data["active"] or host_toggle.isChecked())
+        host_controls.setVisible(hosting)
+        view.setMaximumHeight(240 if hosting else 105)
+        clock_label.setVisible(hosting)
         timing=data.get('timing') or {}
         from .live_presets import PRESETS
         pace=timing.get('preset')
@@ -172,34 +189,43 @@ def show_live_games(parent):
                 bar.setValue(round(bars[i]*1000))
         host.setEnabled(not data["active"])
         send.setEnabled(True)
+        status=getattr(follower,'status',None)
+        error=status() if callable(status) else None
+        remote=follower.current() if follower and not error else None
+        player.feed_blocked=False
+        if follow_show[0]:
+            if remote and remote.get('active'):
+                show_code=remote.get('extended_code') or remote.get('round_code')
+                if show_code and show_code!=player.code:player.load(show_code)
+                player.apply_cue(remote)
+                import time
+                deadline=remote.get('deadline')
+                player.feed_blocked=(not show_code or remote.get('state')=='revealed' or
+                    isinstance(deadline,(int,float)) and deadline<=time.time())
+            else:player.feed_blocked=True
+            if player.feed_blocked:
+                player.status.setText('Round closed · waiting for next round' if remote else 'Show feed disconnected · load a manual code to play')
         player._ready()
-        player.send.setEnabled(player.send.isEnabled() and e.tx_enabled and not e.observer_mode)
-        remote=follower.current() if follower else None
-        if follow_show[0] and remote and remote.get('active'):
-            show_code=remote.get('extended_code') or remote.get('round_code')
-            if show_code and show_code!=player.code:
-                player.load(show_code)  # new round: clear selection, never auto-RF
         stream_url=selected_stream_url(follower)
         watch.setEnabled(bool(stream_url))
         watch.setToolTip(stream_url or "Selected host has not advertised a stream link")
         join.setVisible(follower.connected)
         join.setEnabled(bool(remote and remote.get('active') and send.isEnabled()))
         reveal.setEnabled(bool(data["active"] and r and not r["revealed"]));end.setEnabled(data["active"]);next_round.setEnabled(bool(data["active"] and data["mode"]=="manual" and r and r["revealed"]))
-        out=["<p>Host receives only. Players transmit one answer or vote. No RF acknowledgment.</p>", "<h3>"+escape(data["mode"] or "Ready")+" · "+escape(data["band"] or "Any band")+"</h3>"]
+        out=["<p><b>"+escape(follower.label)+"</b> · "+(
+            "Feed disconnected" if error else "On air" if remote and remote.get('active') else
+            "Waiting for show" if follower.connected else "Manual / offline")+"</p>"]
         if remote and remote.get('active'):
-            out.append('<h3 style="color:#46E7B6">LIVE SHOW · '+escape(str(remote.get('title') or 'Arcade Live'))+'</h3>')
-            out.append('<p>GAME CODE '+escape(str(remote.get('round_code') or ''))+
-                (' · EXTENDED '+escape(str(remote['extended_code'])) if remote.get('extended_code') else '')+'</p>')
-            out.append('<p>'+escape(str(remote.get('prompt') or ''))+'</p>')
-            for i,choice in enumerate(remote.get('options') or []):
-                out.append('<p>'+chr(65+i)+'. '+escape(str(choice))+'</p>')
-            if remote.get('receiver'):
-                out.append('<p>SDR: '+escape(str(remote['receiver'].get('name') or ''))+'</p>')
-            out.append('<p>Use Join current show to prepare a radio response; no automatic TX.</p>')
-        elif follower.connected:
-            out.append('<p>Public live feed: '+('waiting for show' if remote else 'connecting / offline')+'</p>')
-        out.append('<p>FOLLOWING: '+escape(follower.label)+
-                   (' · No data yet' if follower.connected and not remote else '')+'</p>')
+            rx=(remote.get('receiver') or {}).get('name')
+            _,clock=countdown({'transition_at':remote.get('deadline'),'phase':remote.get('phase')})
+            out.append("<p>"+escape(str(remote.get('round_code') or ''))+" · "+escape(clock)+
+                       (" · "+escape(str(rx)) if rx else "")+"</p>")
+            previous=remote.get('previous_answer') or {}
+            if previous.get('answer'):out.append("<p>Previous: "+escape(str(previous['answer']))+"</p>")
+        if not hosting:
+            html="".join(out)
+            if getattr(d,"_last_html",None)!=html:view.setHtml(html);d._last_html=html
+            return
         if timing:
             label=PRESETS[pace].label if pace in PRESETS else 'Custom'
             out.append('<p>PACE: '+escape(label)+f" · {timing['round_minutes']}m answers · "

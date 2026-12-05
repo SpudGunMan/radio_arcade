@@ -30,7 +30,7 @@ def test_maidenhead_grid_packing_2_bytes_all_boundaries():
     assert grid_center('CN85')==(45.5,-123)
     assert distance_km('CN85',45.5,-123)==0
     assert 7500<distance_km('CN85',52,13)<10000
-    assert dx_points(10100)==101
+    assert [dx_points(km) for km in (0,100,500,1000,2000,3000,5000,8000,10100)]==[25,25,50,71,100,122,158,200,200]
     assert dx_points(25000)==200
     assert valid_position(float('nan'),0) is None
     assert valid_position(True,0) is None

@@ -893,6 +893,7 @@ class RagtimeArcade:
         self.engine = ArcadeService(self.plugin.call, self.transport,
                     store=SessionStore(self.data_dir / ("arcade-" + self.plugin.call + ".db")),
                     discovery_legacy_cq=False, discovery_games=reply_games)
+        self.engine.station_locator=lambda:self.plugin.locator
         from .spectator import SpectatorMonitor
         self.spectators = SpectatorMonitor(
             self.plugin.call,
@@ -1523,6 +1524,7 @@ class RagtimeArcade:
 
     def _station(self, call, locator):
         if self.engine and self.engine.callsign == call:
+            self.tabs.changed()
             return
         self._close_engine()
         self._station_menus.clear()

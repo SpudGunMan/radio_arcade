@@ -286,7 +286,7 @@ The leaderboard reports each callsign's **longest receiver-observed distance**
 that round, computed with the great-circle distance from the *self-reported*
 four-character grid center to the trusted receiver position. A station's
 multiple SDR receptions are not summed. Once the round reveals, points are
-`min(200, round(best_distance_km / 100))`, alongside the other game scores,
+`min(200, max(25, round(100 * sqrt(best_distance_km / 2000))))`, alongside the other game scores,
 so an 8,400 km best reception is worth **84 points**. A new personal-best
 observation generates an on-screen achievement; regional/global presets
 provide a longer window to visit more SDRs. The Global Daily preset can keep
@@ -482,29 +482,8 @@ When configured auth is invalid, the UI still supports manual offline codes;
 it simply does not connect to the feed. Credentials must be configured by the
 operator; the test/demo clients leave them empty.
 
-To show the browser PIN on the Arcade Live stream, configure the **broadcast**
-process (not the HTTP server) with the same numeric PIN you entered in NetBird:
-
-```sh
-RADIO_ARCADE_LIVE_NETBIRD_PIN=123456 # replace with actual NetBird PIN
-```
-
-The upper-right overlay displays **WEB PIN 123456** while the broadcast runs.
-The PIN must be 4–12 ASCII digits; it is never generated from a private header
-credential and is never published through the public feed API. The isolated
-6093/6094 simulation previews show **DEMO PIN 246810** by default, which is
-illustrative only and *does not authenticate with NetBird*. To disable the
-badge in the previews, explicitly set `ARCADE_LIVE_NETBIRD_PIN` to an empty
-value and recreate the preview containers. The real stream must be launched
-using the `radio_arcade.live_broadcast` renderer for this overlay to appear;
-an unrelated Twitch streaming container does not automatically inherit it.
-
-**Security tradeoff:** putting the PIN on public Twitch makes it accessible to
-every viewer. Only enable it for the intentionally public **read-only** Arcade
-Live companion; don't reuse that PIN for an admin interface, private service,
-or a permanent authentication secret. PIN rotation must be performed in
-NetBird and the broadcast environment together. The website itself remains
-read-only regardless of which NetBird auth method the viewer uses.
+The application does not display gateway PINs or authentication secrets.
+Access control belongs to the website operator.
 
 ### Built-in AG7SU default and untracked NetBird credentials
 
@@ -591,12 +570,8 @@ disabled.
 
 ### Streamer desktop styling and persistent window positions
 
-The standalone **Live Games** Qt control window uses the full dark Arcade
-color palette (including the document browser and buttons). Its public
-NetBird **WEB VIEWER PIN** banner is visible when the stream container
-sets `RADIO_ARCADE_LIVE_NETBIRD_PIN`; the native Ragtime Live tab sidebar
-shows the PIN as well. The 16:9 `BroadcastCanvas` keeps its own dark-glass
-PIN pill. Never display a private NetBird Header Auth credential here.
+The standalone **Live Games** Qt control window uses the dark Arcade palette.
+The 16:9 broadcast view does not display authentication credentials.
 
 The production Ragtime desktop can mount
 `scripts/stream-window-layout.py` at `/opt/window-layout.py` and start it
@@ -691,3 +666,13 @@ python3 scripts/sync_ragtime_plugin.py
 
 Do not regenerate from future upstream revisions without intentionally
 changing the bank/protocol version and verifying client interoperability.
+
+### Optional broadcast sound effects
+
+The broadcast renderer supports `--sounds` for short reception, new-round
+and reveal cues. On the Ragtime stream host, set `ARCADE_BROADCAST_SOUNDS=1`
+in the container environment **after deploying the matching renderer and
+stream launcher together**. The stream session creates a separate
+`broadcast_fx` PulseAudio sink and mixes its monitor into the outgoing
+broadcast, not the modem input. The microphone remains independently mutable.
+Sound is off by default; ordinary clients require no extra audio dependencies.

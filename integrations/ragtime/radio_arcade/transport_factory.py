@@ -430,7 +430,9 @@ def create_service(settings: Settings) -> ArcadeService:
         raise ValueError("observer mode requires KISS broadcast transport")
     if settings.transport == "practice":
         from .practice import PracticeService
-        return PracticeService(call, ai_difficulty=settings.ai_difficulty)
+        engine=PracticeService(call, ai_difficulty=settings.ai_difficulty)
+        engine.station_locator=lambda:settings.locator
+        return engine
     # Do not enable autonomous modem transmissions for receive-only observers
     # or initially TX-disabled clients; explicit later TX uses the app fallback.
     modem_id_mode = (settings.station_id_mode if settings.tx_enabled and not settings.observer_mode
@@ -446,12 +448,14 @@ def create_service(settings: Settings) -> ArcadeService:
     else:
         raise ValueError(f"unsupported transport {settings.transport!r}")
     try:
-        return ArcadeService(call, transport, observer_mode=settings.observer_mode,
+        engine=ArcadeService(call, transport, observer_mode=settings.observer_mode,
                              tx_enabled=settings.tx_enabled,
                              discovery_auto_reply=settings.discovery_auto_reply,
                              discovery_status=settings.discovery_status,
                              discovery_games=settings.discovery_games,
                              discovery_legacy_cq=settings.discovery_legacy_cq)
+        engine.station_locator=lambda:settings.locator
+        return engine
     except Exception:
         transport.close()
         raise

@@ -16,7 +16,18 @@ def grid_path(engine):
     return Path(engine.store.path).parent / ('live-dx-grid-'+callsign+'.txt')
 
 
+def station_grid(locator):
+    """Coarse square of a valid operator-entered Maidenhead locator."""
+    value=str(locator or '').strip().upper()
+    if not re.fullmatch(r'[A-R]{2}[0-9]{2}(?:[A-X]{2}(?:[0-9]{2})?)?',value):
+        return ''
+    return value[:4]
+
+
 def remembered_grid(engine):
+    provider=getattr(engine,'station_locator',None)
+    grid=station_grid(provider() if callable(provider) else provider)
+    if grid:return grid
     try:
         path=grid_path(engine)
         if path.stat().st_size>16:return ''

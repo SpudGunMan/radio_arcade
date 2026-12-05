@@ -852,6 +852,10 @@ class SettingsDialog(QDialog):
             form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
         self.callsign = QLineEdit(settings.callsign)
         self.callsign.setPlaceholderText("N0CALL")
+        self.locator = QLineEdit(settings.locator)
+        self.locator.setPlaceholderText("CN85 or CN85pm (optional)")
+        self.locator.setMaxLength(8)
+        self.locator.setToolTip("DX check-ins send only the four-character square.")
         self.host = QLineEdit(settings.host)
         self.transport = QComboBox()
         self.transport.addItem("Broadcast · KISS", "broadcast")
@@ -895,6 +899,7 @@ class SettingsDialog(QDialog):
         self.dx_cluster_url.setPlaceholderText("https://cluster.example.org")
         form.addRow("Play mode", self.transport)
         form.addRow("Callsign / local name", self.callsign)
+        form.addRow("Station locator", self.locator)
         form.addRow("Data2G host", self.host)
         self.advanced = QPushButton("Advanced radio settings ▸"); self.advanced.setCheckable(True)
         form.addRow(self.advanced)
@@ -950,11 +955,15 @@ class SettingsDialog(QDialog):
             call = station_name(self.callsign.text() or ("PLAYER" if self.transport.currentData() == "practice" else ""))
             if self.transport.currentData() != "practice" and call == "PLAYER":
                 raise ValueError("Replace the local PLAYER name with your station callsign for radio play.")
+            from .live_dx_profile import station_grid
+            locator=self.locator.text().strip().upper()
+            if locator and not station_grid(locator):raise ValueError("Enter a valid 4, 6 or 8-character Maidenhead locator.")
             group = group_name(self.group.text()) if self.transport.currentData() == "broadcast" else self.settings.group
         except ValueError as exc:
             QMessageBox.warning(self, "Check settings", str(exc))
             return
         self.settings.callsign = call
+        self.settings.locator = locator
         self.settings.host = self.host.text().strip() or "127.0.0.1"
         self.settings.transport = self.transport.currentData()
         if self.observer.isChecked() and self.settings.transport != "broadcast":
@@ -1292,7 +1301,7 @@ class ArcadeWindow(QMainWindow):
         self.cq_list.itemDoubleClicked.connect(lambda _: self._answer_cq())
         cq_layout.addWidget(self.cq_list, 1)
         buttons = QHBoxLayout()
-        self.cq_answer = QPushButton("Invite to play"); self.cq_answer.setObjectName("primaryButton")
+        self.cq_answer = QPushButton("Transmit invitation"); self.cq_answer.setObjectName("primaryButton")
         self.cq_answer.clicked.connect(self._answer_cq); self.cq_answer.setEnabled(False)
         close = QPushButton("Close"); close.clicked.connect(self.cq_dialog.close)
         buttons.addWidget(close); buttons.addStretch(); buttons.addWidget(self.cq_answer)
@@ -2642,8 +2651,6 @@ class ArcadeWindow(QMainWindow):
         games = row["games"]
         if len(games) == 1:
             game = games[0]["key"]
-            if QMessageBox.question(self, "Invite to play", f"Invite {callsign} to {games[0]['name']}?") != QMessageBox.StandardButton.Yes:
-                return
         else:
             selected, accepted = QInputDialog.getItem(self, f"Invite {callsign}", "Choose a game to invite this station:", [g["name"] for g in games], 0, False)
             if not accepted:

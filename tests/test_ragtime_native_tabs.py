@@ -187,6 +187,24 @@ class NativeTabTests(unittest.TestCase):
             assert len(self.b.sent)==before
         finally:host.close()
 
+    def test_live_code_click_and_inherited_locator_need_no_enter(self):
+        tabs=self.ab.tabs
+        tabs.show_live_games();pump(self.a,self.b)
+        before=len(self.b.sent)
+        self.b.set_station(locator='CN85pm')
+        pump(self.a,self.b)
+        tabs.control('arcade:live','live-code','6abc','change')
+        tabs.control('arcade:live','live-load-code',None,'')
+        pump(self.a,self.b)
+        assert tabs._live_player['grid']=='CN85'
+        assert len(self.b.sent)==before
+        tabs.control('arcade:live','live-grid','FN31','change')
+        pump(self.a,self.b)
+        assert tabs._live_can_send()
+        tabs.control('arcade:live','live-transmit',None,'')
+        pump(self.a,self.b)
+        assert len(self.b.sent)==before+1 and not self.b.asks
+
     def test_dx_checkin_prompts_grid_and_never_transmits_until_confirmation(self):
         self.ab.tabs.show_live_games();pump(self.a,self.b)
         before=len(self.b.sent)
@@ -1273,6 +1291,10 @@ class NativeTabTests(unittest.TestCase):
         sid = self._invite()
         self._accept(sid)
         tab = "game:" + sid
+        self.a.control(tab, "panel", "chat")
+        pump(self.a, self.b)
+        assert any(c.get("id")=="chat-input" for c in self.a.tabs[tab]["side"])
+        assert not any(c.get("id")=="chat-input" for c in self.a.tabs[tab]["bottom"])
         self.a.control(tab, "chat-input", "hello from native tab", "change")
         pump(self.a, self.b)
         self.a.control(tab, "send-chat")
@@ -2037,6 +2059,8 @@ class NativeTabTests(unittest.TestCase):
         descriptions=[c["label"] for c in self.a.tabs[tab]["side"] if c["kind"]=="label"]
         self.assertIn("FULL MOVE DESCRIPTION",descriptions)
         self.assertTrue(any("AG7SU" in part for part in descriptions))
+        self.a.control(tab, "panel", "chat")
+        pump(self.a,self.b)
         self.a.control(tab, "chat-input", "hello panel", "change")
         pump(self.a, self.b)
         self.a.control(tab, "send-chat")

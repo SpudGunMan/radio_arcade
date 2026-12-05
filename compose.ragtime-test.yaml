@@ -41,8 +41,6 @@ services:
       # Do not paste a real credential into this compose file.
       RADIO_ARCADE_AG7SU_AUTH_HEADER: "${RADIO_ARCADE_LIVE_FEED_AUTH_HEADER:-}"
       RADIO_ARCADE_AG7SU_AUTH_VALUE: "${RADIO_ARCADE_LIVE_FEED_AUTH_VALUE:-}"
-      # Viewer PIN is operator-supplied; never store its value in Git.
-      RADIO_ARCADE_LIVE_NETBIRD_PIN: "${RADIO_ARCADE_LIVE_NETBIRD_PIN:-}"
       SCREEN_WIDTH: "1440"
       SCREEN_HEIGHT: "900"
       PYTHONDONTWRITEBYTECODE: "1"
@@ -104,7 +102,6 @@ services:
       RADIO_ARCADE_LIVE_FEED_BIND: "0.0.0.0"
       RADIO_ARCADE_LIVE_FEED_PORT: "8767"
       # Synthetic example only: this demo PIN is NOT provisioned in NetBird.
-      RADIO_ARCADE_LIVE_NETBIRD_PIN: "${ARCADE_LIVE_NETBIRD_PIN:-246810}"
       RADIO_ARCADE_LIVE_STREAM_URL: "${ARCADE_LIVE_STREAM_URL:-http://10.168.1.109:6093/vnc.html?autoconnect=1&resize=scale}"
       RADIO_ARCADE_LIVE_STREAM_LABEL: "Watch Live Preview"
       PYTHONPATH: /workspace
@@ -131,7 +128,6 @@ services:
       RADIO_ARCADE_LIVE_FEED_BIND: "0.0.0.0"
       RADIO_ARCADE_LIVE_FEED_PORT: "8767"
       # Synthetic example only: this demo PIN is NOT provisioned in NetBird.
-      RADIO_ARCADE_LIVE_NETBIRD_PIN: "${ARCADE_LIVE_NETBIRD_PIN:-246810}"
       RADIO_ARCADE_LIVE_STREAM_URL: "${ARCADE_DX_STREAM_URL:-http://10.168.1.109:6094/vnc.html?autoconnect=1&resize=scale}"
       RADIO_ARCADE_LIVE_STREAM_LABEL: "Watch DX Preview"
       PYTHONPATH: /workspace

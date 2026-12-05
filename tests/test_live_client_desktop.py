@@ -175,6 +175,7 @@ def test_read_only_feed_join_uses_extended_code_without_automatic_transmit(monke
     from radio_arcade.live_player_panel import LivePlayerPanel
     app=QApplication.instance() or QApplication([])
     class Follower:
+        def status(self):return None
         def current(self):return dict(active=True,round_code='2ABC',
             extended_code='2ABC-4000',title='Minority Rules',
             prompt='Choose the least popular option!',options=['Diamond','Moon','Star','Lightning'])
@@ -193,7 +194,7 @@ def test_read_only_feed_join_uses_extended_code_without_automatic_transmit(monke
     assert engine.sent==[('2ABC-4000','C')]
     dialog.close();parent.close()
 
-def test_live_controls_use_dark_palette_and_public_pin(monkeypatch):
+def test_live_controls_use_dark_palette_and_hide_pin(monkeypatch):
     from PySide6.QtWidgets import QApplication,QLabel
     app=QApplication.instance() or QApplication([])
     monkeypatch.setenv('RADIO_ARCADE_LIVE_NETBIRD_PIN','246810')
@@ -203,5 +204,5 @@ def test_live_controls_use_dark_palette_and_public_pin(monkeypatch):
     css=dialog.styleSheet()
     assert 'QDialog { background-color:#081B2B' in css
     assert 'QTextBrowser { background:#10273A' in css
-    assert any('WEB VIEWER PIN  246810' in label.text() for label in dialog.findChildren(QLabel))
+    assert not any('246810' in label.text() for label in dialog.findChildren(QLabel))
     dialog.close();parent.close()

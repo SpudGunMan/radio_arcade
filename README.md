@@ -1,23 +1,58 @@
 # Radio Arcade
 
-## Easiest installation (unified plugin preview)
+## Start playing
 
-We are preparing **one Ragtime plugin ZIP per operating system** that includes
-both the radio-game plugin and the full-game window: no Python, pip, venv or
-PySide6 installation for players. Choose **Ragtime → Settings → Plugins →
-Install plugin…**, select the ZIP for your operating system, enable the
-plugin, then click **Radio Arcade** in Ragtime. The built-in game tabs still
-work when a separate game window is unavailable. The full-game window uses
+**Already using Ragtime?** Get the plugin ZIP for your operating system from
+[Releases](https://github.com/tcarwash/radio_arcade/releases), when available.
+In Ragtime, open Settings → Plugins → Install plugin, select the ZIP and
+enable Radio Arcade. Set your callsign and station locator in Ragtime.
+
+**Using Data2G without Ragtime?** Open the standalone client. In Settings,
+choose Broadcast · KISS, set your callsign, optional Maidenhead locator and
+Data2G host (127.0.0.1 for a local modem). Use the recommended
+Ragtime-compatible framing. The usual KISS/command ports are 8100/8300.
+See the installation details below for supported packages and source installs.
+
+**Play on a livestream:** Tune to the announced frequency and mode. Open
+Arcade Live, select your show's source and join, or enter its game code and
+click Load game. Select an answer or check your locator for DX Challenge,
+then click Transmit. Joining and selecting are local; look for your callsign
+on the show to see whether your radio submission was received.
+
+[Step-by-step live show guide](docs/PLAY-LIVE.md) ·
+[Technical and host guide](docs/ARCADE-LIVE.md)
+
+## Choose your download
+
+Use the [Releases page](https://github.com/tcarwash/radio_arcade/releases).
+The following package naming applies to version 0.4.0 and later; earlier
+releases may have only source-plugin downloads.
+
+| Your computer | Ragtime plugin | Standalone |
+|---|---|---|
+| Windows x64 | unified-windows-x64.zip | standalone-windows-x64-setup.exe or ZIP |
+| Linux x64 | unified-linux-x64.zip | standalone-linux-x64.zip |
+| Mac with Intel processor | unified-macos-x64.zip | standalone-macos-x64.zip |
+| Mac with Apple Silicon | unified-macos-arm64.zip | standalone-macos-arm64.zip |
+
+For Ragtime, install the complete ZIP via Settings → Plugins → Install plugin.
+Do not run the plugin binary directly. The plugin includes a native game
+viewer and needs no separate Python environment. The full-game viewer uses
 Ragtime's existing local controller, never a second radio connection.
 
-Native Linux/macOS/Windows preview packages are produced by the manual and
-integration-branch workflow **Unified Radio Arcade plugin packages** under
-GitHub Actions. These are preview artifacts pending native macOS/Windows
-installation tests and macOS signing/notarization. The existing
-[source-only plugin ZIP and installation procedure](integrations/ragtime/README.md)
-remain supported; those require a compatible Python installation but do
-**not** require PySide6 for native tabs or browser play.
-See [unified installation development and limitations](docs/UNIFIED-INSTALL.md).
+For standalone Windows, run Setup and launch Radio Arcade from the Start
+menu. The installer is per-user and leaves saved games and settings outside
+the installation directory. For the portable ZIP, extract the entire folder
+and run Radio Arcade.exe. On Linux, extract the ZIP, keep its directory
+together, and launch Radio Arcade. On macOS, extract the app bundle and move
+it to Applications. Current preview builds are not signed/notarized;
+review the source and published checksums before running unfamiliar software.
+Native platform validation is tracked in [release preparation](docs/RELEASE.md).
+
+The standalone welcome screen offers local practice, radio play, and
+receive-only observation. Local practice needs neither a callsign nor a modem.
+The [source-only plugin](integrations/ragtime/README.md) remains available
+for developers and compatible Python installations.
 
 ## Ragtime plugin integration (App 1)
 
@@ -40,13 +75,11 @@ and choose **`integrations/ragtime/plugin.json`** from the checkout. Enable
 engine, assets, and Ragtime Python SDK. No separate Ragtime source checkout,
 pip installation, or preparation command is required.
 
-**Install without cloning:** Download the
-[Linux/macOS plugin ZIP](https://github.com/tcarwash/radio_arcade/releases/download/v0.3.0-rc.3/radio-arcade-ragtime-0.3.0-rc.3-linux-macos.zip)
-or the [Windows plugin ZIP](https://github.com/tcarwash/radio_arcade/releases/download/v0.3.0-rc.1/radio-arcade-ragtime-0.3.0-rc.1-windows.zip).
-Choose the downloaded ZIP in the **same Ragtime installation dialog**.
-The older source-only ZIP requires Python 3.9+, but the new unified
-native-runtime ZIPs do not. The full Qt game window remains optional; native
-Ragtime tabs work without PySide6. In Ragtime builds with PR #229,
+**Install without cloning:** Choose the OS-specific unified plugin ZIP
+from [Releases](https://github.com/tcarwash/radio_arcade/releases) and select
+it in the same Ragtime installation dialog. The native-runtime ZIPs include
+Python; the source-only plugin instead uses an installed Python interpreter.
+In Ragtime builds with PR #229,
 **click the Radio Arcade name on a game-invitation notice** in Broadcast
 or Session to open that game tab, or the lobby if the game isn't stored
 locally. This works for sent and received invitations without transmitting.

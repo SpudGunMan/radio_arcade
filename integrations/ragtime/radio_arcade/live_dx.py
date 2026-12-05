@@ -62,8 +62,8 @@ def distance_km(grid,lat,lon):
 
 
 def dx_points(km):
-    """One best reception per player per round; ~100pts per 10,000 km."""
-    return min(200,max(0,round(float(km)/100)))
+    """One best located reception per round; 25–200 points, 100 at 2,000 km."""
+    return min(200,max(25,round(100*math.sqrt(max(0,float(km))/2000))))
 
 
 def checkin_packet(callsign,code,grid):
