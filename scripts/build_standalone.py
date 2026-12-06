@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -29,11 +30,15 @@ def build(output,suffix):
     smokeenv=dict(env,QT_QPA_PLATFORM='offscreen')
     smoke_log = output / 'standalone-smoke.log'
     smokeenv['RADIO_ARCADE_PACKAGE_SMOKE_LOG'] = str(smoke_log)
-    try:
-        subprocess.run([str(exe),'--package-smoke-test'],env=smokeenv,check=True,timeout=90)
-    finally:
-        if smoke_log.is_file():
-            print(smoke_log.read_text(encoding='utf-8').strip(), flush=True)
+    # Windows cannot remove the smoke profile while the packaged process
+    # still owns an open log file. The parent cleans it after that process exits.
+    with tempfile.TemporaryDirectory(prefix='arcade-smoke-') as profile:
+        smokeenv['RADIO_ARCADE_PACKAGE_SMOKE_HOME'] = profile
+        try:
+            subprocess.run([str(exe),'--package-smoke-test'],env=smokeenv,check=True,timeout=90)
+        finally:
+            if smoke_log.is_file():
+                print(smoke_log.read_text(encoding='utf-8').strip(), flush=True)
     # macOS app bundles contain symlinks. ditto preserves their layout.
     dest=ROOT/'dist'/('radio-arcade-standalone-'+suffix)
     dest.parent.mkdir(parents=True,exist_ok=True)

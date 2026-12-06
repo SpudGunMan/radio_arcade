@@ -4,9 +4,11 @@ import sys
 def smoke():
     import os
     import tempfile
+    from contextlib import nullcontext
     from pathlib import Path
     os.environ['QT_QPA_PLATFORM']='offscreen'
-    with tempfile.TemporaryDirectory(prefix='arcade-smoke-') as home:
+    profile = os.environ.get('RADIO_ARCADE_PACKAGE_SMOKE_HOME')
+    with (nullcontext(profile) if profile else tempfile.TemporaryDirectory(prefix='arcade-smoke-')) as home:
         os.environ['RADIO_ARCADE_HOME']=home
         from PySide6.QtWidgets import QApplication
         from radio_arcade import __version__
