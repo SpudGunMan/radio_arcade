@@ -19,6 +19,8 @@ services:
       RADIO_ARCADE_LIVE_FEED_BIND: "0.0.0.0"
       RADIO_ARCADE_LIVE_FEED_PORT: "8767"
       RADIO_ARCADE_LIVE_DB: /data/arcade-live.sqlite3
+      RADIO_ARCADE_RECEIVER_STATUS_FILE: /data/receiver-status.json
+      RADIO_ARCADE_RECEIVER_STATUS_MAX_AGE: "15"
       RADIO_ARCADE_LIVE_STREAM_URL: "https://twitch.tv/tcarwash"
       RADIO_ARCADE_LIVE_STREAM_LABEL: "Watch on Twitch"
       RADIO_ARCADE_LIVE_NEXT_SHOW_AT: "${ARCADE_LIVE_NEXT_SHOW_AT:-}"

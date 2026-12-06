@@ -166,9 +166,7 @@ class LiveGames:
     def _new_round(self, event, game_key, options=None):
         eid = event["id"]
         if game_key == "dx_checkin":
-            index,prompt,choices,correct=-1,(
-                'Longest Check-In: opt into sharing your approximate four-character '
-                'Maidenhead grid to compete for the longest SDR reception'),[], -1
+            index,prompt,choices,correct=-1,'Share your 4-character grid. Furthest reception wins.',[], -1
             minutes=event['minutes']
         elif game_key == "geography":
             # Code first: its nibble/nonce reconstructs the four map markers
@@ -582,7 +580,7 @@ class LiveGames:
                     result["ballot"] = dict(counts=counts,total=sum(counts),
                         leaders=[i for i,n in enumerate(counts) if n==max(counts) and n>0])
                 result["round"] = dict(code=f'{r["code"]:04X}',
-                    extended_code=format_extended(f'{r["code"]:04X}',r['descriptor']),question=r["prompt"] or QUESTIONS[r["question"]][0],
+                    extended_code=format_extended(f'{r["code"]:04X}',r['descriptor']),question=('Share your 4-character grid. Furthest reception wins.' if key=='dx_checkin' else r["prompt"] or QUESTIONS[r["question"]][0]),
                     choices=json.loads(r["choices"]),deadline=r["deadline"],revealed=revealed,entries=entries,
                     game_key=key,title=GAMES[key][0] if key in GAMES else "Intermission",voting=voting,
                     **({'dx':dict(leaders=self._dx_leaders(r['code']),

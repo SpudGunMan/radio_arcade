@@ -78,7 +78,7 @@ def reconstruct(code):
                     geo=dict(markers=map_points(short)))
     if game=='dx_checkin':
         if payload:raise ValueError('Unknown DX challenge variant')
-        return dict(game=game,prompt='Longest Check-In: transmit your approximate 4-character Maidenhead grid',choices=[])
+        return dict(game=game,prompt='Share your 4-character grid. Furthest reception wins.',choices=[])
     if game=='game_vote':
         keys=list(GAMES)
         if payload==0 or payload & ~((1<<len(keys))-1):raise ValueError('Unknown game vote options')
