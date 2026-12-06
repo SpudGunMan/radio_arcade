@@ -8,6 +8,7 @@ moves; ArcadeService remains the authority that validates and transmits them.
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 from math import cos, pi, sin, sqrt
 from types import SimpleNamespace
@@ -428,6 +429,8 @@ class NativeArcadeTabs:
             )
         )
         self.opened = set()
+        self._brand_image_requested = False
+        self._brand_image_ready = False
         self.sent = {}
         self.selected = None
         self.selected_game = "tic-tac-toe"
@@ -807,10 +810,27 @@ class NativeArcadeTabs:
         self.siege_target.pop(tab, None)
         self.siege_reward.pop(tab, None)
 
+    def _load_brand_image(self):
+        upload = getattr(self.plugin, "set_image", None)
+        if self._brand_image_requested or not callable(upload):
+            return
+        self._brand_image_requested = True
+        try:
+            icon = (Path(__file__).with_name("web_assets") / "arcade-brand-icon.png").read_bytes()
+        except OSError:
+            return
+
+        def ready(_result):
+            self._brand_image_ready = True
+            self.plugin.refresh(LOBBY)
+
+        upload("radio-arcade-brand", icon, on_result=ready)
+
     def show_lobby(self, focus=True):
         if not self.available():
             return False
         self._layout(LOBBY, self._lobby_layout(), focus=focus)
+        self._load_brand_image()
         self.plugin.refresh(LOBBY)
         return True
 
@@ -2971,7 +2991,10 @@ class NativeArcadeTabs:
         """The recognizable Radio Arcade launcher in Ragtime's canvas."""
         w, h = canvas.width, canvas.height
         sessions = [row for row in self._sessions() if not row.get("hidden")]
-        _arcade_brand_mark(canvas, 24, 20, 28)
+        if self._brand_image_ready:
+            canvas.image("radio-arcade-brand", 23, 15, 36, 36)
+        else:
+            _arcade_brand_mark(canvas, 24, 20, 28)
         canvas.text_colour(ARCADE["text"])
         canvas.font(24, bold=True)
         canvas.text(65, 15, "RADIO ARCADE")

@@ -1096,6 +1096,11 @@ class ArcadeWindow(QMainWindow):
         self.top_frame = top_frame
         top_layout = QHBoxLayout(top_frame); top_layout.setContentsMargins(16, 8, 16, 8); top_layout.setSpacing(12)
         self.brand = QLabel("◈  RADIO ARCADE"); self.brand.setObjectName("brand")
+        assets = Path(__file__).with_name("web_assets")
+        self._brand_logo = QPixmap(str(assets / "arcade-brand-logo.png"))
+        self._brand_icon = QPixmap(str(assets / "arcade-brand-icon.png"))
+        self.brand.setAccessibleName("Radio Arcade")
+        self._set_header_brand(compact=False)
         top_layout.addWidget(self.brand)
         self.transport_label = QLabel("DATA2G · RADIO GAMES"); self.transport_label.setObjectName("eyebrow")
         top_layout.addWidget(self.transport_label); top_layout.addStretch(1)
@@ -1498,6 +1503,17 @@ class ArcadeWindow(QMainWindow):
             QTimer.singleShot(0, self._fit_sea_layout)
             QTimer.singleShot(0, self._fit_scorched_layout)
 
+    def _set_header_brand(self, compact):
+        art = self._brand_icon if compact else self._brand_logo
+        if art.isNull():
+            self.brand.setText("ARCADE" if compact else "RADIO ARCADE")
+            return
+        self.brand.setPixmap(art.scaled(
+            28 if compact else 154, 28 if compact else 44,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        ))
+
     def _update_compact_layout(self):
         compact = self.width() < 950
         narrow = self.width() < 520
@@ -1525,7 +1541,7 @@ class ArcadeWindow(QMainWindow):
                 pane.show()
         self.root_layout.setContentsMargins(*( (8, 8, 8, 8) if compact else (22, 20, 22, 18) ))
         self.root_layout.setSpacing(8 if compact else 16)
-        self.brand.setText("◈  ARCADE" if compact else "◈  RADIO ARCADE")
+        self._set_header_brand(compact)
         self.game_subtitle.setVisible((not compact or self.width() >= 520) and self.height() >= 800)
         self.transport_label.setVisible(not compact)
         if hasattr(self, "status_pill"):
