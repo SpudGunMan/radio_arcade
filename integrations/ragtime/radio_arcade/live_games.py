@@ -157,8 +157,10 @@ class LiveGames:
         the least recently used available target rather than reusing a code.
         """
         recent = self.db.execute(
-            "SELECT code,correct,prompt FROM live_rounds WHERE game_key='geography' "
-            "ORDER BY rowid DESC LIMIT ?", (GEO_RECENT_ROUNDS,)).fetchall()
+            "SELECT r.code,r.correct,r.prompt FROM live_rounds r "
+            "JOIN live_events e ON e.id=r.event WHERE r.game_key='geography' "
+            "ORDER BY e.started DESC,e.rowid DESC,r.ordinal DESC,r.deadline DESC LIMIT ?",
+            (GEO_RECENT_ROUNDS,)).fetchall()
         countries,clues = {},{}
         for age,row in enumerate(recent):
             if not 0 <= row['correct'] < 4:
