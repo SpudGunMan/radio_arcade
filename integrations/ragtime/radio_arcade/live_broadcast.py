@@ -293,7 +293,7 @@ class BroadcastCanvas(QWidget):
     def draw_board(self,p,d,notice):
         self.atmosphere(p)
         now=time.monotonic();phase=d['phase'];vote=d['voting'];code=d['code'] or '----'
-        participants=d['participants'];scores=d['scores'][:5]
+        participants=d['participants'];scores=d['scores'][:3]
         active=phase not in ('ready','ended','standby')
         stage,accent=('TEAM BATTLE',PINK) if d.get('battle') else ('DISTANCE CHALLENGE',MINT) if d.get('dx') else ('QRP CHALLENGE',GOLD) if d.get('qrp') else ('MAP CHALLENGE',BLUE) if d.get('geo') else ('LIVE BALLOT',PURPLE) if vote else ('ON THE AIR',BLUE)
         # One simple masthead. A separate hero row contains the actionable information.
@@ -436,19 +436,37 @@ class BroadcastCanvas(QWidget):
                 elif d['revealed'] and leading:self.pill(p,1088,y+(height-32)/2,'WINNER',accent=MINT,fill='#164940',w=145,h=32,size=15)
         self.draw_sky(p,d['sky'],now)
         self.box(p,1312,567,568,309,SURFACE,STROKE,20)
-        self.text(p,1340,580,'EVENT STANDINGS',18,GOLD,True)
+        roster_label = ('VOTED THIS ROUND' if vote else 'CHECKED IN THIS ROUND' if checkin
+                        else 'MOVES RECEIVED' if d.get('battle') else 'ANSWERED THIS ROUND')
+        self.text(p,1340,577,roster_label,16,accent,True)
+        self.text(p,1843,578,str(len(participants)),16,INK,True,align='right')
+        if participants:
+            page_size = 8
+            pages = (len(participants)+page_size-1)//page_size
+            page = int((now-self.phase_time)/5)%pages
+            for i,call in enumerate(participants[::-1][page*page_size:(page+1)*page_size]):
+                x=1340+(i%4)*129
+                y=604+(i//4)*25
+                self.box(p,x,y,122,22,PANEL,None,5)
+                self.fitted_text(p,x+5,y+1,call,112,size=13,min_size=9,color=INK)
+            if pages>1:
+                self.text(p,1810,578,f'{page+1}/{pages}',12,MUTED,align='right')
+        else:
+            self.text(p,1340,610,'No responses yet',16,MUTED)
+        p.setPen(QPen(QColor(STROKE),1));p.drawLine(1338,655,1854,655)
+        self.text(p,1340,662,'EVENT STANDINGS',16,GOLD,True)
         medals=dict(d['sky'].get('medals',[]))
         for i,row in enumerate(scores):
             if i==0 or row.get('points')!=scores[i-1].get('points'):
                 rank=i+1
-            y=615+i*28
+            y=689+i*23
             self.text(p,1340,y,str(rank),15,GOLD if rank==1 else MUTED,True)
             self.fitted_text(p,1383,y,self.player_label(row.get('callsign','?'),d.get('profiles',{})),325,size=17,min_size=12,color=INK)
             count=medals.get(row.get('callsign'))
             if count:self.text(p,1745,y,f'★ {count}',14,GOLD,True,align='right')
             self.text(p,1840,y,f"{row.get('points',0):,}",17,GOLD,True,align='right')
         if not scores:
-            self.text(p,1340,643,'Points appear after the reveal.',18,MUTED)
+            self.text(p,1340,692,'Points appear after the reveal.',18,MUTED)
         p.setPen(QPen(QColor(STROKE),1));p.drawLine(1338,761,1854,761)
         previous=d.get('last_result')
         self.text(p,1340,773,'PREVIOUS ANSWER',15,MUTED,True)
