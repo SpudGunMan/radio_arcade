@@ -54,6 +54,32 @@ def _public_recent_event(event):
             'last_result':event.get('last_result')}
 
 
+def _public_scores(rows,profiles):
+    leaders=[{'callsign':str(p.get('callsign',''))[:15],'points':p.get('points',0)}
+             for p in rows[:15]]
+    for player in leaders:
+        profile=profiles.get(player['callsign'],{})
+        if profile:
+            player['team']=profile.get('team')
+            player['badges']=[{'id':b['id'],'emoji':b['emoji'],'title':b['title']}
+                              for b in profile.get('badges',[])[:12]]
+    return leaders
+
+def _public_records(records):
+    # Explicit allowlist: never serialize a grid, answer, or raw reception row.
+    from math import isfinite
+    result={}
+    for scope in ('event','all_time'):
+        section=records.get(scope)
+        if not isinstance(section,dict):continue
+        totals=section.get('totals') or {}
+        result[scope]={'totals':{k:int(totals.get(k,0)) for k in ('checkins','stations','rounds')}}
+        for key in ('longest_distance','lowest_snr','most_checkins','most_receivers'):
+            result[scope][key]=[{'callsign':str(row.get('callsign',''))[:15],'value':row['value']}
+                for row in section.get(key,[])[:10]
+                if type(row.get('value')) in (int,float) and isfinite(row['value'])]
+    return result
+
 def public_state(snapshot,receiver=None,*,stream_url=None):
     """Allowlisted public view, not direct SQLite or internal engine snapshot."""
     import time
@@ -62,10 +88,13 @@ def public_state(snapshot,receiver=None,*,stream_url=None):
     cue['stream_url']=stream_href(os.getenv(STREAM_URL_ENV,'') if stream_url is None else stream_url)
     cue['schedule']=_public_schedule()
     cue['recent_event']=_public_recent_event(data.get('recent_event'))
+    profiles=data.get('profiles',{})
+    cue['all_time_leaderboard']=_public_scores(data.get('all_time',[]),profiles)
+    cue['records']=_public_records(data.get('records') or {})
     if not cue.get('active'):
         recent=cue.get('recent_event') or {}
         cue['previous_answer']=recent.get('last_result')
-        cue['leaderboard']=recent.get('leaders',[])
+        cue['leaderboard']=_public_scores(data.get('game',recent.get('leaders',[])),profiles)
         return cue
     rx=receiver or {}
     r=data.get('round') or {}
@@ -103,14 +132,7 @@ def public_state(snapshot,receiver=None,*,stream_url=None):
         cue['next_receiver']={'name':upcoming['next'],'country':upcoming.get('country'),
                               'grid':upcoming.get('grid'),'seconds':upcoming.get('seconds'),
                               'planned':True}
-    cue['leaderboard']=[{'callsign':str(p.get('callsign',''))[:15],
-                         'points':p.get('points',0)} for p in data.get('game',[])[:15]]
-    profiles=data.get('profiles',{})
-    for player in cue['leaderboard']:
-        profile=profiles.get(player['callsign'],{})
-        if profile:
-            player['team']=profile.get('team')
-            player['badges']=[{'id':b['id'],'emoji':b['emoji'],'title':b['title']} for b in profile.get('badges',[])[:12]]
+    cue['leaderboard']=_public_scores(data.get('game',[]),profiles)
     cue['distance_scoring']=True
     cue['checkins']=len(r.get('entries',[]))
     # Do not expose private answer indexes, unannounced next game, metadata

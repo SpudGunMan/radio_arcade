@@ -40,7 +40,7 @@ def main():
         signal.signal(sig,lambda *_:done.set())
     server=None
     try:
-        server=start_from_env(games.snapshot,lambda:current_receiver(status,max_age))
+        server=start_from_env(lambda:games.snapshot(include_records=True),lambda:current_receiver(status,max_age))
         if server is None:raise RuntimeError('Read-only feed disabled')
         print(f'Radio Arcade Live website serving {server.address[0]}:{server.address[1]} '
               f'from persistent host DB: {db}',flush=True)

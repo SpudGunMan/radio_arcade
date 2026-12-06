@@ -721,7 +721,35 @@ class LiveGames:
                     rounds=games,leaders=scores[:5],
                     last_result=self._last_revealed_result(e['id']))
 
-    def snapshot(self):
+    def _public_records(self,event=None):
+        """Historical reception records; no grids, answers, or raw RF metadata."""
+        scope=" AND r.event=?" if event is not None else ""
+        args=(event,) if event is not None else ()
+        def top(source,metric,aggregate,order,*,extra=""):
+            sql=f"""SELECT x.callsign,{aggregate}({metric}) AS value FROM ({source}) x
+                JOIN live_rounds r ON x.code=r.code
+                WHERE r.game_key NOT IN ('game_vote','band_vote'){scope}{extra}
+                GROUP BY x.callsign ORDER BY value {order},x.callsign LIMIT 10"""
+            return [dict(row) for row in self.db.execute(sql,args)]
+        participation="""SELECT code,callsign FROM live_entries
+            UNION SELECT code,callsign FROM live_dx_checkins"""
+        distance="""SELECT code,callsign,km FROM live_answer_distances
+            UNION ALL SELECT code,callsign,distance_km AS km FROM live_dx_receptions"""
+        receivers="""SELECT code,callsign,receiver FROM live_receptions
+            UNION ALL SELECT code,callsign,receiver FROM live_dx_receptions"""
+        totals=dict(self.db.execute(f"""SELECT COUNT(*) AS checkins,
+            COUNT(DISTINCT x.callsign) AS stations FROM ({participation}) x
+            JOIN live_rounds r ON x.code=r.code
+            WHERE r.game_key NOT IN ('game_vote','band_vote'){scope}""",args).fetchone())
+        totals['rounds']=self.db.execute(f"""SELECT COUNT(*) FROM live_rounds r
+            WHERE r.revealed IS NOT NULL AND r.game_key NOT IN ('game_vote','band_vote'){scope}""",args).fetchone()[0]
+        return dict(totals=totals,
+            longest_distance=top(distance,"x.km","MAX","DESC"),
+            lowest_snr=top("SELECT code,callsign,snr FROM live_qrp_best","x.snr","MIN","ASC"),
+            most_checkins=top(participation,"DISTINCT x.code","COUNT","DESC"),
+            most_receivers=top(receivers,"DISTINCT x.receiver","COUNT","DESC",extra=" AND x.receiver<>''"))
+
+    def snapshot(self, *, include_records=False):
         with self.lock:
             e,r = self._active()
             result = dict(active=bool(e and e["ended"] is None),round=None,
@@ -735,6 +763,9 @@ class LiveGames:
                           achievements=[dict(x) for x in self.db.execute(
                             "SELECT id,callsign,title,detail,created FROM live_achievements WHERE event=? ORDER BY id DESC LIMIT 20",
                             (e["id"],))][::-1] if e else [])
+            if include_records:
+                result['records']={'all_time':self._public_records(),
+                    'event':self._public_records(e['id']) if e else None}
             if r:
                 revealed = r["revealed"] is not None
                 key = r["game_key"]
