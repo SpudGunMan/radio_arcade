@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import re
 
-DISTANCE_TIERS=((0,1.),(100,1.),(500,1.25),(1000,1.5),(2500,1.75),(5000,2.),(10000,2.5))
+DISTANCE_TIERS=((0,1.),(100,1.),(500,1.02),(1000,1.05),(2500,1.12),(5000,1.20),(10000,1.35))
 ACTIONS=('Build','Attack','Repair','Scout')
 ACTION_HELP=('Reinforce your wall (+30)','Damage enemy wall (−65)','Restore your wall (+20)','Boost allied attack (up to +80%)')
 BARRICADE_PROMPT='Protect your wall. Damage theirs. Highest integrity wins.'
