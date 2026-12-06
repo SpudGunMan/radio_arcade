@@ -297,8 +297,8 @@ class BroadcastCanvas(QWidget):
         active=phase not in ('ready','ended','standby')
         stage,accent=('TEAM BATTLE',PINK) if d.get('battle') else ('DISTANCE CHALLENGE',MINT) if d.get('dx') else ('QRP CHALLENGE',GOLD) if d.get('qrp') else ('MAP CHALLENGE',BLUE) if d.get('geo') else ('LIVE BALLOT',PURPLE) if vote else ('ON THE AIR',BLUE)
         # One simple masthead. A separate hero row contains the actionable information.
-        self.box(p,40,30,64,64,'#153E3D',None,16)
         if self.brand_icon.isNull():
+            self.box(p,40,30,64,64,'#153E3D',None,16)
             self.text(p,54,44,'RA',23,MINT,True)
         else:
             p.drawPixmap(QRectF(40,30,64,64),self.brand_icon,QRectF(self.brand_icon.rect()))
