@@ -12,10 +12,10 @@ class ShowHostSettingsDialog(QDialog):
         self.edit_original=None
         self.setWindowTitle('Arcade Live · Show Sources')
         self.setMinimumWidth(580)
-        self.setStyleSheet('''QDialog{background:#0B1E2C;color:#E9F7FD}
-        QLabel{color:#E9F7FD} QLineEdit,QComboBox{color:#E9F7FD;background:#173649;
+        self.setStyleSheet('''QDialog{background:#141424;color:#E9F7FD}
+        QLabel{color:#E9F7FD} QLineEdit,QComboBox{color:#E9F7FD;background:#0d0d18;
         border:1px solid #547283;border-radius:7px;padding:7px}
-        QPushButton{background:#204D53;color:#EAFBFE;border:1px solid #4B797A;
+        QPushButton{background:#1d1d32;color:#EAFBFE;border:1px solid #65448d;
         padding:9px;border-radius:8px}''')
         root=QVBoxLayout(self);root.setSpacing(12)
         title=QLabel('CHOOSE YOUR ARCADE LIVE SHOW')

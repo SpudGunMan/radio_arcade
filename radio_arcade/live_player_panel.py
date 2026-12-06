@@ -26,17 +26,17 @@ class LivePlayerPanel(QFrame):
         self.feed_blocked=False
         self.distance_capable=False
         self.setObjectName('arcade-live-player')
-        self.setStyleSheet('''QFrame#arcade-live-player{background:#112C3F;
-            border:1px solid #42637B;border-radius:15px;} QLabel{color:#EAF7FD}
-            QLineEdit{background:#071D2D;color:#F4FFFF;border:1px solid #497085;
+        self.setStyleSheet('''QFrame#arcade-live-player{background:#141424;
+            border:1px solid #4e376f;border-radius:15px;} QLabel{color:#EAF7FD}
+            QLineEdit{background:#0d0d18;color:#F4FFFF;border:1px solid #65448d;
             border-radius:9px;padding:10px;font-size:20px;font-weight:bold}
-            QPushButton{background:#183D53;color:#EAF9FD;border:1px solid #426A7E;
+            QPushButton{background:#1d1d32;color:#EAF9FD;border:1px solid #554071;
             border-radius:10px;padding:12px;font-size:16px;font-weight:750}
-            QPushButton:checked{background:#185C50;border:2px solid #46E7B6}
-            QPushButton:disabled{color:#748D9D;background:#132638}
-            QPushButton#send-answer{background:#14664F;color:#EDFFF9;border:2px solid #46E7B6;
+            QPushButton:checked{background:#352658;border:2px solid #46E7B6}
+            QPushButton:disabled{color:#748D9D;background:#171725}
+            QPushButton#send-answer{background:#00f5ff;color:#050509;border:2px solid #46E7B6;
             font-size:17px;font-weight:900}
-            QPushButton#send-answer:disabled{background:#172D39;color:#92AAB6;border-color:#36505E}
+            QPushButton#send-answer:disabled{background:#191927;color:#92AAB6;border-color:#30304a}
             QPushButton:focus,QLineEdit:focus{border:2px solid #FFD074}''')
         root=QVBoxLayout(self);root.setSpacing(9)
         title=QLabel('🎮  YOUR GAME CONTROLLER')
@@ -56,7 +56,7 @@ class LivePlayerPanel(QFrame):
         root.addWidget(self.heading)
         self.prompt=QLabel('Choose a show or load the announced game code.')
         self.prompt.setWordWrap(True)
-        self.prompt.setStyleSheet('font-size:15px;color:#BBD7E5')
+        self.prompt.setStyleSheet('font-size:15px;color:#b9b9d1')
         root.addWidget(self.prompt)
         self.map_container=QWidget();geo_layout=QVBoxLayout(self.map_container)
         geo_layout.setContentsMargins(0,0,0,0)
@@ -83,7 +83,7 @@ class LivePlayerPanel(QFrame):
         controls=QHBoxLayout();root.addLayout(controls)
         self.status=QLabel('Ready to choose · no RF sent')
         self.status.setWordWrap(True)
-        self.status.setStyleSheet('color:#A8CDDF;font-size:13px')
+        self.status.setStyleSheet('color:#a7a7bf;font-size:13px')
         controls.addWidget(self.status,1)
         self.send=QPushButton('Transmit answer')
         self.send.setObjectName('send-answer')

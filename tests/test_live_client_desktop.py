@@ -203,8 +203,8 @@ def test_live_controls_use_dark_palette_and_hide_pin(monkeypatch):
     show_live_games(parent)
     dialog=parent._live_dialog
     css=dialog.styleSheet()
-    assert 'QDialog { background-color:#081B2B' in css
-    assert 'QTextBrowser { background:#10273A' in css
+    assert 'QDialog { background-color:#0d0d18' in css
+    assert 'QTextBrowser { background:#141424' in css
     assert not any('246810' in label.text() for label in dialog.findChildren(QLabel))
     dialog.close();parent.close()
 

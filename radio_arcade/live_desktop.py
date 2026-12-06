@@ -15,18 +15,18 @@ def show_live_games(parent):
     # Qt's system palette may be light even in the dark Ragtime desktop.
     # Style the complete control window, not only the countdown and labels.
     d.setStyleSheet("""
-        QDialog { background-color:#081B2B; color:#EAF7FD; }
-        QLabel { color:#EAF7FD; }
-        QTextBrowser { background:#10273A; color:#EAF7FD;
-            border:1px solid #385A70; border-radius:12px; padding:11px; }
-        QPushButton { background:#184156; color:#F1FBFF;
+        QDialog { background-color:#0d0d18; color:#f5f7ff; }
+        QLabel { color:#f5f7ff; }
+        QTextBrowser { background:#141424; color:#f5f7ff;
+            border:1px solid #4e376f; border-radius:12px; padding:11px; }
+        QPushButton { background:#1d1d32; color:#F1FBFF;
             border:1px solid #47748A; border-radius:9px;
             padding:9px 12px; font-weight:bold; }
-        QPushButton:hover { border-color:#46E7B6; background:#22546A; }
-        QPushButton:disabled { color:#7795A6; background:#152939; border-color:#2C4251; }
-        QScrollBar:vertical { background:#10273A; width:12px; }
-        QScrollBar::handle:vertical { background:#3B6778; border-radius:5px; }
-        QProgressBar { background:#0D2736; border:1px solid #385A70; border-radius:6px; }
+        QPushButton:hover { border-color:#46E7B6; background:#352658; }
+        QPushButton:disabled { color:#7795A6; background:#171725; border-color:#30304a; }
+        QScrollBar:vertical { background:#141424; width:12px; }
+        QScrollBar::handle:vertical { background:#65448d; border-radius:5px; }
+        QProgressBar { background:#141424; border:1px solid #4e376f; border-radius:6px; }
     """)
     from .live_feed_hosts import ShowHosts,selected_stream_url
     follower=ShowHosts(e)
@@ -34,7 +34,7 @@ def show_live_games(parent):
     root=QVBoxLayout(d)
     row=QHBoxLayout()
     heading=QLabel("RADIO ARCADE LIVE")
-    heading.setStyleSheet("font-size:20px;font-weight:bold;color:#00cfa7")
+    heading.setStyleSheet("font-size:20px;font-weight:bold;color:#00f5ff")
     root.addWidget(heading)
     from .live_presentation import countdown, VoteMotion, AchievementFeed
     motion=VoteMotion()
@@ -86,7 +86,7 @@ def show_live_games(parent):
     player_scroll.setWidgetResizable(True)
     player_scroll.setWidget(player)
     player_scroll.setMinimumHeight(240)
-    player_scroll.setStyleSheet('QScrollArea{border:0;background:#081B2B}')
+    player_scroll.setStyleSheet('QScrollArea, QScrollArea > QWidget > QWidget {border:0;background:#0d0d18}')
     follow_show=[False]
     # The first thing a player sees is the playable controller, not a popup.
     root.insertWidget(2,player_scroll,1)
@@ -193,7 +193,7 @@ def show_live_games(parent):
                 winner=r["revealed"] and i in r.get("winners",[])
                 label_widget.setText(chr(65+i)+". "+r["choices"][i]+f"   {ballot['counts'][i]} votes"+("  · LEADING" if lead else "")+("  · NEW VOTE" if motion.pulse(i) else ""))
                 label_widget.setStyleSheet("font-size:16px;font-weight:bold;color:"+("#36c99a" if lead or winner else "#ffcb66" if motion.pulse(i) else "palette(text)"))
-                bar.setStyleSheet("QProgressBar{background:#172a38;border:1px solid #456074;border-radius:5px;}QProgressBar::chunk{background:"+("#36c99a" if lead or winner else "#ffcb66")+";border-radius:4px;}")
+                bar.setStyleSheet("QProgressBar{background:#141424;border:1px solid #4e376f;border-radius:5px;}QProgressBar::chunk{background:"+("#36c99a" if lead or winner else "#ffcb66")+";border-radius:4px;}")
                 bar.setValue(round(bars[i]*1000))
         host.setEnabled(not data["active"])
         send.setEnabled(True)

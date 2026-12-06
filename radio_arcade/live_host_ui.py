@@ -14,13 +14,13 @@ class LiveHostSetupDialog(QDialog):
         self.setWindowTitle('Radio Arcade · Host Arcade Live')
         self.resize(650,565)
         self.setStyleSheet('''
-            QDialog{background:#0B1C2B;color:#ECF9FC}
+            QDialog{background:#141424;color:#ECF9FC}
             QLabel{color:#D7E9F5;font-size:13px}
-            QComboBox,QSpinBox,QLineEdit{background:#173247;color:#F1FBFD;
+            QComboBox,QSpinBox,QLineEdit{background:#0d0d18;color:#F1FBFD;
                 border:1px solid #456879;border-radius:8px;padding:8px;font-size:14px}
-            QPushButton{background:#174B54;color:#F1FBFD;border:1px solid #397987;
+            QPushButton{background:#1d1d32;color:#F1FBFD;border:1px solid #65448d;
                 border-radius:9px;padding:10px 19px;font-weight:bold}
-            QPushButton:hover{background:#1C6167}
+            QPushButton:hover{background:#352658}
         ''')
         root=QVBoxLayout(self)
         root.setSpacing(14)
