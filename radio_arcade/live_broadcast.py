@@ -516,7 +516,7 @@ class BroadcastCanvas(QWidget):
             self.fitted_text(p,x,594,'  '.join(f'{action[0]} {n}' for action,n in zip(ACTIONS,counts)),270,size=15,min_size=12,color=MUTED)
             if side in battle['winners']:
                 self.text(p,x+270,530,'AHEAD',13,GOLD,True,align='right')
-            self.draw_relay_fort(p,fort,side,color,hp,now)
+            self.draw_relay_fort(p,fort,i,color,hp,now)
         if team and age<3.2:
             side=TEAMS.index(team)
             origin,target=(495,835) if side==0 else (835,495)
