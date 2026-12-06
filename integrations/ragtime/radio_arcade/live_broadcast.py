@@ -42,7 +42,7 @@ def presentation_model(data,receiver=None,now=None):
         prompt=r.get('question') or 'Waiting for the next game', choices=r.get('choices',[]),
         voting=voting, revealed=r.get('revealed',False), counts=counts,
         leaders=leaders, total=sum(counts),
-        scores=data.get('game',[]), all_time=data.get('all_time',[]),
+        sky=data.get('relay_sky') or {}, scores=data.get('game',[]), all_time=data.get('all_time',[]),
         last_result=data.get('last_result'),
         profiles=data.get('profiles',{}), achievements=data.get('achievements',[]), submissions=len(r.get('entries',[])),
         moves={x['callsign']:x['move'] for x in r.get('entries',[]) if x.get('move')},
@@ -273,7 +273,11 @@ class BroadcastCanvas(QWidget):
         self.pill(p,508,43,'DEMO' if self.demo else 'LIVE',accent=BG,fill=GOLD if self.demo else MINT,w=125,h=34,size=16)
         self.text(p,125,77,'THE ON-AIR GAME SHOW',13,MUTED,True)
         self.fitted_text(p,700,42,d['title'],740,size=25,min_size=17,color=INK)
-        self.pill(p,1500,40,stage,accent=accent,fill=PANEL,w=350,h=43,size=17)
+        if participants:
+            self.text(p,1500,29,'LAST HEARD',13,accent,True)
+            self.fitted_text(p,1500,53,participants[-1],350,size=28,min_size=19,color=INK)
+        else:
+            self.pill(p,1500,40,stage,accent=accent,fill=PANEL,w=350,h=43,size=17)
         p.setPen(QPen(QColor(STROKE),1));p.drawLine(40,114,1880,114)
         # Compact, aligned clock and code; no decorative pseudo-progress bars.
         self.box(p,40,132,700,164,SURFACE,STROKE,20)
@@ -397,26 +401,7 @@ class BroadcastCanvas(QWidget):
                     if leading or newvote:self.pill(p,894,y+(height-30)/2,'LEADING' if leading else 'NEW VOTE',accent=MINT if leading else GOLD,fill='#153D39',w=128,h=30,size=12)
                     self.text(p,1235,y+(height-30)/2,vote_tally_label(count,d['total']),20,accent,True,align='right')
                 elif d['revealed'] and leading:self.pill(p,1088,y+(height-32)/2,'WINNER',accent=MINT,fill='#164940',w=145,h=32,size=15)
-        # Put the stations that made this round above the event standings.
-        self.box(p,1312,316,568,239,'#132E40',accent,20)
-        self.text(p,1340,335,'LAST HEARD',17,accent,True)
-        self.text(p,1848,335,f"{len(participants)} IN PLAY",17,INK,True,align='right')
-        if participants:
-            latest=participants[-1]
-            self.fitted_text(p,1340,369,latest,504,size=47,min_size=26,color=INK)
-            action=d['moves'].get(latest) or ('Checked in' if checkin else 'Vote received' if vote else 'Answer received')
-            self.text(p,1342,446,action,18,accent,True)
-            others=participants[:-1][::-1]
-            if others:
-                pages=(len(others)+2)//3
-                start=3*(int(now/4)%pages)
-                for i,call in enumerate(others[start:start+3]):
-                    x=1338+i*172
-                    self.box(p,x,494,163,36,PANEL,STROKE,9)
-                    self.fitted_text(p,x+8,499,call,147,size=16,min_size=10,color=INK)
-        else:
-            self.fitted_text(p,1340,377,'First signal wins the spotlight',510,size=27,min_size=18,color=INK)
-            self.wrapped(p,1340,445,'Transmit your entry to put your callsign here.' if taking_entries else 'Stations appear here when play opens.',500,72,size=19,min_size=15,max_lines=2,color=MUTED,bold=False)
+        self.draw_sky(p,d['sky'],now)
         self.box(p,1312,567,568,309,SURFACE,STROKE,20)
         self.text(p,1340,580,'EVENT STANDINGS',18,GOLD,True)
         for i,row in enumerate(scores):
@@ -456,6 +441,88 @@ class BroadcastCanvas(QWidget):
         # with the roster; reception celebrations retain the full lower third.
         if notice and notice.get('title') not in ('Answer received','Check-in heard'):
             self.fitted_text(p,1012,1018,notice.get('callsign','')+' · '+notice.get('title',''),825,size=13,min_size=10,color=GOLD)
+
+    def draw_sky(self,p,sky,now):
+        """Each accepted entry lights one star in the event's shared sky."""
+        total=sky.get('total',0)
+        key=(sky.get('event'),total)
+        previous=getattr(self,'sky_key',None)
+        if previous!=key:
+            same_event=previous is not None and previous[0]==key[0]
+            self.sky_arrival=now if same_event else now-4
+            if not same_event:
+                self.sky_encore_until=0
+            elif total//5>previous[1]//5:
+                self.sky_encore_until=now+4
+                self.sky_completed=total-total%5
+                end=len(sky['recent'])-total%5
+                self.sky_crew=sky['recent'][end-5:end]
+            self.sky_key=key
+        encore=now<self.sky_encore_until
+        shown=self.sky_completed if encore else total
+        chart=max(0,shown-1)//5
+        lit=shown-chart*5
+        patterns=(
+            ('Kite', (65,110,55,112,66)),
+            ('Crown', (62,115,62,115,62)),
+            ('Wing', (115,80,55,72,100)),
+            ('Lightning', (115,82,102,63,48)),
+        )
+        name,heights=patterns[chart%len(patterns)]
+        calls=self.sky_crew if encore else sky.get('recent',[])[-lit:] if lit else []
+        color=(MINT,BLUE,PINK,GOLD)[chart%4]
+        age=now-self.sky_arrival
+        complete=lit==5
+        self.box(p,1312,316,568,239,'#101E38',GOLD if complete else color,20,2)
+        if encore:
+            elapsed=4-(self.sky_encore_until-now)
+            # A short marquee gives all five contributors the whole masthead.
+            self.box(p,661,24,1218,78,'#20253E',GOLD,17)
+            self.text(p,688,29,name.upper()+' COMPLETE',14,GOLD,True)
+            self.fitted_text(p,688,53,'   ·   '.join(calls),1150,size=24,min_size=13,color=INK)
+            p.save()
+            for j in range(34):
+                x=1332+(j*79+int(elapsed*(8+j%6)))%528
+                y=354+(j*37+int(elapsed*(21+j%13)))%138
+                p.setPen(QPen(QColor(ACCENTS[j%4]),2))
+                p.drawLine(x,y,x+2,y+4)
+            p.restore()
+        self.text(p,1336,329,'RELAY SKY',18,color,True)
+        self.text(p,1852,330,f'{chart+1:02d}  /  '+name.upper(),16,INK,True,align='right')
+        for j in range(40):
+            x=1330+(j*137)%527
+            y=372+(j*j*17)%127
+            p.setPen(QColor('#38506D'))
+            p.drawPoint(x,y)
+        for i,height in enumerate(heights):
+            x=1374+111*i
+            y=332+height
+            if i:
+                p.setPen(QPen(QColor(color if i<lit else STROKE),3 if i<lit else 1))
+                p.drawLine(x-111,332+heights[i-1],x,y)
+        for i,height in enumerate(heights):
+            x=1374+111*i
+            y=332+height
+            filled=i<lit
+            if filled:
+                glow=QRadialGradient(x,y,28)
+                glow.setColorAt(0,QColor(color));glow.setColorAt(1,QColor(0,0,0,0))
+                p.setPen(Qt.PenStyle.NoPen);p.setBrush(QBrush(glow))
+                p.drawEllipse(QRectF(x-28,y-28,56,56))
+            radius=9 if filled else 5
+            p.setPen(QPen(QColor(color if filled else MUTED),2))
+            p.setBrush(QColor(INK if filled else BG))
+            p.drawEllipse(QRectF(x-radius,y-radius,2*radius,2*radius))
+            if filled:
+                self.fitted_text(p,x-46,y+12,calls[i],100,size=13,min_size=9,color=INK)
+            if age<1.6 and filled and (complete or i==lit-1):
+                p.save();p.setOpacity(1-age/1.6);p.setBrush(Qt.BrushStyle.NoBrush)
+                ring=10+age*24
+                p.drawEllipse(QRectF(x-ring,y-ring,2*ring,2*ring));p.restore()
+        message=(f'{calls[-1]} completed the {name}!' if complete else
+                 f'{5-lit} to go  ·  Play or vote to light a star')
+        self.fitted_text(p,1338,502,message,502,size=22,min_size=16,color=GOLD if complete else INK)
+        self.text(p,1338,536,f'{total:,} EVENT ENTRIES   /   {total//5:,} CONSTELLATIONS',11,MUTED,True)
 
     def draw_reveal(self,p,result,compact=False):
         """Celebrate points in the question area; keep the current code and clock visible."""
@@ -538,7 +605,7 @@ class DemoSource:
         from .live_games import LiveGames
         self.base=time.time()
         self.start=time.monotonic()
-        self.clock=time.time if game=='barricade' else lambda:self.base+(time.monotonic()-self.start)*2.0
+        self.clock=time.time
         self.live=LiveGames(':memory:',self.clock)
         self.live.start(1,mode='fixed' if game=='barricade' else 'party',game=game,bands=['40m','20m','2m'],vote_minutes=1,reveal_seconds=9)
         self.sent=set()
@@ -552,7 +619,7 @@ class DemoSource:
         r=self.live.snapshot()['round']
         if r and not r['revealed']:
             elapsed=max(0,self.clock()-(r['deadline']-60))
-            target=min(6,int(elapsed//(8 if r['game_key']=='barricade' else 3)))
+            target=min(6,int(elapsed//8))
             for i in range(target):
                 key=(r['code'],i)
                 if key not in self.sent:

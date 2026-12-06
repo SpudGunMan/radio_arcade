@@ -764,6 +764,25 @@ class LiveGames:
             most_checkins=top(participation,"DISTINCT x.code","COUNT","DESC"),
             most_receivers=top(receivers,"DISTINCT x.receiver","COUNT","DESC",extra=" AND x.receiver<>''"))
 
+    def _relay_sky(self, event, code, round_entries):
+        # Accepted entries are append-only within a round. Avoid replaying
+        # the event history on each broadcast frame.
+        key = (event, code, round_entries)
+        if getattr(self, '_sky_key', None) != key:
+            rows = self.db.execute("""
+                SELECT callsign FROM (
+                    SELECT r.ordinal, a.received, a.callsign, a.rowid AS sequence
+                    FROM live_rounds r JOIN live_entries a USING(code) WHERE r.event=?
+                    UNION ALL
+                    SELECT r.ordinal, a.received, a.callsign, a.rowid AS sequence
+                    FROM live_rounds r JOIN live_dx_checkins a USING(code) WHERE r.event=?
+                ) ORDER BY ordinal, received, sequence
+            """, (event, event))
+            calls = [row[0] for row in rows]
+            self._sky_snapshot = dict(event=event, total=len(calls), recent=calls[-10:])
+            self._sky_key = key
+        return self._sky_snapshot
+
     def snapshot(self, *, include_records=False):
         with self.lock:
             e,r = self._active()
@@ -792,6 +811,7 @@ class LiveGames:
                 else:
                     entries = [dict(callsign=x["callsign"],**({"move":ACTIONS[x["answer"]]} if key=="barricade" else {}),**({"correct":self._entry_wins(r,x["callsign"],x["answer"])} if revealed and not voting else {}))
                                for x in self.db.execute("SELECT * FROM live_entries WHERE code=? ORDER BY received,callsign",(r["code"],))]
+                result['relay_sky']=self._relay_sky(e['id'],r['code'],len(entries))
                 qrp={x['callsign']:x for x in self._qrp_leaders(r['code'])} if key=='qrp' else {}
                 for entry in entries:
                     call=entry['callsign']
