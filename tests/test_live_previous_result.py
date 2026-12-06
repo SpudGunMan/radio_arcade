@@ -13,7 +13,8 @@ class Clock:
     def advance(self,seconds):self.now+=seconds
 
 
-def test_trivia_answer_visible_during_party_ballots_and_next_game(tmp_path):
+def test_trivia_answer_visible_during_party_ballots_and_next_game(tmp_path,monkeypatch):
+    monkeypatch.setattr("radio_arcade.live_games.random.sample",lambda games,n:games[:n])
     clock=Clock();path=tmp_path/'live.db'
     host=LiveGames(path,clock)
     host.start(1,mode='party',game='trivia',bands=['20m','40m'],vote_minutes=1,reveal_seconds=2)

@@ -81,8 +81,8 @@ def reconstruct(code):
         return dict(game=game,prompt='Lowest successfully decoded SNR wins.',choices=['Check in'])
     if game=='barricade':
         if payload:raise ValueError('Unknown Barricade variant')
-        from .live_progression import ACTIONS
-        return dict(game=game,prompt='Choose one move for your team.',choices=list(ACTIONS))
+        from .live_progression import ACTIONS,BARRICADE_PROMPT
+        return dict(game=game,prompt=BARRICADE_PROMPT,choices=list(ACTIONS))
     if game=='dx_checkin':
         if payload:raise ValueError('Unknown DX challenge variant')
         return dict(game=game,prompt='Share your 4-character grid. Furthest reception wins.',choices=[])

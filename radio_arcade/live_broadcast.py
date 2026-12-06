@@ -327,22 +327,33 @@ class BroadcastCanvas(QWidget):
             else:self.text(p,76,600,'Waiting for a measured reception',30,MUTED,True)
             self.text(p,76,828,f"{qrp['checked_in']} HEARD · {qrp['measured']} MEASURED",17,MUTED,True)
         elif d.get('battle'):
-            battle=d['battle']
+            from .live_progression import ACTIONS,ACTION_HELP
+            battle=d['battle'];revealed=d['revealed']
             for i,(team,color) in enumerate((('Cyan','#53CDE5'),('Amber','#E7B85F'))):
                 x=75+i*595
-                self.box(p,x,520,575,170,PANEL,STROKE,14)
-                self.text(p,x+22,536,team.upper(),28,color,True)
-                if d['revealed']:
+                self.box(p,x,520,575,140,PANEL,STROKE,14)
+                self.text(p,x+18,532,team.upper(),25,color,True)
+                if revealed:
                     hp=battle.get('health',{}).get(team,100)
-                    self.text(p,x+22,582,f"{hp:.1f} integrity",24,INK,True)
-                    self.box(p,x+22,627,530,24,'#263A4A',None,8)
-                    self.box(p,x+22,627,max(1,530*hp/140),24,color,None,8)
-                    if team in battle.get('winners',[]):self.text(p,x+350,536,'WINNER',20,GOLD,True)
+                    self.text(p,x+18,568,f"{hp:.1f} integrity",25,INK,True)
+                    self.box(p,x+18,607,535,20,'#263A4A',None,6)
+                    self.box(p,x+18,607,max(1,535*hp/140),20,color,None,6)
+                    if team in battle.get('winners',[]):self.text(p,x+380,534,'WINNER',19,GOLD,True)
+                    moves=battle.get('teams',{}).get(team,[0]*4)
+                    self.fitted_text(p,x+18,635,'  ·  '.join(f'{a} {n}' for a,n in zip(ACTIONS,moves)),535,size=14,min_size=11,color=MUTED)
                 else:
                     n=battle.get('participants',{}).get(team,0)
-                    self.text(p,x+22,590,f"{n} players ready",26,INK,True)
-            self.wrapped(p,76,719,'A · BUILD    B · ATTACK    C · REPAIR    D · SCOUT',1175,65,size=24,min_size=16,max_lines=2,color=INK,bold=True)
-            self.text(p,76,807,'EVEN CALLSIGN DIGIT = CYAN  ·  ODD = AMBER',17,MUTED,True)
+                    self.text(p,x+18,575,f"{n} moves received",27,INK,True)
+                    self.text(p,x+18,619,'EVEN CALLSIGN DIGIT' if i==0 else 'ODD CALLSIGN DIGIT',15,color,True)
+            for i,(action,help_text) in enumerate(zip(ACTIONS,ACTION_HELP)):
+                x=75+(i%2)*595;y=673+(i//2)*72
+                self.box(p,x,y,575,64,'#172E42',None,10)
+                self.box(p,x+10,y+11,40,40,ACCENTS[i],None,8)
+                self.text(p,x+21,y+16,chr(65+i),20,BG,True)
+                self.text(p,x+62,y+4,action.upper(),18,INK,True)
+                self.fitted_text(p,x+62,y+30,help_text,495,size=16,min_size=13,color=MUTED)
+            status=('No winner · draw or missing team' if not battle.get('winners') else battle['winners'][0]+' wins · highest integrity') if revealed else 'ONE MOVE PER PLAYER · SIMULTANEOUS RESOLUTION · WEIGHTED BY TEAM SIZE'
+            self.fitted_text(p,76,832,status,1170,size=16,min_size=12,color=MUTED)
         elif d.get('geo'):
             geo=d['geo'];paint_geo_map(p,QRectF(76,522,1178,305),geo['markers'],reveal=geo.get('answer') if d['revealed'] else None)
             self.text(p,76,838,'CHOOSE THE MAP MARKER  ·  A / B / C / D',16,MUTED,True)
@@ -499,7 +510,7 @@ class DemoSource:
         self.start=time.monotonic()
         self.clock=lambda:self.base+(time.monotonic()-self.start)*2.0
         self.live=LiveGames(':memory:',self.clock)
-        self.live.start(1,mode='party',game=game,bands=['40m','20m','2m'],vote_minutes=1,reveal_seconds=9)
+        self.live.start(1,mode='fixed' if game=='barricade' else 'party',game=game,bands=['40m','20m','2m'],vote_minutes=1,reveal_seconds=9)
         self.sent=set()
         self.receivers=['Pacific Northwest SDR','Berlin SDR','Mid-Atlantic SDR']
         self.positions=[(45.55,-122.6),(52.5,13.4),(39.1,-76.6)]

@@ -34,7 +34,8 @@ def test_code_nibble_selects_game_without_new_wire_bytes():
     with pytest.raises(ValueError):submission('K7ABC','FFF','A')
 
 
-def test_late_vote_then_decided_game_and_band(tmp_path):
+def test_late_vote_then_decided_game_and_band(tmp_path,monkeypatch):
+    monkeypatch.setattr("radio_arcade.live_games.random.sample",lambda games,n:games[:n])
     clock=Clock();host=LiveGames(tmp_path/'arcade.db',clock)
     host.start(1,mode='party',game='minority',bands=['20m','40m'],
                vote_minutes=1,reveal_seconds=1)

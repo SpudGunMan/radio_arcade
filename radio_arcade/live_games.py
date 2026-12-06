@@ -14,7 +14,7 @@ from .live_extended import make_descriptor,format_extended
 from .live_geography import clue_for, map_points, mode_for_code, markers_for_code
 from .live_dx import encode_grid, decode_grid, distance_km, dx_points, valid_position
 from .live_presets import resolve_timing
-from .live_progression import multiplier, team_for, earned_badges, barricade, ACTIONS, TEAMS
+from .live_progression import multiplier, team_for, earned_badges, barricade, ACTIONS, TEAMS, BARRICADE_PROMPT
 
 TRIVIA = 20
 POINTS = 100
@@ -56,11 +56,14 @@ GAMES = {
     "minority": ("Minority Rules", minority_round, minority_winners),
     "geography": ("Globus Geography", None, trivia_winners),
     "dx_checkin": ("DX Challenge · Longest Check-In", None, lambda _c,_n: []),
-    "barricade": ("Barricade · Cyan vs Amber", lambda _seen:(-1,"Choose one move for your team.",list(ACTIONS),-1), lambda _c,_n: []),
+    "barricade": ("Barricade · Cyan vs Amber", lambda _seen:(-1,BARRICADE_PROMPT,list(ACTIONS),-1), lambda _c,_n: []),
     "qrp": ("QRP Challenge · Whisper Wins", lambda _seen:(-1,"Lowest successfully decoded SNR wins.",["Check in"],-1), lambda _c,_n: []),
 }
 MODES = ("fixed", "party", "manual")
 TEAM_GAMES = frozenset({"barricade"})
+# Keep experimental games available for manual hosting without offering them
+# in automatic party ballots or selecting them as automatic fallbacks.
+ROTATION_PAUSED = frozenset({"barricade"})
 TEAM_ACTIVITY_SECONDS = 60 * 60
 
 
@@ -294,7 +297,7 @@ class LiveGames:
 
     def _eligible_games(self,event):
         ready=self._recent_teams(event)==set(TEAMS)
-        return [key for key in GAMES if key not in TEAM_GAMES or ready]
+        return [key for key in GAMES if key not in ROTATION_PAUSED and (key not in TEAM_GAMES or ready)]
 
     def _ballot_winner(self,r,previous,eligible):
         options=json.loads(r['options'])

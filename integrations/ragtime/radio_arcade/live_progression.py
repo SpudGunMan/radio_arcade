@@ -5,6 +5,22 @@ import re
 
 DISTANCE_TIERS=((0,1.),(100,1.),(500,1.25),(1000,1.5),(2500,1.75),(5000,2.),(10000,2.5))
 ACTIONS=('Build','Attack','Repair','Scout')
+ACTION_HELP=('Reinforce your wall (+30)','Damage enemy wall (−65)','Restore your wall (+20)','Boost allied attack (up to +80%)')
+BARRICADE_PROMPT='Protect your wall. Damage theirs. Highest integrity wins.'
+BADGE_REQUIREMENTS={
+    'first-contact':'Participate in your first round',
+    'signal-hunter':'Heard by 10 distinct SDRs',
+    'long-haul':'Received at least 5,000 km away',
+    'elmer':'50 correct trivia answers',
+    'cartographer':'50 correct geography answers',
+    'veteran':'Participate in 500 distinct rounds',
+    'defender':'Win 10 team rounds',
+}
+
+def badge_guide():
+    return [dict(id=k,emoji=emoji,title=title,requirement=BADGE_REQUIREMENTS[k])
+            for k,emoji,title,_,_ in BADGES]
+
 TEAMS=('Cyan','Amber')
 BADGES=(
     ('first-contact','🌱','First Contact',1,'rounds'),
