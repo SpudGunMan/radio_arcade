@@ -60,6 +60,8 @@ GAMES = {
     "qrp": ("QRP Challenge · Whisper Wins", lambda _seen:(-1,"Lowest successfully decoded SNR wins.",["Check in"],-1), lambda _c,_n: []),
 }
 MODES = ("fixed", "party", "manual")
+TEAM_GAMES = frozenset({"barricade"})
+TEAM_ACTIVITY_SECONDS = 60 * 60
 
 
 class LiveGames:
@@ -92,6 +94,9 @@ class LiveGames:
                     PRIMARY KEY(code,callsign,receiver,band));
             """)
             self.db.executescript("""
+                CREATE TABLE IF NOT EXISTS live_last_heard(
+                    event TEXT, callsign TEXT, heard REAL NOT NULL,
+                    PRIMARY KEY(event,callsign));
                 CREATE TABLE IF NOT EXISTS live_qrp_best(
                     code INTEGER, callsign TEXT, snr REAL NOT NULL, receiver TEXT, band TEXT,
                     PRIMARY KEY(code,callsign));
@@ -264,6 +269,57 @@ class LiveGames:
                 counts[a] = n
         return counts
 
+    def _heard(self,event,call,now):
+        self.db.execute("""INSERT INTO live_last_heard VALUES(?,?,?)
+            ON CONFLICT(event,callsign) DO UPDATE SET heard=MAX(heard,excluded.heard)""",
+            (event,call,now))
+
+    def _recent_teams(self,event):
+        """Recent valid Arcade activity, including votes and DX retries.
+        Older databases also contribute their recorded entry/reception times.
+        """
+        now=self.clock()
+        rows=self.db.execute("""
+            SELECT callsign FROM live_last_heard WHERE event=? AND heard BETWEEN ? AND ?
+            UNION
+            SELECT x.callsign FROM (
+                SELECT callsign,code,received FROM live_entries
+                UNION ALL SELECT callsign,code,received FROM live_receptions
+                UNION ALL SELECT callsign,code,received FROM live_dx_checkins
+                UNION ALL SELECT callsign,code,received FROM live_dx_receptions
+            ) x JOIN live_rounds r ON r.code=x.code
+            WHERE r.event=? AND x.received BETWEEN ? AND ?
+            """,(event,now-TEAM_ACTIVITY_SECONDS,now,event,now-TEAM_ACTIVITY_SECONDS,now))
+        return {team_for(row['callsign']) for row in rows} & set(TEAMS)
+
+    def _eligible_games(self,event):
+        ready=self._recent_teams(event)==set(TEAMS)
+        return [key for key in GAMES if key not in TEAM_GAMES or ready]
+
+    def _ballot_winner(self,r,previous,eligible):
+        options=json.loads(r['options'])
+        counts=self._counts(r)
+        available=[i for i,key in enumerate(options) if key in eligible]
+        if not available:return None
+        high=max(counts[i] for i in available)
+        tied=[i for i in available if counts[i]==high]
+        if not high:return random.choice(tied)
+        return next((i for i in tied if options[i]==previous),tied[0])
+
+    def _automatic_game(self,e):
+        game=e['game_key']
+        eligible=self._eligible_games(e['id'])
+        if game in eligible:return game
+        # A team went quiet during the reveal or band vote. Prefer another
+        # eligible game from the announced ballot, respecting remaining votes.
+        ballot=self.db.execute("""SELECT * FROM live_rounds
+            WHERE event=? AND game_key='game_vote' ORDER BY ordinal DESC LIMIT 1""",
+            (e['id'],)).fetchone()
+        index=self._ballot_winner(ballot,game,eligible) if ballot else None
+        game=json.loads(ballot['options'])[index] if index is not None else random.choice(eligible)
+        self.db.execute("UPDATE live_events SET game_key=? WHERE id=?",(game,e['id']))
+        return game
+
     def _battle(self,code):
         return barricade(self.db.execute('SELECT callsign,answer FROM live_entries WHERE code=?',(code,)))
 
@@ -298,10 +354,14 @@ class LiveGames:
                 # A tie retains the current choice if possible; otherwise
                 # the displayed ballot order is a deterministic tie break.
                 tied = [i for i,n in enumerate(counts) if n == max(counts)]
-                winner = random.choice(tied) if key=="game_vote" and not sum(counts) else next((i for i in tied if options[i] == previous), tied[0])
-                winners = [winner]
+                if key=="game_vote":
+                    winner=self._ballot_winner(r,previous,self._eligible_games(e['id']))
+                else:
+                    winner=next((i for i in tied if options[i]==previous),tied[0])
+                winners=[] if winner is None else [winner]
                 column = "game_key" if key == "game_vote" else "band"
-                self.db.execute(f"UPDATE live_events SET {column}=? WHERE id=?", (options[winner],e["id"]))
+                if winner is not None:
+                    self.db.execute(f"UPDATE live_events SET {column}=? WHERE id=?", (options[winner],e["id"]))
             self.db.execute("UPDATE live_rounds SET revealed=?,winners=? WHERE code=?", (self.clock(),json.dumps(winners),r["code"]))
             return True
 
@@ -348,14 +408,15 @@ class LiveGames:
             key = r["game_key"]
             bands = json.loads(e["bands"])
             if e["mode"] == "party" and key in GAMES:
-                games=list(GAMES)
+                games=self._eligible_games(e["id"])
                 # Canonical catalog order preserves the existing bitmap descriptor.
                 selected=set(random.sample(games,min(4,len(games))))
                 self._new_round(e,"game_vote",[key for key in games if key in selected])
             elif e["mode"] == "party" and key == "game_vote" and len(bands)>1:
                 self._new_round(e,"band_vote",bands)
             else:
-                self._new_round(e,e["game_key"])
+                game=self._automatic_game(e) if e["mode"]=="party" else e["game_key"]
+                self._new_round(e,game)
             return True
 
     def receive(self,p, *, receiver=None, band=None, receiver_lat=None, receiver_lon=None,
@@ -409,6 +470,7 @@ class LiveGames:
             if not stored or stored[0]!=p.payload[0]:
                 report('rejected', 'changed_answer_after_submission')
                 return False
+            self._heard(e["id"],p.source,now)
             if r["game_key"] not in GAMES:
                 report('accepted' if inserted else 'duplicate', 'vote_recorded' if inserted else 'vote_already_recorded')
                 return inserted
@@ -466,6 +528,7 @@ class LiveGames:
         if prior is not None and prior['grid']!=grid:
             report('rejected', 'changed_grid_after_checkin')
             return False  # Cannot switch claimed location mid-round.
+        self._heard(e["id"],callsign,now)
         fresh=self.db.execute('INSERT OR IGNORE INTO live_dx_checkins VALUES(?,?,?,?)',
                               (r['code'],callsign,grid,now)).rowcount==1
         if fresh:self._achievement(e,r,callsign,'Check-in heard','Approximate grid self-reported',now)

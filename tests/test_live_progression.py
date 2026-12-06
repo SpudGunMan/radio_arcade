@@ -87,6 +87,9 @@ def test_four_random_games_and_no_vote_fallback(tmp_path,monkeypatch):
     t=[1000]
     host=LiveGames(tmp_path/'vote.db',lambda:t[0])
     host.start(1,mode='party',reveal_seconds=1)
+    code=host.snapshot()['round']['code']
+    assert host.receive(submission('AG7SU',code,'A'))
+    assert host.receive(submission('N6XYZ',code,'A'))
     selected=['minority','dx_checkin','barricade','qrp']
     def sample(population,n):
         assert population==list(GAMES) and n==4
@@ -105,4 +108,65 @@ def test_four_random_games_and_no_vote_fallback(tmp_path,monkeypatch):
     assert host.snapshot()['round']['winners']==[3]
     t[0]+=2;assert host.tick()
     assert host.snapshot()['round']['game_key']=='qrp'
+    host.close()
+
+def test_team_ballot_requires_recent_both_teams(tmp_path,monkeypatch):
+    from radio_arcade.live_games import GAMES,TEAM_ACTIVITY_SECONDS
+    from radio_arcade.live_dx import checkin_packet
+    t=[10000.]
+    host=LiveGames(tmp_path/'teams.db',lambda:t[0])
+    host.start(120,mode='party',game='dx_checkin',reveal_seconds=1)
+    code=host.snapshot()['round']['code']
+    assert host.receive(checkin_packet('AG7SU',code,'CN85'))
+    assert 'barricade' not in host._eligible_games(host._event()['id'])
+    assert host.receive(checkin_packet('N6XYZ',code,'FN31'))
+    assert 'barricade' in host._eligible_games(host._event()['id'])
+    t[0]+=TEAM_ACTIVITY_SECONDS+1
+    # Valid duplicate refreshes presence but not scores; changed grid doesn't.
+    assert not host.receive(checkin_packet('AG7SU',code,'CN85'))
+    assert not host.receive(checkin_packet('N6XYZ',code,'PM95'))
+    assert 'barricade' not in host._eligible_games(host._event()['id'])
+    monkeypatch.setattr('radio_arcade.live_games.random.sample',lambda games,n:games[-n:])
+    host.reveal();t[0]+=2;assert host.tick()
+    r=host.snapshot()['round']
+    assert len(r['choices'])==4 and GAMES['barricade'][0] not in r['choices']
+    host.close()
+
+def test_team_expires_during_vote_and_band_intermission(tmp_path,monkeypatch):
+    from radio_arcade.live_games import GAMES,TEAM_ACTIVITY_SECONDS
+    t=[10000.]
+    host=LiveGames(tmp_path/'teams.db',lambda:t[0])
+    host.start(120,mode='party',game='trivia',bands=['40m','20m'],vote_minutes=120,reveal_seconds=1)
+    code=host.snapshot()['round']['code']
+    assert host.receive(submission('AG7SU',code,'A'))
+    assert host.receive(submission('N6XYZ',code,'A'))
+    monkeypatch.setattr('radio_arcade.live_games.random.sample',lambda games,n:games[-n:])
+    host.reveal();t[0]+=2;assert host.tick()
+    r=host.snapshot()['round']
+    i=r['choices'].index(GAMES['barricade'][0])
+    t[0]+=TEAM_ACTIVITY_SECONDS+1
+    # Only Amber votes: Cyan is now stale. Even a vote for Barricade cannot select it.
+    assert host.receive(submission('AG7SU',r['code'],'ABCD'[i]))
+    host.reveal()
+    assert host._event()['game_key']!='barricade'
+    host.close()
+
+def test_team_winner_rechecked_before_round(tmp_path,monkeypatch):
+    from radio_arcade.live_games import GAMES,TEAM_ACTIVITY_SECONDS
+    t=[10000.]
+    host=LiveGames(tmp_path/'teams.db',lambda:t[0])
+    host.start(120,mode='party',game='trivia',bands=['40m','20m'],vote_minutes=120,reveal_seconds=1)
+    code=host.snapshot()['round']['code']
+    for call in ('AG7SU','N6XYZ'):assert host.receive(submission(call,code,'A'))
+    monkeypatch.setattr('radio_arcade.live_games.random.sample',lambda games,n:games[-n:])
+    host.reveal();t[0]+=2;host.tick()
+    r=host.snapshot()['round'];i=r['choices'].index(GAMES['barricade'][0])
+    assert host.receive(submission('AG7SU',r['code'],'ABCD'[i]))
+    host.reveal();assert host._event()['game_key']=='barricade'
+    t[0]+=2;host.tick()
+    assert host.snapshot()['round']['game_key']=='band_vote'
+    t[0]+=TEAM_ACTIVITY_SECONDS+1
+    host.reveal();t[0]+=2;host.tick()
+    assert host.snapshot()['round']['game_key']!='barricade'
+    assert host.snapshot()['round']['title'] in r['choices']
     host.close()
