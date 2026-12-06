@@ -83,17 +83,17 @@ GAME_COPY = {
 # These are canvas colours only; the surrounding menus, fields and tabs remain
 # Ragtime's native, accessible widgets and follow its system theme.
 ARCADE = {
-    "bg": "#070b12",
-    "panel": "#101826",
-    "raised": "#131d2e",
-    "surface": "#0a111c",
-    "surface-hover": "#152336",
-    "line": "#29384c",
-    "text": "#f1f5f9",
-    "muted": "#94a3b8",
-    "quiet": "#71819a",
-    "mint": "#00f5c4",
-    "violet": "#b9a8fc",
+    "bg": "#050509",
+    "panel": "#141424",
+    "raised": "#1d1d32",
+    "surface": "#0d0d18",
+    "surface-hover": "#28203f",
+    "line": "#47335e",
+    "text": "#f5f7ff",
+    "muted": "#a7a7bf",
+    "quiet": "#9292ae",
+    "mint": "#00f5ff",
+    "violet": "#eca2ff",
     "amber": "#fbbf24",
     "red": "#f87171",
     "blue": "#7dd3fc",
@@ -148,17 +148,17 @@ def _arcade_backdrop(canvas):
             0,
             max(1, w),
             max(1, h),
-            ((0.0, "#141f32"), (0.48, "#0b111b"), (1.0, "#06090e")),
+            ((0.0, "#24163c"), (0.48, ARCADE["surface"]), (1.0, ARCADE["bg"])),
         )
     )
     canvas.rect(0, 0, w, h)
     # The glow echoes the original Arcade hero without taking the focus from
     # game state; the whole background is readable in light Ragtime themes.
     canvas.brush(
-        radial(w * 0.77, 0, max(170, w * 0.7), ((0.0, "#1c3043"), (1.0, "#0b111b")))
+        radial(w * 0.77, 0, max(170, w * 0.7), ((0.0, "#3b2055"), (1.0, ARCADE["surface"])))
     )
     canvas.rect(0, 0, w, min(h, 90))
-    canvas.pen("#263448", 1)
+    canvas.pen(ARCADE["line"], 1)
     canvas.line(0, min(h, 79), w, min(h, 79))
 
 
@@ -186,8 +186,8 @@ def _arcade_panel(canvas, x, y, w, h, *, accent=None, selected=False, radius=12)
 def _arcade_brand_mark(canvas, x, y, size=27):
     """Radio Arcade's small diamond / signal-bar identity, no image assets."""
     c = size / 2
-    canvas.pen("#8273b9", 1.5)
-    canvas.brush("#1f203b")
+    canvas.pen("#ff00d4", 1.5)
+    canvas.brush("#291640")
     canvas.polygon(((x + c, y), (x + size, y + c), (x + c, y + size), (x, y + c)))
     canvas.pen(None)
     for dx, height, colour in (

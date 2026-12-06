@@ -593,7 +593,15 @@ class OnboardingDialog(QDialog):
             hint = QLabel(detail); hint.setObjectName("muted"); hint.setWordWrap(True); box.addWidget(hint)
         box.addStretch(1)
         cancel = QPushButton("Cancel"); cancel.clicked.connect(self.reject); box.addWidget(cancel)
-        self.setStyleSheet("QDialog {background:#101926;color:#e8f0f7;} QLabel {color:#e8f0f7;} QLabel#muted {color:#9eafc2;} QPushButton {background:#20384c;color:#e8f0f7;border:1px solid #42677b;border-radius:8px;padding:8px;font-weight:600;} QPushButton#onboarding-practice {background:#00cfa5;color:#062620;} QPushButton:hover {border:1px solid #00f5c4;}")
+        self.setStyleSheet("""
+            QDialog { background:#141424; color:#f5f7ff; }
+            QLabel { color:#f5f7ff; }
+            QLabel#muted { color:#a7a7bf; }
+            QPushButton { background:#1d1d32; color:#f5f7ff; border:1px solid #554071;
+                border-radius:8px; padding:8px; font-weight:600; }
+            QPushButton#onboarding-practice { background:#00f5ff; color:#050509; }
+            QPushButton:hover, QPushButton:focus { border:1px solid #00f5ff; }
+        """)
 
     def choose(self, mode):
         self.mode = mode
@@ -2048,10 +2056,11 @@ class ArcadeWindow(QMainWindow):
                 border: 1px solid rgba(146, 146, 174, 0.16);
                 border-radius: 14px;
             }
-            QMenu#tableActionsMenu { background:#141424; color:#e2e8f0; border:1px solid #4e376f; padding:5px; }
-            QMenu#tableActionsMenu::item { padding:9px 18px; }
-            QMenu#tableActionsMenu::item:selected { background:#352658; color:#ffffff; }
-            QMenu#tableActionsMenu::item:disabled { color:#64748b; }
+            QMenu { background:#141424; color:#e2e8f0; border:1px solid #4e376f; padding:5px; }
+            QMenu::item { padding:9px 18px; border-radius:5px; }
+            QMenu::separator { height:1px; background:#4e376f; margin:4px 8px; }
+            QMenu::item:selected { background:#352658; color:#ffffff; }
+            QMenu::item:disabled { color:#64748b; }
             QFrame#statusPill {
                 background: rgba(255, 255, 255, 0.04);
                 border: 1px solid rgba(255, 255, 255, 0.08);
@@ -2332,8 +2341,8 @@ class ArcadeWindow(QMainWindow):
             QFrame#libraryCard { background:#1d1d32; border:1px solid #4e376f; border-radius:10px; }
             QWidget#gameLibrary QLabel, QWidget#arcadeInfoHost QLabel { background:transparent; color:#e4edf5; }
             QWidget#gameLibrary QLabel#muted, QWidget#arcadeInfoHost QLabel#muted { color:#a9bacd; }
-            QDialog { background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #121c2d,stop:1 #0a111c); }
-            QDialog#settingsDialog { background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #121c2d,stop:1 #0a111c); color:#f5f7ff; border:1px solid rgba(100,160,240,0.2); border-radius:18px; }
+            QDialog { background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #1d1731,stop:1 #0d0d18); }
+            QDialog#settingsDialog { background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #1d1731,stop:1 #0d0d18); color:#f5f7ff; border:1px solid rgba(100,160,240,0.2); border-radius:18px; }
             QDialog#settingsDialog QScrollArea#settingsFormScroll,
             QDialog#settingsDialog QWidget#settingsFormHost,
             QDialog#settingsDialog QScrollArea#settingsFormScroll QWidget#qt_scrollarea_viewport { background:transparent; border:0; }
@@ -2341,7 +2350,7 @@ class ArcadeWindow(QMainWindow):
             QDialog#settingsDialog QLabel#muted { color:#94a3b8; }
             QDialog#settingsDialog QLineEdit, QDialog#settingsDialog QComboBox,
             QDialog#settingsDialog QSpinBox { min-height:34px; background:#0d0d18; color:#f5f7ff; border:1px solid #30304a; border-radius:7px; padding:6px 9px; selection-background-color:#00f5ff; selection-color:#02201d; }
-            QDialog#settingsDialog QComboBox QAbstractItemView { background:#0f1724; color:#f5f7ff; selection-background-color:#173248; selection-color:#00f5ff; }
+            QDialog#settingsDialog QComboBox QAbstractItemView { background:#141424; color:#f5f7ff; selection-background-color:#352658; selection-color:#00f5ff; }
             QDialog#settingsDialog QCheckBox { color:#d7e0ec; spacing:8px; }
             QDialog#settingsDialog QCheckBox::indicator { width:18px; height:18px; }
             QLabel#dialogTitle { font-size:23px; font-weight:800; color:#ffffff; letter-spacing:-0.3px; }
@@ -2352,6 +2361,8 @@ class ArcadeWindow(QMainWindow):
             self.setStyleSheet(self.styleSheet() + """
                 QWidget#root { background:#eaf0f4; color:#17212d; }
                 QDialog { background:#ffffff; color:#17212d; }
+                QMenu { background:#ffffff; color:#17212d; border-color:#bccbd8; }
+                QMenu::item:selected { background:#e8def6; color:#251c35; }
                 QDialog#arcadeInfoDialog,QScrollArea#arcadeInfoScroll,QWidget#arcadeInfoViewport,QWidget#arcadeInfoHost,QWidget#gameLibrary { background:#f5f8fb; color:#17212d; }
                 QFrame#libraryCard {background:#ffffff;border-color:#bccbd8;}
                 QWidget#gameLibrary QLabel,QWidget#arcadeInfoHost QLabel {color:#1b2936;}
@@ -2393,6 +2404,8 @@ class ArcadeWindow(QMainWindow):
             """)
         elif self.settings.color_scheme == "monochrome":
             self.setStyleSheet(self.styleSheet() + """
+                QMenu { background:#111111; color:#eeeeee; border-color:#888888; }
+                QMenu::item:selected { background:#555555; color:#ffffff; }
                 QDialog#arcadeInfoDialog,QScrollArea#arcadeInfoScroll,QWidget#arcadeInfoViewport,QWidget#arcadeInfoHost,QWidget#gameLibrary {background:#111111;color:#eeeeee;}
                 QFrame#libraryCard {background:#222222;border-color:#888888;}
                 QWidget#gameLibrary QLabel,QWidget#arcadeInfoHost QLabel {color:#eeeeee;}
