@@ -92,7 +92,8 @@ class ReceptionCelebration:
     def update(self,data):
         r=data.get('round') or {}
         code=r.get('code')
-        calls=list(dict.fromkeys(x['callsign'] for x in r.get('entries',[]) if x.get('callsign')))
+        entries={x["callsign"]:x for x in r.get("entries",[]) if x.get("callsign")}
+        calls=list(entries)
         if code!=self.code:
             self.code=code
             self.seen=set()
@@ -102,7 +103,11 @@ class ReceptionCelebration:
         elif code and data.get('active'):
             for call in calls:
                 if call not in self.seen:
-                    self.queue.append((call, 'CHECK-IN RECEIVED' if r.get('dx') else 'VOTE RECEIVED' if r.get('voting') else 'ANSWER RECEIVED', code))
+                    item=(call, 'CHECK-IN RECEIVED' if r.get('dx') else 'VOTE RECEIVED' if r.get('voting') else 'ANSWER RECEIVED', code)
+                    entry=entries[call]
+                    if entry.get('km') is not None:
+                        item+=({'km':entry['km'],'multiplier':entry.get('multiplier')},)
+                    self.queue.append(item)
                     self.seen.add(call)
         if self.clock()>=self.until:
             self.current=self.queue.popleft() if self.queue else None

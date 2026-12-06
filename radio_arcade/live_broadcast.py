@@ -38,13 +38,13 @@ def presentation_model(data,receiver=None,now=None):
     leaders=(ballot or {}).get('leaders',[])
     if r.get('revealed'):leaders=r.get('winners',[])
     return dict(phase=data.get('phase') or 'ready', label=label, timer=remaining,
-        code=r.get('code'), extended_code=r.get('extended_code'), geo=r.get('geo'), dx=r.get('dx'), title=r.get('title') or 'The party is getting started',
+        code=r.get('code'), extended_code=r.get('extended_code'), geo=r.get('geo'), dx=r.get('dx'), battle=r.get('battle'), title=r.get('title') or 'The party is getting started',
         prompt=r.get('question') or 'Waiting for the next game', choices=r.get('choices',[]),
         voting=voting, revealed=r.get('revealed',False), counts=counts,
         leaders=leaders, total=sum(counts),
         scores=data.get('game',[]), all_time=data.get('all_time',[]),
         last_result=data.get('last_result'),
-        achievements=data.get('achievements',[]), submissions=len(r.get('entries',[])),
+        profiles=data.get('profiles',{}), achievements=data.get('achievements',[]), submissions=len(r.get('entries',[])),
         participants=[x['callsign'] for x in r.get('entries',[]) if x.get('callsign')],
         receiver=rx.get('receiver') or 'Receiver not reported',
         receiver_country=rx.get('country'),receiver_grid=rx.get('grid'),
@@ -315,6 +315,23 @@ class BroadcastCanvas(QWidget):
                 self.text(p,76,562,'Be the first station to check in',34,MINT,True)
                 self.wrapped(p,76,628,'Load the game code, enter your approximate four-character Maidenhead grid, then transmit your DX check-in.',1120,112,size=25,min_size=17,max_lines=3,color=INK,bold=False)
             self.fitted_text(p,76,826,f"{dx['checked_in']} CHECKED IN   ·   {dx['located']} SCORED   ·   SELF-REPORTED GRIDS",1170,size=18,min_size=13,color=MUTED)
+        elif d.get('battle'):
+            battle=d['battle']
+            for i,(team,color) in enumerate((('Cyan','#53CDE5'),('Amber','#E7B85F'))):
+                x=75+i*595
+                self.box(p,x,520,575,170,PANEL,STROKE,14)
+                self.text(p,x+22,536,team.upper(),28,color,True)
+                if d['revealed']:
+                    hp=battle.get('health',{}).get(team,100)
+                    self.text(p,x+22,582,f"{hp:.1f} integrity",24,INK,True)
+                    self.box(p,x+22,627,530,24,'#263A4A',None,8)
+                    self.box(p,x+22,627,max(1,530*hp/140),24,color,None,8)
+                    if team in battle.get('winners',[]):self.text(p,x+350,536,'WINNER',20,GOLD,True)
+                else:
+                    n=battle.get('participants',{}).get(team,0)
+                    self.text(p,x+22,590,f"{n} players ready",26,INK,True)
+            self.wrapped(p,76,719,'A · BUILD    B · ATTACK    C · REPAIR    D · SCOUT',1175,65,size=24,min_size=16,max_lines=2,color=INK,bold=True)
+            self.text(p,76,807,'EVEN CALLSIGN DIGIT = CYAN  ·  ODD = AMBER',17,MUTED,True)
         elif d.get('geo'):
             geo=d['geo'];paint_geo_map(p,QRectF(76,522,1178,305),geo['markers'],reveal=geo.get('answer') if d['revealed'] else None)
             self.text(p,76,838,'CHOOSE THE MAP MARKER  ·  A / B / C / D',16,MUTED,True)
@@ -350,7 +367,7 @@ class BroadcastCanvas(QWidget):
                 y=390+i*40;leader=i==0
                 if leader:self.box(p,1336,y-1,520,38,'#283C3F',None,8)
                 self.text(p,1348,y+3,f'{i+1:02d}',16,GOLD if leader else MUTED,True)
-                self.fitted_text(p,1400,y+2,row.get('callsign','?'),310,size=21,min_size=14,color=INK)
+                self.fitted_text(p,1400,y+2,self.player_label(row.get('callsign','?'),d.get('profiles',{})),310,size=21,min_size=14,color=INK)
                 self.text(p,1836,y+3,f"{row.get('points',0):,}",20,MINT,True,align='right')
         else:self.wrapped(p,1340,416,'Your first correct answer puts you on the board.',505,88,size=22,min_size=15,max_lines=3,color=MUTED,bold=False)
         p.setPen(QPen(QColor(STROKE),1));p.drawLine(1338,598,1854,598)
@@ -423,9 +440,17 @@ class BroadcastCanvas(QWidget):
             self.text(p,x+550,y+13,f'+{points:,} PTS',22,GOLD if points else MUTED,True,align='right')
         if pages>1:self.text(p,1250,513,f'PAGE {page}/{pages}',16,MUTED,True,align='right')
 
+    @staticmethod
+    def player_label(call,profiles):
+        profile=profiles.get(call,{})
+        team={'Cyan':'🔵','Amber':'🟠'}.get(profile.get('team'),'')
+        badges=''.join(x['emoji'] for x in profile.get('badges',[])[-3:])
+        return ' '.join(x for x in (team,call,badges) if x)
+
     def draw_reception(self,p,reception):
         """Big animated lower-third; question, clock and codes stay readable."""
-        call, title, code=reception
+        call,title,code=reception[:3]
+        distance=reception[3] if len(reception)>3 else {}
         remaining=max(0,self.receptions.until-self.receptions.clock())
         age=4.5-remaining
         entrance=min(1,max(0,age/.35))
@@ -440,6 +465,10 @@ class BroadcastCanvas(QWidget):
         self.text(p,200,y+13,title+'  ·  YOU MADE IT ON AIR!',23,GOLD,True)
         self.fitted_text(p,200,y+47,call,1090,size=57,min_size=35,color=INK)
         self.pill(p,1520,y+48,'ROUND '+code,accent=MINT,fill='#164940',w=290,h=50,size=22)
+        if distance.get('km') is not None:
+            detail=f"{distance['km']:,.0f} km"
+            if distance.get('multiplier') is not None:detail+=f"  ·  {distance['multiplier']:.2f}× SCORE"
+            self.fitted_text(p,200,y+108,detail,1080,size=20,min_size=15,color=MINT)
         self.text(p,1290,y+105,'SIGNAL CONFIRMED',17,MINT,True)
         p.restore()
 

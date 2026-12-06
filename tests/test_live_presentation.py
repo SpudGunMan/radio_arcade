@@ -18,7 +18,7 @@ def test_countdowns_and_live_ballot_no_answer_leak(tmp_path):
     clock.advance(2);host.tick()
     data=host.snapshot()
     assert countdown(data,clock())==("VOTE CLOSES","01:00")
-    assert data["ballot"]["counts"]==[0]*len(GAMES) and data["ballot"]["leaders"]==[]
+    assert data["ballot"]["counts"]==[0]*len(data["round"]["choices"]) and data["ballot"]["leaders"]==[]
     motion=VoteMotion(clock)
     motion.update(data)
     p=submission("K1ABC",data["round"]["code"],"B")

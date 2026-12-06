@@ -29,7 +29,7 @@ def make_descriptor(game, short_code, *, question_index=-1, choices=(), correct=
         return VERSION  # Built-in fixed prompt and choices, bank version 1.
     if game == 'geography':
         return VERSION | correct if 0<=correct<4 else None
-    if game == 'dx_checkin':
+    if game in ('dx_checkin','barricade'):
         return VERSION
     if game == 'game_vote':
         keys=list(GAMES)
@@ -76,6 +76,10 @@ def reconstruct(code):
         if payload>3:raise ValueError('Unknown Geography variant')
         return dict(game=game,prompt=clue_for(short,payload),choices=[f'Map location {c}' for c in 'ABCD'],
                     geo=dict(markers=map_points(short)))
+    if game=='barricade':
+        if payload:raise ValueError('Unknown Barricade variant')
+        from .live_progression import ACTIONS
+        return dict(game=game,prompt='Choose one move for your team.',choices=list(ACTIONS))
     if game=='dx_checkin':
         if payload:raise ValueError('Unknown DX challenge variant')
         return dict(game=game,prompt='Share your 4-character grid. Furthest reception wins.',choices=[])

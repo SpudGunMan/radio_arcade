@@ -45,8 +45,10 @@ def public_cue(snapshot):
          'client_action':'open_tab'}
     if round_data.get('dx'):
         cue['dx'] = round_data['dx']
+    if round_data.get('battle'):
+        cue['battle']=round_data['battle']
     if round_data.get('geo'):
         cue['geography'] = round_data['geo']
-    if revealed and 'winners' in round_data and game_key!='dx_checkin':
+    if revealed and 'winners' in round_data and game_key not in ('dx_checkin','barricade'):
         cue['winning_choices']=[int(i) for i in round_data['winners']]
     return cue

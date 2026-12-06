@@ -24,6 +24,7 @@ class LivePlayerPanel(QFrame):
         self.game=None
         self.challenge=None
         self.feed_blocked=False
+        self.distance_capable=False
         self.setObjectName('arcade-live-player')
         self.setStyleSheet('''QFrame#arcade-live-player{background:#112C3F;
             border:1px solid #42637B;border-radius:15px;} QLabel{color:#EAF7FD}
@@ -79,6 +80,9 @@ class LivePlayerPanel(QFrame):
         self.remember=QCheckBox('Remember grid locally')
         grid_row.addWidget(self.remember)
         root.addWidget(self.grid_line)
+        self.share_distance=QCheckBox("Share my 4-character grid for distance bonus")
+        self.share_distance.setVisible(False)
+        root.addWidget(self.share_distance)
         controls=QHBoxLayout();root.addLayout(controls)
         self.status=QLabel('Ready to choose · no RF sent')
         self.status.setWordWrap(True)
@@ -92,6 +96,7 @@ class LivePlayerPanel(QFrame):
 
     def _show_inputs(self,dx):
         self.grid_line.setVisible(dx)
+        self.share_distance.setVisible(bool(self.code and not dx and self.distance_capable and self.game not in ("game_vote","band_vote")))
         for button in self.buttons:button.setVisible(bool(self.code) and not dx)
         if self.map:self.map.setVisible(not dx and self.game=='geography')
         self._ready()
@@ -109,9 +114,16 @@ class LivePlayerPanel(QFrame):
             self.prompt.setText(str(exc))
             self.status.setText('Check the code and try again · no RF sent')
             self._ready();return False
+        self.distance_capable=False
         self.code=code;self.challenge=challenge;self.game=hint['game_key'];self.choice=None
         self.input.setText(code)
         self.heading.setText(hint['title']+'  ·  '+short)
+        if self.game=='barricade':
+            from .live_progression import team_for,ACTIONS
+            team=team_for(getattr(self.engine,'callsign',''))
+            self.heading.setText(hint['title']+' · '+str(team or 'No team')+' · '+short)
+            challenge=challenge or {'prompt':'Choose one move for your team.','choices':list(ACTIONS)}
+            self.challenge=challenge
         if challenge:
             self.prompt.setText(challenge.get('prompt') or 'Select your answer')
         else:
@@ -139,6 +151,8 @@ class LivePlayerPanel(QFrame):
 
     def apply_cue(self,cue):
         if not cue:return
+        self.distance_capable=bool(cue.get("distance_scoring") and self.game not in ("dx_checkin","game_vote","band_vote") and remembered_grid(self.engine))
+        self.share_distance.setVisible(self.distance_capable)
         if cue.get('prompt'):self.prompt.setText(str(cue['prompt']))
         options=cue.get('options') or []
         if options and self.game!='dx_checkin':

@@ -448,7 +448,7 @@ class NativeArcadeTabs:
         self._live_auto_follow = False
         self._live_player = {'code':'','typing':'','choice':None,'challenge':None,
                              'game':None,'status':'Enter a game code or join a show · no RF yet',
-                             'grid':'','remember':False,'submitted':False}
+                             'grid':'','remember':False,'submitted':False,'distance_opt_in':False}
         self.selected_move_revisions = {}
         self.dots_selected = {}
         # Unread chat is keyed by session, so it survives closing/reopening a
@@ -922,11 +922,20 @@ class NativeArcadeTabs:
                         ui.button('live-load-code','Load game',enabled=bool(player['typing']))]
             side.append(ui.label('PLAYER · '+str(player['code'] or 'Not joined')))
             if player['code']:
+                if player['game']=='barricade' and engine:
+                    from .live_progression import team_for
+                    side.append(ui.label('YOUR TEAM · '+str(team_for(engine.callsign) or 'Unassigned')))
                 if player['game']=='dx_checkin':
                     side.append(ui.label('Your locator · '+(player['grid'] or 'Not set')))
                     bottom=[ui.label('Your locator'),ui.entry('live-grid',value=player['grid'],placeholder='CN85',max=4,live=True),
                             ui.button('live-transmit','Transmit check-in',enabled=self._live_can_send())]
                 else:
+                    from .live_dx_profile import remembered_grid
+                    matching=self._live_matching_cue()
+                    grid=remembered_grid(engine) if engine else ''
+                    if grid and matching and matching.get('distance_scoring') and player['game'] not in ('game_vote','band_vote'):
+                        side.append(ui.button('live-distance-opt-in',
+                            ('Grid bonus ON · '+grid) if player.get('distance_opt_in') else ('Share '+grid+' for distance bonus')))
                     side.append(ui.choice('live-choice',[ui.option(ch,ch+' · '+label[:45])
                         for ch,label in self._live_choices()],value=player['choice'],tip='Selection is local only'))
                 side.append(ui.button('live-transmit','Retry RF' if player.get('submitted') else 'Transmit check-in' if player['game']=='dx_checkin' else 'Transmit answer / vote',
@@ -1004,7 +1013,10 @@ class NativeArcadeTabs:
                 e.submit_live_checkin(p['code'],grid)
             ok=self._perform(send)
         elif p['choice'] in 'ABCD' if p['choice'] else False:
-            ok=self._perform(lambda:e.submit_live_answer(p['code'],p['choice']))
+            from .live_dx_profile import remembered_grid
+            cue=self._live_matching_cue()
+            grid=remembered_grid(e) if p.get('distance_opt_in') and cue and cue.get('distance_scoring') and p['game'] not in ('game_vote','band_vote') else None
+            ok=self._perform(lambda:e.submit_live_answer(p['code'],p['choice'],grid=grid) if grid else e.submit_live_answer(p['code'],p['choice']))
         else:return
         if ok:
             p['submitted']=True
@@ -1143,6 +1155,10 @@ class NativeArcadeTabs:
             else:self.changed()
         elif control=='live-load-code':
             self._live_load_code(self._live_player['typing'])
+        elif control=='live-distance-opt-in':
+            p=self._live_player
+            p['distance_opt_in']=not p.get('distance_opt_in',False)
+            self.changed()
         elif control=='live-choice':
             if self._live_player['code'] and isinstance(value,str) and value in dict(self._live_choices()):
                 self._live_player['choice']=value

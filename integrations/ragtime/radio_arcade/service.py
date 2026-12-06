@@ -807,13 +807,13 @@ class ArcadeService:
             raise ValueError('Live game host does not transmit check-ins')
         self._transmit(encode(checkin_packet(self.callsign,code.strip().upper(),grid)))
 
-    def submit_live_answer(self, code, answer):
+    def submit_live_answer(self, code, answer, grid=None):
         from .live_games import submission
         if not self.tx_enabled or self.observer_mode:
             raise ValueError("Enable TX in a player client to submit")
         if self.live_games.snapshot()["active"]:
             raise ValueError("Live game host does not transmit answers")
-        self._transmit(encode(submission(self.callsign,code.strip().upper(),answer)))
+        self._transmit(encode(submission(self.callsign,code.strip().upper(),answer,grid)))
 
     def _transmit(self, frame: bytes) -> None:
         self._last_tx_activity = time.monotonic()

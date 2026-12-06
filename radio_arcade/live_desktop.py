@@ -111,10 +111,12 @@ def show_live_games(parent):
                 player.feed_blocked=True
                 player.status.setText('Round changed or closed · waiting for show')
                 player._ready();return
-        from .live_dx_profile import save_grid
+        from .live_dx_profile import save_grid,remembered_grid
         def send():
             if answer in 'ABCD' and len(answer)==1:
-                e.submit_live_answer(code,answer)
+                grid=remembered_grid(e) if follow_show[0] and player.distance_capable and player.share_distance.isChecked() else None
+                if grid:e.submit_live_answer(code,answer,grid=grid)
+                else:e.submit_live_answer(code,answer)
             else:
                 if remember:save_grid(e,answer)
                 e.submit_live_checkin(code,answer)

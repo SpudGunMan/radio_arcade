@@ -1,0 +1,55 @@
+"""Shared progression rules. No network lookups or additional transmissions."""
+from __future__ import annotations
+import math
+import re
+
+DISTANCE_TIERS=((0,1.),(100,1.),(500,1.25),(1000,1.5),(2500,1.75),(5000,2.),(10000,2.5))
+ACTIONS=('Build','Attack','Repair','Scout')
+TEAMS=('Cyan','Amber')
+BADGES=(
+    ('first-contact','🌱','First Contact',1,'rounds'),
+    ('signal-hunter','📡','Signal Hunter',10,'receivers'),
+    ('long-haul','🛰️','Long Haul',5000,'best_km'),
+    ('elmer','🧠','Elmer',50,'trivia'),
+    ('cartographer','🧭','Cartographer',50,'geography'),
+    ('veteran','💎','Arcade Veteran',500,'rounds'),
+    ('defender','🛡️','Defender',10,'team_wins'),
+)
+
+def multiplier(km):
+    if km is None or not math.isfinite(km) or km<0:return 1.
+    for (lo,a),(hi,b) in zip(DISTANCE_TIERS,DISTANCE_TIERS[1:]):
+        if km<=hi:return a+(b-a)*(km-lo)/(hi-lo)
+    return 2.5
+
+def team_for(callsign):
+    """Prefer a full callsign component over portable prefixes/suffixes."""
+    call=str(callsign).upper().split('-')[0]
+    parts=call.split('/')
+    candidates=[p for p in parts if re.fullmatch(r'[A-Z0-9]+[0-9][A-Z]+',p)]
+    base=max(candidates,key=len) if candidates else parts[0]
+    digits=re.findall(r'\d',base)
+    return TEAMS[int(digits[-1])%2] if digits else None
+
+def barricade(actions):
+    """One action per station, normalized by team size. Both sides must play."""
+    counts={t:[0]*4 for t in TEAMS}
+    for call,action in actions:
+        t=team_for(call)
+        if t and 0<=action<4:counts[t][action]+=1
+    if not all(sum(v) for v in counts.values()):
+        return dict(winners=[],teams=counts,health={t:100 for t in TEAMS})
+    def ratios(t):
+        return [n/sum(counts[t]) for n in counts[t]]
+    health={}
+    for team,other in (TEAMS,TEAMS[::-1]):
+        build,attack,repair,scout=ratios(team)
+        _,incoming,_,enemy_scout=ratios(other)
+        health[team]=round(max(0,min(140,100+30*build+20*repair-65*incoming*(1+.8*enemy_scout))),3)
+    best=max(health.values())
+    winners=[t for t in TEAMS if health[t]==best]
+    return dict(winners=winners if len(winners)==1 else [],teams=counts,health=health)
+
+def earned_badges(stats):
+    return [dict(id=k,emoji=emoji,title=title) for k,emoji,title,n,field in BADGES
+            if stats.get(field,0)>=n]

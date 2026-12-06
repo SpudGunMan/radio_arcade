@@ -15,6 +15,7 @@ GAME_CODES = {
     'band_vote': (4, 'Vote: Next Band'),
     'geography': (5, 'Globus Geography'),
     'dx_checkin': (6, 'DX Challenge · Longest Check-In'),
+    'barricade': (7, 'Barricade · Cyan vs Amber'),
 }
 BY_TYPE = {item[0]: (key,item[1]) for key,item in GAME_CODES.items()}
 NONCE_SIZE = 1 << 12

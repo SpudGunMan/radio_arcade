@@ -96,6 +96,13 @@ def public_state(snapshot,receiver=None,*,stream_url=None):
                               'planned':True}
     cue['leaderboard']=[{'callsign':str(p.get('callsign',''))[:15],
                          'points':p.get('points',0)} for p in data.get('game',[])[:15]]
+    profiles=data.get('profiles',{})
+    for player in cue['leaderboard']:
+        profile=profiles.get(player['callsign'],{})
+        if profile:
+            player['team']=profile.get('team')
+            player['badges']=[{'id':b['id'],'emoji':b['emoji'],'title':b['title']} for b in profile.get('badges',[])[:12]]
+    cue['distance_scoring']=True
     cue['checkins']=len(r.get('entries',[]))
     # Do not expose private answer indexes, unannounced next game, metadata
     # from the raw receiver process, client IPs, or event admin controls.

@@ -91,7 +91,7 @@ function render(data){
  label('activity',active?`${Number(data.checkins||0)} recorded submissions`:'Standby · No RF activity from this website');
  label('leaders-heading',active?'🏆 Leaderboard':'🏆 Previous event winners');
  const leaders=el('leaders');leaders.replaceChildren();
- (data.leaderboard||[]).slice(0,8).forEach((r,i)=>{const row=document.createElement('div');row.className='scoreline';const name=document.createElement('strong');name.textContent=`${i+1}. ${r.callsign}`;const pts=document.createElement('span');pts.textContent=String(r.points||0)+' pts';row.append(name,pts);leaders.append(row);});
+ (data.leaderboard||[]).slice(0,8).forEach((r,i)=>{const row=document.createElement('div');row.className='scoreline';const name=document.createElement('strong');name.textContent=`${i+1}. ${r.team==="Cyan"?"🔵 ":r.team==="Amber"?"🟠 ":""}${r.callsign} ${(r.badges||[]).slice(-3).map(b=>b.emoji).join("")}`;const pts=document.createElement('span');pts.textContent=String(r.points||0)+' pts';row.append(name,pts);leaders.append(row);});
  if(!leaders.children.length)leaders.textContent=active?'No scores reported yet':'No completed event results yet';
  label('last-question',data.previous_answer?.question||(active?'No completed questions yet':'Previous answers will appear after an event'));
  label('last-answer',data.previous_answer?.answer||'');
