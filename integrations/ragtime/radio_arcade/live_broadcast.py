@@ -265,6 +265,7 @@ class BroadcastCanvas(QWidget):
         now=time.monotonic();phase=d['phase'];vote=d['voting'];code=d['code'] or '----'
         participants=d['participants'];scores=d['scores'][:5]
         active=phase not in ('ready','ended','standby')
+        stage,accent=('TEAM BATTLE',PINK) if d.get('battle') else ('DISTANCE CHALLENGE',MINT) if d.get('dx') else ('QRP CHALLENGE',GOLD) if d.get('qrp') else ('MAP CHALLENGE',BLUE) if d.get('geo') else ('LIVE BALLOT',PURPLE) if vote else ('ON THE AIR',BLUE)
         # One simple masthead. A separate hero row contains the actionable information.
         self.box(p,40,30,64,64,'#153E3D',None,16)
         self.text(p,54,44,'RA',23,MINT,True)
@@ -272,7 +273,7 @@ class BroadcastCanvas(QWidget):
         self.pill(p,508,43,'DEMO' if self.demo else 'LIVE',accent=BG,fill=GOLD if self.demo else MINT,w=125,h=34,size=16)
         self.text(p,125,77,'THE ON-AIR GAME SHOW',13,MUTED,True)
         self.fitted_text(p,700,42,d['title'],740,size=25,min_size=17,color=INK)
-        self.fitted_text(p,1500,43,d['mode'].upper(),350,size=18,min_size=13,color=MUTED)
+        self.pill(p,1500,40,stage,accent=accent,fill=PANEL,w=350,h=43,size=17)
         p.setPen(QPen(QColor(STROKE),1));p.drawLine(40,114,1880,114)
         # Compact, aligned clock and code; no decorative pseudo-progress bars.
         self.box(p,40,132,700,164,SURFACE,STROKE,20)
@@ -308,9 +309,9 @@ class BroadcastCanvas(QWidget):
         self.wrapped(p,1340,184,instruction,510,60,size=20,min_size=15,max_lines=2,color=INK,bold=True)
         self.text(p,1340,257,action,15,MINT,True,max_width=510)
         # One large question panel, giving most of the screen to actual play.
-        self.box(p,40,316,1250,560,SURFACE,STROKE,22)
-        tag='BARRICADE' if d.get('battle') else 'DX CHALLENGE' if d.get('dx') else 'LIVE VOTE' if vote else 'QUESTION'
-        self.pill(p,72,338,tag,accent=BG,fill=PURPLE if vote else MINT if d.get('dx') else BLUE,w=200,h=34,size=15)
+        self.box(p,40,316,1250,560,SURFACE,accent,22)
+        tag='BARRICADE' if d.get('battle') else 'DX CHALLENGE' if d.get('dx') else 'LIVE VOTE' if vote else 'QRP CHECK-IN' if d.get('qrp') else 'PICK A MARKER' if d.get('geo') else 'QUESTION'
+        self.pill(p,72,338,tag,accent=BG,fill=accent,w=200,h=34,size=15)
         if d['revealed']:self.pill(p,1094,338,'REVEALED',accent=MINT,fill='#164940',w=158,h=34,size=14)
         self.wrapped(p,72,389,d['prompt'],1180,106,size=34,min_size=19,max_lines=3,color=INK,bold=True)
         p.setPen(QPen(QColor(STROKE),1));p.drawLine(72,503,1258,503)
@@ -396,33 +397,37 @@ class BroadcastCanvas(QWidget):
                     if leading or newvote:self.pill(p,894,y+(height-30)/2,'LEADING' if leading else 'NEW VOTE',accent=MINT if leading else GOLD,fill='#153D39',w=128,h=30,size=12)
                     self.text(p,1235,y+(height-30)/2,vote_tally_label(count,d['total']),20,accent,True,align='right')
                 elif d['revealed'] and leading:self.pill(p,1088,y+(height-32)/2,'WINNER',accent=MINT,fill='#164940',w=145,h=32,size=15)
-        # Sidebar prioritizes people over decoration: stable leaderboard, roster,
-        # then compact previous answer. Page through overflow without hiding totals.
-        self.box(p,1312,316,568,560,SURFACE,STROKE,22)
-        self.text(p,1340,337,'LEADERBOARD',25,INK,True)
-        self.text(p,1845,345,'TOP 5',14,MUTED,True,align='right')
-        if scores:
-            for i,row in enumerate(scores):
-                if i==0 or row.get('points')!=scores[i-1].get('points'):
-                    rank=i+1
-                y=390+i*40;leader=rank==1
-                if leader:self.box(p,1336,y-1,520,38,'#283C3F',None,8)
-                self.text(p,1348,y+3,f'{rank:02d}',16,GOLD if leader else MUTED,True)
-                self.fitted_text(p,1400,y+2,self.player_label(row.get('callsign','?'),d.get('profiles',{})),310,size=21,min_size=14,color=INK)
-                self.text(p,1836,y+3,f"{row.get('points',0):,}",20,MINT,True,align='right')
-        else:self.wrapped(p,1340,416,'Round points appear here after the reveal.',505,88,size=22,min_size=15,max_lines=3,color=MUTED,bold=False)
-        p.setPen(QPen(QColor(STROKE),1));p.drawLine(1338,598,1854,598)
-        heading='CHECKED IN' if checkin else 'VOTED' if vote else 'ANSWERED'
-        self.text(p,1340,610,heading+' THIS ROUND',19,MINT,True)
-        self.text(p,1843,611,str(len(participants)),24,INK,True,align='right')
+        # Put the stations that made this round above the event standings.
+        self.box(p,1312,316,568,239,'#132E40',accent,20)
+        self.text(p,1340,335,'LAST HEARD',17,accent,True)
+        self.text(p,1848,335,f"{len(participants)} IN PLAY",17,INK,True,align='right')
         if participants:
-            per_page=9;pages=(len(participants)+per_page-1)//per_page;page=pages-1-int(now/5)%pages
-            for i,call in enumerate(participants[page*per_page:(page+1)*per_page]):
-                x=1340+(i%3)*171;y=649+(i//3)*30
-                self.box(p,x,y,162,26,'#183D42',None,6)
-                self.fitted_text(p,x+7,y+2,call,148,size=14,min_size=10,color=INK)
-            if pages>1:self.text(p,1844,735,f'{page+1}/{pages}',12,MUTED,align='right')
-        else:self.text(p,1340,657,'Waiting for the first signal…',19,MUTED)
+            latest=participants[-1]
+            self.fitted_text(p,1340,369,latest,504,size=47,min_size=26,color=INK)
+            action=d['moves'].get(latest) or ('Checked in' if checkin else 'Vote received' if vote else 'Answer received')
+            self.text(p,1342,446,action,18,accent,True)
+            others=participants[:-1][::-1]
+            if others:
+                pages=(len(others)+2)//3
+                start=3*(int(now/4)%pages)
+                for i,call in enumerate(others[start:start+3]):
+                    x=1338+i*172
+                    self.box(p,x,494,163,36,PANEL,STROKE,9)
+                    self.fitted_text(p,x+8,499,call,147,size=16,min_size=10,color=INK)
+        else:
+            self.fitted_text(p,1340,377,'First signal wins the spotlight',510,size=27,min_size=18,color=INK)
+            self.wrapped(p,1340,445,'Transmit your entry to put your callsign here.' if taking_entries else 'Stations appear here when play opens.',500,72,size=19,min_size=15,max_lines=2,color=MUTED,bold=False)
+        self.box(p,1312,567,568,309,SURFACE,STROKE,20)
+        self.text(p,1340,580,'EVENT STANDINGS',18,GOLD,True)
+        for i,row in enumerate(scores):
+            if i==0 or row.get('points')!=scores[i-1].get('points'):
+                rank=i+1
+            y=615+i*28
+            self.text(p,1340,y,str(rank),15,GOLD if rank==1 else MUTED,True)
+            self.fitted_text(p,1383,y,self.player_label(row.get('callsign','?'),d.get('profiles',{})),325,size=17,min_size=12,color=INK)
+            self.text(p,1840,y,f"{row.get('points',0):,}",17,GOLD,True,align='right')
+        if not scores:
+            self.text(p,1340,643,'Points appear after the reveal.',18,MUTED)
         p.setPen(QPen(QColor(STROKE),1));p.drawLine(1338,761,1854,761)
         previous=d.get('last_result')
         self.text(p,1340,773,'PREVIOUS ANSWER',15,MUTED,True)
