@@ -46,6 +46,15 @@ def presentation_model(data,receiver=None,now=None):
     now=time.time() if now is None else now
     r=data.get('round') or {}
     label,remaining=countdown(data,now)
+    timing=data.get('timing') or {}
+    phase=data.get('phase')
+    duration={
+        'accepting': (timing.get('round_minutes') or 0)*60,
+        'voting': (timing.get('vote_minutes') or 0)*60,
+        'reveal': timing.get('reveal_seconds') or 0,
+    }.get(phase,0)
+    deadline=data.get('transition_at')
+    progress=max(0,min(1,(deadline-now)/duration)) if deadline is not None and duration else None
     rx=receiver or {}
     switch=next_switch(rx,now)
     voting=bool(r.get('voting'))
@@ -53,7 +62,7 @@ def presentation_model(data,receiver=None,now=None):
     counts=(ballot or {}).get('counts',[])
     leaders=(ballot or {}).get('leaders',[])
     if r.get('revealed'):leaders=r.get('winners',[])
-    return dict(phase=data.get('phase') or 'ready', label=label, timer=remaining,
+    return dict(phase=data.get('phase') or 'ready', label=label, timer=remaining, progress=progress,
         code=r.get('code'), extended_code=r.get('extended_code'), geo=r.get('geo'), dx=r.get('dx'), battle=r.get('battle'), qrp=r.get('qrp'), title=r.get('title') or 'The party is getting started',
         prompt=r.get('question') or 'Waiting for the next game', choices=r.get('choices',[]),
         voting=voting, revealed=r.get('revealed',False), counts=counts,
@@ -290,12 +299,12 @@ class BroadcastCanvas(QWidget):
         self.text(p,125,77,'THE ON-AIR GAME SHOW',13,MUTED,True)
         self.fitted_text(p,700,42,d['title'],740,size=25,min_size=17,color=INK)
         if participants:
-            self.text(p,1500,29,'LAST HEARD',13,accent,True)
+            self.text(p,1500,29,f'LAST HEARD  /  {len(participants)} IN PLAY',13,accent,True)
             self.fitted_text(p,1500,53,participants[-1],350,size=28,min_size=19,color=INK)
         else:
             self.pill(p,1500,40,stage,accent=accent,fill=PANEL,w=350,h=43,size=17)
         p.setPen(QPen(QColor(STROKE),1));p.drawLine(40,114,1880,114)
-        # Compact, aligned clock and code; no decorative pseudo-progress bars.
+        # Keep the clock and progress bar visible next to the join code.
         self.box(p,40,132,700,164,SURFACE,STROKE,20)
         seconds=self._seconds(d['timer'])
         taking_entries=phase in ('accepting','voting') and not d['revealed'] and seconds!=0
@@ -309,9 +318,12 @@ class BroadcastCanvas(QWidget):
         if d.get('extended_code'):
             self.fitted_text(p,796,253,'EXTENDED  '+d['extended_code'],458,size=15,min_size=12,color=MUTED)
         self.box(p,1312,132,568,164,'#123332',None,20)
-        if final_seconds:
-            self.box(p,72,278,628,5,'#413045',None,2)
-            self.box(p,72,278,628*seconds/10,5,PINK,None,2)
+        progress=d['progress']
+        if progress is not None or final_seconds:
+            self.box(p,72,278,628,6,'#304359',None,3)
+            fraction=progress if progress is not None else seconds/10
+            if fraction>0:
+                self.box(p,72,278,max(3,628*fraction),6,timer_accent,None,3)
         checkin=bool(d.get('dx') or d.get('qrp'))
         if taking_entries:
             heading='LAST CALL' if final_seconds else 'PLAY THIS ROUND'
