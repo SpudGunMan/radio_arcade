@@ -42,7 +42,9 @@ def test_barricade_end_to_end(tmp_path):
     assert host.receive(submission('AG7SU',code,'B'))
     assert not host.receive(submission('AG7SU',code,'A'))
     assert host.receive(submission('N6XYZ',code,'D'))
-    assert host.snapshot()['round']['battle']=={'participants':{'Cyan':1,'Amber':1}}
+    battle=host.snapshot()['round']['battle']
+    assert battle['teams']=={'Cyan':[0,0,0,1],'Amber':[0,1,0,0]}
+    assert battle['health']=={'Cyan':35,'Amber':100}
     host.reveal()
     d=host.snapshot()
     assert d['round']['battle']['winners']==['Amber']

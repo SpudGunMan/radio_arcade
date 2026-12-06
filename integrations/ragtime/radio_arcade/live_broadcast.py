@@ -45,6 +45,7 @@ def presentation_model(data,receiver=None,now=None):
         scores=data.get('game',[]), all_time=data.get('all_time',[]),
         last_result=data.get('last_result'),
         profiles=data.get('profiles',{}), achievements=data.get('achievements',[]), submissions=len(r.get('entries',[])),
+        moves={x['callsign']:x['move'] for x in r.get('entries',[]) if x.get('move')},
         participants=[x['callsign'] for x in r.get('entries',[]) if x.get('callsign')],
         receiver=rx.get('receiver') or 'Receiver not reported',
         receiver_country=rx.get('country'),receiver_grid=rx.get('grid'),
@@ -201,7 +202,7 @@ class BroadcastCanvas(QWidget):
             self.draw_board(painter,display,notice)
             if reveal and (display['code']==reveal['code'] or display['revealed']):self.draw_reveal(painter,reveal)
             elif reveal:self.draw_reveal(painter,reveal,compact=True)
-            elif reception:self.draw_reception(painter,reception)
+            elif reception:self.draw_reception(painter,reception,display['moves'].get(reception[0]) if reception[2]==display['code'] else None)
             painter.end()
         except Exception as exc:
             # Keep rendering alive after a transient SQLite/receiver-status error.
@@ -308,7 +309,7 @@ class BroadcastCanvas(QWidget):
         self.text(p,1340,257,action,15,MINT,True,max_width=510)
         # One large question panel, giving most of the screen to actual play.
         self.box(p,40,316,1250,560,SURFACE,STROKE,22)
-        tag='DX CHALLENGE' if d.get('dx') else 'LIVE VOTE' if vote else 'QUESTION'
+        tag='BARRICADE' if d.get('battle') else 'DX CHALLENGE' if d.get('dx') else 'LIVE VOTE' if vote else 'QUESTION'
         self.pill(p,72,338,tag,accent=BG,fill=PURPLE if vote else MINT if d.get('dx') else BLUE,w=200,h=34,size=15)
         if d['revealed']:self.pill(p,1094,338,'REVEALED',accent=MINT,fill='#164940',w=158,h=34,size=14)
         self.wrapped(p,72,389,d['prompt'],1180,106,size=34,min_size=19,max_lines=3,color=INK,bold=True)
@@ -351,18 +352,16 @@ class BroadcastCanvas(QWidget):
                 x=75+i*595
                 self.box(p,x,520,575,140,PANEL,STROKE,14)
                 self.text(p,x+18,532,team.upper(),25,color,True)
-                if revealed:
-                    hp=battle.get('health',{}).get(team,100)
-                    self.text(p,x+18,568,f"{hp:.1f} integrity",25,INK,True)
-                    self.box(p,x+18,607,535,20,'#263A4A',None,6)
-                    self.box(p,x+18,607,max(1,535*hp/140),20,color,None,6)
-                    if team in battle.get('winners',[]):self.text(p,x+380,534,'WINNER',19,GOLD,True)
-                    moves=battle.get('teams',{}).get(team,[0]*4)
-                    self.fitted_text(p,x+18,635,'  ·  '.join(f'{a} {n}' for a,n in zip(ACTIONS,moves)),535,size=14,min_size=11,color=MUTED)
-                else:
-                    n=battle.get('participants',{}).get(team,0)
-                    self.text(p,x+18,575,f"{n} moves received",27,INK,True)
-                    self.text(p,x+18,619,'EVEN CALLSIGN DIGIT' if i==0 else 'ODD CALLSIGN DIGIT',15,color,True)
+                hp=battle['health'][team]
+                moves=battle['teams'][team]
+                leading=team in battle['winners']
+                badge=('WINNER' if revealed else 'AHEAD') if leading else ('EVEN DIGIT' if i==0 else 'ODD DIGIT')
+                self.text(p,x+550,535,badge,15,GOLD if leading else MUTED,True,align='right')
+                self.text(p,x+18,568,f"{hp:.1f} integrity",24,INK,True)
+                self.text(p,x+550,570,f"{sum(moves)} moves",18,color,True,align='right')
+                self.box(p,x+18,607,535,14,'#263A4A',None,6)
+                if hp:self.box(p,x+18,607,535*hp/140,14,color,None,6)
+                self.fitted_text(p,x+18,630,'  ·  '.join(f'{a} {n}' for a,n in zip(ACTIONS,moves)),535,size=16,min_size=12,color=INK)
             for i,(action,help_text) in enumerate(zip(ACTIONS,ACTION_HELP)):
                 x=75+(i%2)*595;y=673+(i//2)*72
                 self.box(p,x,y,575,64,'#172E42',None,10)
@@ -370,7 +369,7 @@ class BroadcastCanvas(QWidget):
                 self.text(p,x+21,y+16,chr(65+i),20,BG,True)
                 self.text(p,x+62,y+4,action.upper(),18,INK,True)
                 self.fitted_text(p,x+62,y+30,help_text,495,size=16,min_size=13,color=MUTED)
-            status=('No winner · draw or missing team' if not battle.get('winners') else battle['winners'][0]+' wins · highest integrity') if revealed else 'ONE MOVE PER PLAYER · SIMULTANEOUS RESOLUTION · WEIGHTED BY TEAM SIZE'
+            status=('No winner · draw or missing team' if not battle.get('winners') else battle['winners'][0]+' wins · highest integrity') if revealed else 'PROJECTED INTEGRITY  ·  ONE MOVE PER STATION  ·  FINAL AT THE BUZZER'
             self.fitted_text(p,76,832,status,1170,size=16,min_size=12,color=MUTED)
         elif d.get('geo'):
             geo=d['geo'];paint_geo_map(p,QRectF(76,522,1178,305),geo['markers'],reveal=geo.get('answer') if d['revealed'] else None)
@@ -489,7 +488,7 @@ class BroadcastCanvas(QWidget):
         badges=''.join(x['emoji'] for x in profile.get('badges',[])[-3:])
         return ' '.join(x for x in (team,call,badges) if x)
 
-    def draw_reception(self,p,reception):
+    def draw_reception(self,p,reception,move=None):
         """Big animated lower-third; question, clock and codes stay readable."""
         call,title,code=reception[:3]
         distance=reception[3] if len(reception)>3 else {}
@@ -503,8 +502,14 @@ class BroadcastCanvas(QWidget):
         y=898+int((1-entrance)**3*140)
         self.box(p,40,y,1840,147,'#0B302F',MINT,24,3)
         self.box(p,60,y+17,112,112,'#46E7B6',None,24)
+        pulse=min(1,max(0,age/1.1))
+        p.save();p.setOpacity(1-pulse)
+        p.setPen(QPen(QColor(MINT),4));p.setBrush(Qt.BrushStyle.NoBrush)
+        radius=40+30*pulse
+        p.drawEllipse(QRectF(116-radius,y+73-radius,2*radius,2*radius))
+        p.restore()
         self.text(p,79,y+30,'RX',44,BG,True)
-        self.text(p,200,y+13,title+'  ·  YOU MADE IT ON AIR!',23,GOLD,True)
+        self.text(p,200,y+13,(move.upper()+'  ·  MOVE RECEIVED') if move else title+'  ·  YOU MADE IT ON AIR!',23,GOLD,True)
         self.fitted_text(p,200,y+47,call,1090,size=57,min_size=35,color=INK)
         self.pill(p,1520,y+48,'ROUND '+code,accent=MINT,fill='#164940',w=290,h=50,size=22)
         if distance.get('km') is not None:
@@ -528,7 +533,7 @@ class DemoSource:
         from .live_games import LiveGames
         self.base=time.time()
         self.start=time.monotonic()
-        self.clock=lambda:self.base+(time.monotonic()-self.start)*2.0
+        self.clock=time.time if game=='barricade' else lambda:self.base+(time.monotonic()-self.start)*2.0
         self.live=LiveGames(':memory:',self.clock)
         self.live.start(1,mode='fixed' if game=='barricade' else 'party',game=game,bands=['40m','20m','2m'],vote_minutes=1,reveal_seconds=9)
         self.sent=set()
@@ -542,7 +547,7 @@ class DemoSource:
         r=self.live.snapshot()['round']
         if r and not r['revealed']:
             elapsed=max(0,self.clock()-(r['deadline']-60))
-            target=min(6,int(elapsed//3))
+            target=min(6,int(elapsed//(8 if r['game_key']=='barricade' else 3)))
             for i in range(target):
                 key=(r['code'],i)
                 if key not in self.sent:

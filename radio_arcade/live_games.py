@@ -790,7 +790,7 @@ class LiveGames:
                     entries=[dict(callsign=x['callsign'],received=True)
                              for x in self.db.execute('SELECT callsign FROM live_dx_checkins WHERE code=? ORDER BY received,callsign',(r['code'],))]
                 else:
-                    entries = [dict(callsign=x["callsign"],**({"correct":self._entry_wins(r,x["callsign"],x["answer"])} if revealed and not voting else {}))
+                    entries = [dict(callsign=x["callsign"],**({"move":ACTIONS[x["answer"]]} if key=="barricade" else {}),**({"correct":self._entry_wins(r,x["callsign"],x["answer"])} if revealed and not voting else {}))
                                for x in self.db.execute("SELECT * FROM live_entries WHERE code=? ORDER BY received,callsign",(r["code"],))]
                 qrp={x['callsign']:x for x in self._qrp_leaders(r['code'])} if key=='qrp' else {}
                 for entry in entries:
@@ -820,7 +820,7 @@ class LiveGames:
                     choices=json.loads(r["choices"]),deadline=r["deadline"],revealed=revealed,entries=entries,
                     game_key=key,title=GAMES[key][0] if key in GAMES else "Intermission",voting=voting,
                     **({'qrp':{'leaders':list(qrp.values()),'checked_in':len(entries),'measured':len(qrp)}} if key=='qrp' else {}),
-                    **({'battle':self._battle(r['code']) if revealed else {'participants':{t:sum(team_for(x['callsign'])==t for x in entries) for t in TEAMS}}} if key=='barricade' else {}),
+                    **({'battle':self._battle(r['code'])} if key=='barricade' else {}),
                     **({'dx':dict(leaders=self._dx_leaders(r['code']),
                                   checked_in=len(entries),
                                   located=len(self._dx_leaders(r['code'])),
