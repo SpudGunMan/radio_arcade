@@ -482,9 +482,19 @@ class BroadcastCanvas(QWidget):
         from .live_progression import ACTIONS, TEAMS, team_for
 
         battle=d['battle']
-        self.box(p,75,518,1178,143,'#171F38',STROKE,14)
-        self.box(p,81,623,1166,32,'#26394B',None,8)
-        p.fillRect(QRectF(81,645,1166,4),QColor('#3E5362'))
+        self.box(p,75,518,1178,143,'#100b20','#523179',14)
+        p.save()
+        p.setClipRect(QRectF(82,620,1164,34))
+        floor=QLinearGradient(0,620,0,655)
+        floor.setColorAt(0,QColor('#211136'))
+        floor.setColorAt(1,QColor('#100b20'))
+        p.fillRect(QRectF(82,620,1164,35),QBrush(floor))
+        p.setPen(QPen(QColor('#563580'),1))
+        for x in range(88,1250,76):
+            p.drawLine(int(666+(x-666)*.58),620,x,655)
+        for y in (621,628,638,653):
+            p.drawLine(82,y,1246,y)
+        p.restore()
         latest=next(reversed(d['moves']),None)
         move_key=(d['code'],len(d['moves']),latest)
         if getattr(self,'battle_move_key',None)!=move_key:
@@ -493,7 +503,7 @@ class BroadcastCanvas(QWidget):
         age=now-self.battle_move_at
         team=team_for(latest) if latest else None
         move=d['moves'].get(latest)
-        colors=('#53CDE5','#E7B85F')
+        colors=('#00f5ff','#ffcb67')
         for i,(side,color) in enumerate(zip(TEAMS,colors)):
             x=100 if i==0 else 944
             fort=394 if i==0 else 835
@@ -506,15 +516,7 @@ class BroadcastCanvas(QWidget):
             self.fitted_text(p,x,594,'  '.join(f'{action[0]} {n}' for action,n in zip(ACTIONS,counts)),270,size=15,min_size=12,color=MUTED)
             if side in battle['winners']:
                 self.text(p,x+270,530,'AHEAD',13,GOLD,True,align='right')
-            # Block sprites keep the opposing forts legible at stream scale.
-            p.fillRect(QRectF(fort,587,101,58),QColor('#35465A'))
-            for block in range(3):
-                p.fillRect(QRectF(fort+block*34,575,25,21),QColor(color))
-            for row in range(3):
-                for brick in range(3 if row!=1 else 2):
-                    bx=fort+4+brick*32+(15 if row==1 else 0)
-                    p.fillRect(QRectF(bx,600+row*14,28,10),QColor(color).darker(140+row*15))
-            p.fillRect(QRectF(fort+41,622,20,23),QColor(BG))
+            self.draw_relay_fort(p,fort,side,color,hp,now)
         if team and age<3.2:
             side=TEAMS.index(team)
             origin,target=(495,835) if side==0 else (835,495)
@@ -524,21 +526,59 @@ class BroadcastCanvas(QWidget):
             if move=='Attack':
                 x=origin+(target-origin)*t
                 y=613-43*math.sin(math.pi*t)
-                p.fillRect(QRectF(x-6,y-6,12,12),QColor(GOLD))
+                direction=1 if target>origin else -1
+                if t<1:
+                    self.box(p,min(x,x-25*direction),y-3,25,6,color,None,3)
+                    self.box(p,x-6,y-5,12,10,INK,None,4)
             elif move=='Scout':
                 x=origin+(target-origin)*.65*math.sin(math.pi*t)
-                p.fillRect(QRectF(x-9,568,18,7),QColor(color))
-                p.fillRect(QRectF(x-4,561,8,20),QColor(color))
-            else:
+                self.box(p,x-18,568,36,6,color,None,3)
+                self.box(p,x-9,563,18,13,'#201337',color,3)
+                self.box(p,x-4,567,8,4,INK,None,2)
+                p.setPen(QPen(QColor(color),1,Qt.PenStyle.DashLine))
+                p.drawLine(int(x),577,int(x),619)
+            elif move=='Build':
                 for j in range(3):
                     x=origin+(-1 if side==0 else 1)*(12+j*21)
-                    y=620-t*48+j*5
-                    p.fillRect(QRectF(x,y,12,12),QColor(color if move=='Build' else MINT))
+                    self.box(p,x-6,625-t*48+j*5,13,10,'#201337',color,2)
+            elif move=='Repair':
+                for j in range(3):
+                    x=origin+(-1 if side==0 else 1)*(12+j*21)
+                    y=621-t*47+j*5
+                    p.fillRect(QRectF(x-6,y-2,12,4),QColor(MINT))
+                    p.fillRect(QRectF(x-2,y-6,4,12),QColor(MINT))
             if move=='Attack' and t==1 and age<1.65:
                 for dx,dy in ((-10,-12),(5,-21),(15,0),(-14,8)):
                     p.fillRect(QRectF(target+dx,613+dy,7,7),QColor(PINK))
         elif not d['moves']:
             self.fitted_text(p,503,543,'MAKE THE FIRST MOVE',324,size=17,min_size=12,color=MUTED)
+
+    def draw_relay_fort(self,p,x,side,color,integrity,now):
+        """A team-colored antenna, armor plates, and a core driven by integrity."""
+        center=x+50
+        core=QColor(color if integrity>35 else PINK)
+        p.setPen(QPen(QColor(color),2))
+        p.drawLine(center,550,center,586)
+        p.drawLine(center-14,582,center,554)
+        p.drawLine(center+14,582,center,554)
+        radius=5+((now+side*.45)%1.35)*12
+        p.save()
+        p.setOpacity(.5*(1-(radius-5)/16.2))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawEllipse(QRectF(center-radius,550-radius,2*radius,2*radius))
+        p.restore()
+        self.box(p,center-3,547,6,6,color,None,3)
+        self.box(p,x-6,634,113,10,'#2e1848',color,4)
+        self.box(p,x,592,101,44,'#231337',color,6)
+        for slot in range(3):
+            self.box(p,x+8+slot*30,584,24,14,'#2e1848',color,3)
+        self.box(p,center-15,604,30,24,'#100b20',core.name(),5)
+        if integrity>0:
+            self.box(p,center-8,611,16,10,core.name(),None,3)
+        for plate in range(4):
+            px=x+8+plate*23
+            fill=color if integrity>plate*35 else '#51366b'
+            p.fillRect(QRectF(px,631,16,2),QColor(fill))
 
     def draw_sky(self,p,sky,now):
         """Each accepted entry lights one star in the event's shared sky."""
