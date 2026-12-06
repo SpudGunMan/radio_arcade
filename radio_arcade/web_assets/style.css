@@ -216,13 +216,13 @@ select.field, .settings-card select { appearance: none; background-image: linear
 .word-board-shell { width: min(100%, 600px); margin: 0 auto; overflow: auto; padding: 5px; }
 .word-board { display: grid; grid-template-columns: 18px repeat(15, minmax(18px, 1fr)); gap: 2px; width: 100%; min-width: 360px; aspect-ratio: 1; border-radius: 9px; border: 1px solid rgba(201,217,242,.13); padding: 5px; background: rgba(5,10,17,.68); box-shadow: 0 12px 35px rgba(0,0,0,.16); }
 .word-row-label { display: grid; place-items: center; color: #718199; font: 600 7px 'Space Grotesk',sans-serif; }
-.word-cell { position: relative; min-width: 0; aspect-ratio: 1; display: grid; place-items: center; border: 1px solid rgba(220,233,255,.07); border-radius: 3px; padding: 0; background: #172230; color: #8294a9; font: 600 clamp(6px, .8vw, 9px) 'Space Grotesk', sans-serif; cursor: pointer; }
-.word-cell.premium-tw { background: #563442; color: #f1bdc4; }
-.word-cell.premium-dw { background: #49394c; color: #e8c4df; }
-.word-cell.premium-tl { background: #29465d; color: #c0e4f5; }
-.word-cell.premium-dl { background: #2b3f50; color: #c4e0ec; }
+.word-cell { position: relative; min-width: 0; aspect-ratio: 1; display: grid; place-items: center; border: 1px solid rgba(220,233,255,.07); border-radius: 3px; padding: 0; background: #161326; color: #8294a9; font: 600 clamp(6px, .8vw, 9px) 'Space Grotesk', sans-serif; cursor: pointer; }
+.word-cell.premium-tw { background: #6d204c; color: #f1bdc4; }
+.word-cell.premium-dw { background: #53235e; color: #e8c4df; }
+.word-cell.premium-tl { background: #255577; color: #c0e4f5; }
+.word-cell.premium-dl { background: #293d60; color: #c4e0ec; }
 .word-cell.center-star { color: #f4d696; background: #4d4632; }
-.word-cell.filled { background: linear-gradient(145deg, #e8d8b7, #cbb994); color: #293040; border-color: rgba(255,255,255,.33); box-shadow: 0 2px 5px rgba(0,0,0,.22); font: 700 clamp(9px, 1.15vw, 14px) 'Space Grotesk', sans-serif; }
+.word-cell.filled { background: linear-gradient(145deg, #f1eaff, #c6b4eb); color: #293040; border-color: rgba(255,255,255,.33); box-shadow: 0 2px 5px rgba(0,0,0,.22); font: 700 clamp(9px, 1.15vw, 14px) 'Space Grotesk', sans-serif; }
 .word-cell.preview { outline: 2px solid #7de1b4; outline-offset: -2px; color: #e8fff2; }
 .word-cell.preview-conflict { outline-color: #e98181; }
 .word-cell:hover { filter: brightness(1.3); border-color: rgba(255,255,255,.35); z-index: 1; }
@@ -230,7 +230,7 @@ select.field, .settings-card select { appearance: none; background-image: linear
 .rack-list { display: flex; flex-direction: column; gap: 4px; }
 .rack-row { display: flex; align-items: center; gap: 4px; color: #92a0b5; font-size: 8px; }
 .rack-name { min-width: 82px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rack-tile { display: grid; place-items: center; width: 20px; height: 23px; border: 1px solid rgba(235,218,184,.25); border-radius: 4px; background: linear-gradient(145deg, #d6c49e, #bba982); color: #30303a; font: 700 10px 'Space Grotesk', sans-serif; }
+.rack-tile { display: grid; place-items: center; width: 20px; height: 23px; border: 1px solid rgba(235,218,184,.25); border-radius: 4px; background: linear-gradient(145deg, #e6ddff, #ba9ee5); color: #30303a; font: 700 10px 'Space Grotesk', sans-serif; }
 .word-controls { display: grid; grid-template-columns: 90px 92px minmax(90px, 1fr) auto; gap: 6px; }
 .word-controls .field { min-width: 0; }
 .word-secondary { display: grid; grid-template-columns: minmax(80px, 1fr) auto auto; gap: 6px; }
@@ -848,15 +848,15 @@ body { min-width: 320px; min-height: 100svh; overflow-x: hidden; font-size: 14px
 
 .connect-four-controls,.connect-four-board{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;width:min(100%,440px);margin:7px auto}
 .connect-four-controls .button{padding:5px}
-.connect-four-board{background:#17406b;border:3px solid #286ba7;border-radius:12px;padding:8px}
-.four-cell{position:relative;aspect-ratio:1;border-radius:50%;background:#071525;border:2px solid #31577c;min-width:0}
-.four-x{background:radial-gradient(circle at 32% 25%,#a7f3d0,#10b981 60%,#047857);border-color:#34d399}
+.connect-four-board{background:linear-gradient(155deg,#2b1c49,#100b20);border:3px solid #653e91;border-radius:12px;padding:8px}
+.four-cell{position:relative;aspect-ratio:1;border-radius:50%;background:#0d0d18;border:2px solid #382952;min-width:0}
+.four-x{background:radial-gradient(circle at 32% 25%,#d9fdff,#00c0e4 60%,#126783);border-color:#62eaff}
 .four-o{background:radial-gradient(circle at 32% 25%,#fef08a,#f59e0b 60%,#b45309);border-color:#fbbf24}
 
 
 /* Consistent wide-screen layout for both naval games. */
 .bs-board-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start;margin:10px 0}
-.bs-board-panel{min-width:0;padding:8px;border:1px solid #294459;border-radius:10px;background:#0b1b29}
+.bs-board-panel{min-width:0;padding:8px;border:1px solid #51366e;border-radius:10px;background:#141424}
 .bs-board-panel h3{font-size:12px;margin:4px 0 9px}
 .bs-board-panel .battleship-grid{grid-template-columns:repeat(10,minmax(0,1fr));width:min(100%,392px);margin:8px auto 12px}
 .bs-board-panel .battleship-cell{min-width:0}
@@ -1073,8 +1073,8 @@ body { min-width: 320px; min-height: 100svh; overflow-x: hidden; font-size: 14px
 
 /* UNO: colorful hand-first table. Opponent card backs never display faces. */
 .uno-table{width:min(100%,840px);margin:14px auto;padding:clamp(12px,3vw,24px);
- background:radial-gradient(ellipse at 50% 25%,#204e70,#102941 75%,#0a2038);
- border:2px solid #537eaa;border-radius:24px;box-shadow:0 12px 28px rgba(0,0,0,.25);color:#f1f7ff}
+ background:radial-gradient(ellipse at 50% 25%,#2e1b4e,#1d1334 75%,#100c21);
+ border:2px solid #683d93;border-radius:24px;box-shadow:0 12px 28px rgba(0,0,0,.25);color:#f1f7ff}
 .uno-heading{margin:3px 0;text-align:center;color:#ffdc65;letter-spacing:.12em;font-size:clamp(22px,4vw,30px)}
 .uno-rule{text-align:center;color:#becbdc;font-size:12px;margin:5px 0 18px}
 .uno-top{display:flex;justify-content:center;align-items:center;gap:clamp(9px,4vw,38px)}
@@ -1090,7 +1090,7 @@ body { min-width: 320px; min-height: 100svh; overflow-x: hidden; font-size: 14px
  border-radius:10px;border:1px solid #446992;background:#09263a;text-align:center}
 .uno-seat strong{color:#fff1cc}.uno-seat-count{display:block;font-size:11px;color:#bdd3ea}
 .uno-backs{display:flex;justify-content:center;flex-wrap:wrap;gap:3px;margin-top:8px}
-.uno-card-back{display:grid;place-items:center;width:22px;height:32px;background:linear-gradient(35deg,#3e4b9d,#162b61);
+.uno-card-back{display:grid;place-items:center;width:22px;height:32px;background:linear-gradient(35deg,#663e90,#291a4b);
  border:1px solid #d2bf78;border-radius:4px;color:#ffde76}
 .uno-more{color:#c8ddff;font-weight:800}.uno-my-hand h3{text-align:center;color:#ffe08f;font-size:14px}
 .uno-cards{display:flex;justify-content:center;flex-wrap:wrap;gap:clamp(4px,1vw,9px);margin-top:10px}
@@ -1304,3 +1304,20 @@ body { min-width: 320px; min-height: 100svh; overflow-x: hidden; font-size: 14px
 .solo-challenge-target{margin:0;font-size:.79rem;color:#a5efcf;line-height:1.4}
 @media(max-width:380px){.solo-challenge{padding:8px}.solo-challenge-duel{gap:5px}
  .solo-score-entry{padding:6px}.solo-score-call{font-size:.87rem}}
+
+
+:root:not([data-scheme="daylight"]) .session-row:hover,
+:root:not([data-scheme="daylight"]) .game-library-card:hover {
+  border-color: #8757b8;
+}
+:root:not([data-scheme="daylight"]) .arena-panel {
+  border-top-color: #65448d;
+}
+:root:not([data-scheme="daylight"]) .poker-table {
+  background: radial-gradient(ellipse at 50% 35%, #30204d, #130e24 75%);
+  border-color: #9266bd;
+}
+:root:not([data-scheme="daylight"]) .tank-arena {
+  border-color: #65448d;
+  background: #100c21;
+}

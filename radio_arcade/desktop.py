@@ -2048,9 +2048,9 @@ class ArcadeWindow(QMainWindow):
                 border: 1px solid rgba(146, 146, 174, 0.16);
                 border-radius: 14px;
             }
-            QMenu#tableActionsMenu { background:#111d2a; color:#e2e8f0; border:1px solid #38536a; padding:5px; }
+            QMenu#tableActionsMenu { background:#141424; color:#e2e8f0; border:1px solid #4e376f; padding:5px; }
             QMenu#tableActionsMenu::item { padding:9px 18px; }
-            QMenu#tableActionsMenu::item:selected { background:#245268; color:#ffffff; }
+            QMenu#tableActionsMenu::item:selected { background:#352658; color:#ffffff; }
             QMenu#tableActionsMenu::item:disabled { color:#64748b; }
             QFrame#statusPill {
                 background: rgba(255, 255, 255, 0.04);
@@ -2149,7 +2149,7 @@ class ArcadeWindow(QMainWindow):
             }
             QLabel, QCheckBox { color: #d7dfeb; }
             QPushButton {
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1a2638, stop:1 #131c2a);
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1a2638, stop:1 #1d1d32);
                 color: #e2e8f0;
                 border: 1px solid rgba(146, 146, 174, 0.2);
                 border-radius: 9px;
@@ -2303,7 +2303,7 @@ class ArcadeWindow(QMainWindow):
             QListWidget::item:hover { background:#141f2e; }
             QListWidget#sessionList::item { padding:0; margin:4px 0; border-radius:11px; border:1px solid transparent; background:rgba(255,255,255,0.02); }
             QListWidget#sessionList::item:hover { background:rgba(255,255,255,0.045); border:1px solid rgba(100,160,240,0.2); }
-            QListWidget#sessionList::item:selected { background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #142a38,stop:1 #0f202c); border:1px solid rgba(0,245,196,0.38); border-left:3px solid #00f5ff; }
+            QListWidget#sessionList::item:selected { background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #242043,stop:1 #141424); border:1px solid rgba(0,245,196,0.38); border-left:3px solid #00f5ff; }
             QWidget#sessionCardWidget { background:transparent; }
             QLabel#sessionGlyphIcon { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #18283a,stop:1 #111d2c); border:1px solid rgba(0,245,196,0.25); border-radius:9px; color:#00f5ff; font-size:16px; font-weight:bold; }
             QLabel#sessionGameTitle { color:#ffffff; font-size:13px; font-weight:750; }
@@ -2328,8 +2328,8 @@ class ArcadeWindow(QMainWindow):
             QScrollBar::handle:horizontal { background:#1e2c3e; border-radius:3px; min-width:25px; }
             QScrollBar::handle:horizontal:hover { background:#00f5ff; }
             QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal { height:0; }
-            QDialog#arcadeInfoDialog, QScrollArea#arcadeInfoScroll, QWidget#arcadeInfoViewport, QWidget#arcadeInfoHost, QWidget#gameLibrary { background:#101926; color:#e2e8f0; border:0; }
-            QFrame#libraryCard { background:#172638; border:1px solid #315064; border-radius:10px; }
+            QDialog#arcadeInfoDialog, QScrollArea#arcadeInfoScroll, QWidget#arcadeInfoViewport, QWidget#arcadeInfoHost, QWidget#gameLibrary { background:#0d0d18; color:#e2e8f0; border:0; }
+            QFrame#libraryCard { background:#1d1d32; border:1px solid #4e376f; border-radius:10px; }
             QWidget#gameLibrary QLabel, QWidget#arcadeInfoHost QLabel { background:transparent; color:#e4edf5; }
             QWidget#gameLibrary QLabel#muted, QWidget#arcadeInfoHost QLabel#muted { color:#a9bacd; }
             QDialog { background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #121c2d,stop:1 #0a111c); }
@@ -2345,7 +2345,7 @@ class ArcadeWindow(QMainWindow):
             QDialog#settingsDialog QCheckBox { color:#d7e0ec; spacing:8px; }
             QDialog#settingsDialog QCheckBox::indicator { width:18px; height:18px; }
             QLabel#dialogTitle { font-size:23px; font-weight:800; color:#ffffff; letter-spacing:-0.3px; }
-            QLabel#chatLine { background:#131c2a; border-radius:8px; padding:8px 12px; }
+            QLabel#chatLine { background:#1d1d32; border-radius:8px; padding:8px 12px; }
             QLabel#modeLabel { background:rgba(255,255,255,0.03); border:1px solid #1e2c40; border-radius:6px; padding:3px 8px; color:#94a3b8; font-size:10px; font-weight:600; }
         """)
         if self.settings.color_scheme == "daylight":
@@ -3531,14 +3531,14 @@ class ArcadeWindow(QMainWindow):
         root.setObjectName("unoTable")
         root.setStyleSheet("""
             QFrame#unoTable {background:qradialgradient(cx:.5,cy:.3,radius:.8,
-                stop:0 #1d4e6c,stop:1 #10233d);border:2px solid #4b77ab;border-radius:22px;}
+                stop:0 #2e1b4e,stop:1 #100c21);border:2px solid #683d93;border-radius:22px;}
             QLabel {color:#e8f4ff;background:transparent;}
             QLabel#unoTitle {font-size:24px;font-weight:900;color:#ffe182;}
             QLabel#unoInfo {color:#ccdaed;font-size:12px;}
             QPushButton#unoCard {border:3px solid #fff9e6;border-radius:12px;
                 min-width:58px;min-height:82px;font-size:20px;font-weight:900;}
             QPushButton#unoCard:disabled {border-color:#527191;}
-            QLabel#unoBack {background:#233a83;border:1px solid #c9ba75;border-radius:5px;
+            QLabel#unoBack {background:#3e255f;border:1px solid #d45bbb;border-radius:5px;
                 color:#ffe2a4;font-size:15px;min-width:22px;min-height:29px;}
             QPushButton#unoPick {border:2px solid #fff5d2;border-radius:8px;padding:10px;font-weight:900;}
             QPushButton#unoDraw {background:#e9bd5d;color:#253244;
@@ -3657,7 +3657,7 @@ class ArcadeWindow(QMainWindow):
         table.setObjectName("pokerTable")
         table.setStyleSheet("""
             QFrame#pokerTable { background:qradialgradient(cx:.5,cy:.45,radius:.8,
-              stop:0 #17664d,stop:1 #073b32); border:2px solid #c79a50;
+              stop:0 #30204d,stop:1 #130e24); border:2px solid #9266bd;
               border-radius:28px; }
             QLabel { color:#f8f2df; background:transparent; }
             QLabel#pokerEyebrow { color:#f7d58a; font-size:11px; font-weight:800;
@@ -3821,7 +3821,7 @@ class ArcadeWindow(QMainWindow):
         grid=QGridLayout(board)
         grid.setContentsMargins(0,0,0,0)
         grid.setSpacing(0)
-        colors=("#6b7c8d","#22deb1","#ffb85c","#c4a5ff","#71b9ff")
+        colors=("#75678e","#00f5ff","#ffcb67","#eca2ff","#71b9ff")
         # Allow a full 4x4 board in the compact desktop viewport too.
         dot_size=24
         available_width=max(195,self.board_scroll.viewport().width()-36)
@@ -4065,8 +4065,8 @@ class ArcadeWindow(QMainWindow):
             grid.setContentsMargins(18, 16, 18, 16)
             board.setStyleSheet("""
                 QWidget {
-                    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #101c2e, stop:1 #080f1a);
-                    border: 2px solid #1e334a;
+                    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2b1c49, stop:1 #100b20);
+                    border: 2px solid #653e91;
                     border-radius: 18px;
                 }
             """)
@@ -4076,17 +4076,17 @@ class ArcadeWindow(QMainWindow):
                 choose.setEnabled(enabled and view["cells"][col] == " ")
                 choose.setStyleSheet("""
                     QPushButton {
-                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #17273c, stop:1 #0f1c2d);
-                        color: #00f5c4;
+                        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #272042, stop:1 #18112e);
+                        color: #00f5ff;
                         border: 1px solid rgba(0, 245, 196, 0.3);
                         border-radius: 8px;
                         font-weight: 800;
                         font-size: 12px;
                     }
                     QPushButton:hover {
-                        background: #00f5c4;
+                        background: #00f5ff;
                         color: #02201d;
-                        border-color: #00f5c4;
+                        border-color: #00f5ff;
                     }
                     QPushButton:disabled {
                         background: #0d1520;
@@ -4106,11 +4106,11 @@ class ArcadeWindow(QMainWindow):
                     if self.settings.color_scheme == "monochrome":
                         disc_style = f"background:{'#fff' if mark == 'X' else '#555' if mark == 'O' else '#111'};border-radius:26px;border:2px solid #777;"
                     elif mark == "X":
-                        disc_style = "background: qradialgradient(cx:0.35, cy:0.35, radius:0.7, fx:0.3, fy:0.3, stop:0 #a7f3d0, stop:0.5 #10b981, stop:1 #047857); border-radius: 26px; border: 1px solid #34d399;"
+                        disc_style = "background: qradialgradient(cx:0.35, cy:0.35, radius:0.7, fx:0.3, fy:0.3, stop:0 #d9fdff, stop:0.5 #00c0e4, stop:1 #126783); border-radius: 26px; border: 1px solid #62eaff;"
                     elif mark == "O":
                         disc_style = "background: qradialgradient(cx:0.35, cy:0.35, radius:0.7, fx:0.3, fy:0.3, stop:0 #fef08a, stop:0.5 #f59e0b, stop:1 #b45309); border-radius: 26px; border: 1px solid #fbbf24;"
                     else:
-                        disc_style = "background: #070d16; border: 2px solid #142132; border-radius: 26px;"
+                        disc_style = "background: #0d0d18; border: 2px solid #382952; border-radius: 26px;"
                     disc.setStyleSheet(disc_style)
                     grid.addWidget(disc, row + 1, col)
             box.addWidget(board)
@@ -4353,7 +4353,7 @@ class ArcadeWindow(QMainWindow):
             for x in range(15):
                 lbl=QLabel(chr(65+x));lbl.setStyleSheet("color:#a0b3c6;font-size:9px")
                 grid.addWidget(lbl,0,x+1,alignment=Qt.AlignmentFlag.AlignCenter)
-            premium_colors={"TW":"#7f1d1d","DW":"#831843","TL":"#0369a1","DL":"#245677","..":"#0d1726"}
+            premium_colors={"TW":"#6d204c","DW":"#53235e","TL":"#255577","DL":"#293d60","..":"#161326"}
             cells=[]
             for y in range(15):
                 row=QLabel(str(y+1));row.setStyleSheet("color:#a0b3c6;font-size:9px");grid.addWidget(row,y+1,0)
@@ -4371,7 +4371,7 @@ class ArcadeWindow(QMainWindow):
             rack_row=QHBoxLayout();rack_row.setSpacing(3);rack_buttons=[]
             for slot in range(7):
                 button=WordRackTile(slot);button.setObjectName(f"wordRack{slot}");button.setMinimumWidth(25)
-                button.setStyleSheet("QPushButton{padding:4px;background:#e8d8b7;color:#263043;font-weight:800;border:1px solid #bbaa82;border-radius:4px} QPushButton:disabled{background:#263444;color:#8393a6}")
+                button.setStyleSheet("QPushButton{padding:4px;background:#e6ddff;color:#201530;font-weight:800;border:1px solid #ab8de2;border-radius:4px} QPushButton:disabled{background:#263444;color:#8393a6}")
                 button.clicked.connect(lambda _=False,slot=slot:add_tile(slot));rack_row.addWidget(button);rack_buttons.append(button)
             box.insertLayout(2,rack_row)
             for player,rack in view["racks"].items():
@@ -4402,13 +4402,13 @@ class ArcadeWindow(QMainWindow):
                     tile=view["cells"][i];token=preview.get(i)
                     letter=token.strip("{}") if token else ""
                     conflict=bool(token and tile and (tile.upper()!=letter or token.startswith("{")))
-                    color="#e8d8b7" if tile else premium_colors[view["premiums"][i]]
-                    fg="#263043" if tile else "#d2deeb"
-                    border="#394758"
+                    color="#e6ddff" if tile else premium_colors[view["premiums"][i]]
+                    fg="#201530" if tile else "#d2deeb"
+                    border="#4b3865"
                     ghost=bool(token and not tile)
                     if token:
                         border="#fb7185" if conflict else "#34d399"
-                        if ghost:color="#164b44";fg="#f3fffa"
+                        if ghost:color="#16434f";fg="#f3fffa"
                     elif i in selected:border="#38bdf8"
                     button.setText(tile or (letter.lower() if token and token.startswith("{") else letter) or ("★" if i==112 else view["premiums"][i]))
                     border_kind="dashed" if ghost else "solid"
