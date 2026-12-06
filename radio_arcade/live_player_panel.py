@@ -35,14 +35,16 @@ class LivePlayerPanel(QFrame):
             QPushButton:checked{background:#185C50;border:2px solid #46E7B6}
             QPushButton:disabled{color:#748D9D;background:#132638}
             QPushButton#send-answer{background:#14664F;color:#EDFFF9;border:2px solid #46E7B6;
-            font-size:17px;font-weight:900}''')
+            font-size:17px;font-weight:900}
+            QPushButton#send-answer:disabled{background:#172D39;color:#92AAB6;border-color:#36505E}
+            QPushButton:focus,QLineEdit:focus{border:2px solid #FFD074}''')
         root=QVBoxLayout(self);root.setSpacing(9)
         title=QLabel('🎮  YOUR GAME CONTROLLER')
         title.setStyleSheet('font-size:16px;font-weight:900;color:#46E7B6')
         root.addWidget(title)
         line=QHBoxLayout();root.addLayout(line)
         self.input=QLineEdit();self.input.setObjectName('arcade-live-code')
-        self.input.setPlaceholderText('Game code from the show')
+        self.input.setAccessibleName('Game code');self.input.setPlaceholderText('Game code from the show')
         self.input.setMaxLength(9)
         self.input.returnPressed.connect(self.load)
         line.addWidget(self.input,1)
@@ -91,7 +93,9 @@ class LivePlayerPanel(QFrame):
 
     def _show_inputs(self,dx):
         self.grid_line.setVisible(dx or bool(self.code and configured_grid(self.engine) and self.distance_capable))
-        for i,button in enumerate(self.buttons):button.setVisible(bool(self.code) and not dx and self.game!='qrp')
+        options=(self.challenge or {}).get('choices') or []
+        for i,button in enumerate(self.buttons):
+            button.setVisible(bool(self.code) and not dx and self.game!='qrp' and (not options or i<len(options)))
         if self.map:self.map.setVisible(not dx and self.game=='geography')
         self._ready()
 
@@ -107,7 +111,7 @@ class LivePlayerPanel(QFrame):
             self.heading.setText('Invalid game code')
             self.prompt.setText(str(exc))
             self.status.setText('Check the code and try again · no RF sent')
-            self._ready();return False
+            self._show_inputs(False);return False
         self.distance_capable=False
         self.code=code;self.challenge=challenge;self.game=hint['game_key'];self.choice=None
         self.distance_capable=True
@@ -166,7 +170,7 @@ class LivePlayerPanel(QFrame):
         for i,button in enumerate(self.buttons):button.setChecked('ABCD'[i]==letter)
         if self.map:
             self.map.selected=letter;self.map.update()
-        self.status.setText('Answer '+letter+' selected · click Transmit when ready')
+        self.status.setText('Selected '+letter+' · ready to transmit')
         self._ready()
 
     def _ready(self,*_):
@@ -186,4 +190,6 @@ class LivePlayerPanel(QFrame):
         self.transmit.emit(self.code,choice,False)
 
     def sent(self,ok=True):
-        if ok:self.status.setText('RF submission requested · no reception confirmation available')
+        if ok:
+            detail='Check-in' if self.game in ('qrp','dx_checkin') else 'Choice '+str(self.choice)
+            self.status.setText(detail+' requested · watch the stream for your callsign')

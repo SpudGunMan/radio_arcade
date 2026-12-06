@@ -275,7 +275,10 @@ class BroadcastCanvas(QWidget):
         p.setPen(QPen(QColor(STROKE),1));p.drawLine(40,114,1880,114)
         # Compact, aligned clock and code; no decorative pseudo-progress bars.
         self.box(p,40,132,700,164,SURFACE,STROKE,20)
-        timer_accent=PINK if self._seconds(d['timer']) is not None and self._seconds(d['timer'])<=10 and active else GOLD
+        seconds=self._seconds(d['timer'])
+        taking_entries=phase in ('accepting','voting') and not d['revealed'] and seconds!=0
+        final_seconds=taking_entries and seconds is not None and 0 < seconds <= 10
+        timer_accent=PINK if final_seconds else GOLD
         self.text(p,72,148,d['label'].upper(),19,MUTED,True)
         self.fitted_text(p,70,184,d['timer'],630,size=70,min_size=46,color=timer_accent)
         self.box(p,762,132,528,164,SURFACE,STROKE,20)
@@ -284,10 +287,25 @@ class BroadcastCanvas(QWidget):
         if d.get('extended_code'):
             self.fitted_text(p,796,253,'EXTENDED  '+d['extended_code'],458,size=15,min_size=12,color=MUTED)
         self.box(p,1312,132,568,164,'#123332',None,20)
-        verb='DX CHECK-IN' if d.get('dx') else 'VOTE' if vote else 'ANSWER'
-        self.text(p,1340,150,'JOIN THE SHOW',18,MINT,True)
-        self.wrapped(p,1340,184,'Open Arcade Live · enter the code or join the live show.',510,60,size=20,min_size=15,max_lines=2,color=INK,bold=True)
-        self.text(p,1340,257,('ENTER GRID  /  TRANSMIT' if d.get('dx') else 'SELECT  /  TRANSMIT '+verb),15,MINT,True,max_width=510)
+        if final_seconds:
+            self.box(p,72,278,628,5,'#413045',None,2)
+            self.box(p,72,278,628*seconds/10,5,PINK,None,2)
+        checkin=bool(d.get('dx') or d.get('qrp'))
+        if taking_entries:
+            heading='LAST CALL' if final_seconds else 'PLAY THIS ROUND'
+            instruction='Open Live Games and load the game code.'
+            action='TRANSMIT CHECK-IN' if checkin else 'PICK AN OPTION  /  TRANSMIT VOTE' if vote else 'CHOOSE AN ANSWER  /  TRANSMIT'
+        elif active and (d['revealed'] or seconds==0):
+            heading='ROUND COMPLETE'
+            instruction='Watch for your callsign in the results.'
+            action='NEXT ROUND  /  NEW GAME CODE'
+        else:
+            heading='JOIN THE SHOW'
+            instruction='Open Live Games and choose the live show.'
+            action='WATCH HERE FOR THE NEXT CODE'
+        self.text(p,1340,150,heading,18,PINK if final_seconds else MINT,True)
+        self.wrapped(p,1340,184,instruction,510,60,size=20,min_size=15,max_lines=2,color=INK,bold=True)
+        self.text(p,1340,257,action,15,MINT,True,max_width=510)
         # One large question panel, giving most of the screen to actual play.
         self.box(p,40,316,1250,560,SURFACE,STROKE,22)
         tag='DX CHALLENGE' if d.get('dx') else 'LIVE VOTE' if vote else 'QUESTION'
@@ -313,7 +331,7 @@ class BroadcastCanvas(QWidget):
                     self.text(p,1233,y+8,f"{entry['km']:,.0f} km",20,MINT,True,align='right')
             else:
                 self.text(p,76,562,'Be the first station to check in',34,MINT,True)
-                self.wrapped(p,76,628,'Load the game code and transmit your DX check-in. Set your station locator in Settings first.',1120,112,size=25,min_size=17,max_lines=3,color=INK,bold=False)
+                self.wrapped(p,76,628,'Load the code and transmit your check-in to set the distance to beat.',1120,112,size=25,min_size=17,max_lines=3,color=INK,bold=False)
             self.fitted_text(p,76,826,f"{dx['checked_in']} CHECKED IN   ·   {dx['located']} SCORED   ·   SELF-REPORTED GRIDS",1170,size=18,min_size=13,color=MUTED)
         elif d.get('qrp'):
             qrp=d['qrp'];leaders=qrp.get('leaders',[])
@@ -386,14 +404,16 @@ class BroadcastCanvas(QWidget):
         self.text(p,1845,345,'TOP 5',14,MUTED,True,align='right')
         if scores:
             for i,row in enumerate(scores):
-                y=390+i*40;leader=i==0
+                if i==0 or row.get('points')!=scores[i-1].get('points'):
+                    rank=i+1
+                y=390+i*40;leader=rank==1
                 if leader:self.box(p,1336,y-1,520,38,'#283C3F',None,8)
-                self.text(p,1348,y+3,f'{i+1:02d}',16,GOLD if leader else MUTED,True)
+                self.text(p,1348,y+3,f'{rank:02d}',16,GOLD if leader else MUTED,True)
                 self.fitted_text(p,1400,y+2,self.player_label(row.get('callsign','?'),d.get('profiles',{})),310,size=21,min_size=14,color=INK)
                 self.text(p,1836,y+3,f"{row.get('points',0):,}",20,MINT,True,align='right')
-        else:self.wrapped(p,1340,416,'Your first correct answer puts you on the board.',505,88,size=22,min_size=15,max_lines=3,color=MUTED,bold=False)
+        else:self.wrapped(p,1340,416,'Round points appear here after the reveal.',505,88,size=22,min_size=15,max_lines=3,color=MUTED,bold=False)
         p.setPen(QPen(QColor(STROKE),1));p.drawLine(1338,598,1854,598)
-        heading='CHECKED IN' if d.get('dx') else 'VOTED' if vote else 'ANSWERED'
+        heading='CHECKED IN' if checkin else 'VOTED' if vote else 'ANSWERED'
         self.text(p,1340,610,heading+' THIS ROUND',19,MINT,True)
         self.text(p,1843,611,str(len(participants)),24,INK,True,align='right')
         if participants:

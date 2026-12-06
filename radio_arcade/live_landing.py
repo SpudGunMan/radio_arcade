@@ -46,10 +46,13 @@ body:before{content:"";position:fixed;inset:0;pointer-events:none;background-ima
 .lower{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:20px}.small-title{font-size:17px;font-weight:850;margin:0 0 15px}.detail{font-size:15px;color:#d3eaf6;margin:4px 0}.minor{color:var(--dim);font-size:12px}.answer{color:var(--gold);font-size:20px;font-weight:800;line-height:1.4;overflow-wrap:anywhere}.lastprompt{color:var(--dim);margin-top:10px;font-size:14px}.scoreline{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid #39546b63;font-variant-numeric:tabular-nums}.scoreline:first-child{color:var(--gold)}.statusline{color:var(--dim);font-size:13px;margin:0 0 12px}.bottom{font-size:12px;color:var(--dim);margin-top:25px;align-items:flex-start;line-height:1.7}.loading{color:var(--dim)}.hidden{display:none!important}#next{margin-top:13px}#statusline{font-weight:700}.footnote{margin:13px 0 0;color:var(--dim);font-size:13px;line-height:1.6}.idle-panel{padding:22px;border-radius:16px;background:linear-gradient(130deg,#123b46,#102638);border:1px solid #4d8b8788;margin-top:12px}.idle-symbol{display:inline-grid;place-items:center;width:45px;height:45px;border-radius:14px;background:#237064;color:#cbfff0;font-size:25px;margin-bottom:14px}.idle-panel h3{font-size:22px;margin:0 0 10px}.idle-panel p{color:#bad0de;font-size:15px;line-height:1.65;margin:0}.standby-note{color:var(--gold);margin:15px 0 0;line-height:1.5;font-size:15px;font-weight:700}.show-date{font-size:18px;color:var(--mint);font-weight:800;margin:8px 0 0;line-height:1.3}
 @media(max-width:790px){.hero,.lower{grid-template-columns:1fr}.wrap{padding:18px 13px 50px}.card{padding:19px;border-radius:17px}.brand h1{font-size:22px}.brand-icon{width:48px;height:48px}.livepill{font-size:11px}.choices{grid-template-columns:1fr}.choice{min-height:56px}.header{margin-bottom:17px}.bottom{display:block}}
 @media(prefers-reduced-motion:reduce){.watch{transition:none}}
-.badge-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-top:12px}.badge-item{display:flex;gap:10px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:10px}.badge-item>span{font-size:23px}.badge-guide{margin-top:15px;padding-top:12px;border-top:1px solid var(--line)}.badge-guide summary{cursor:pointer;color:var(--mint);font-weight:700}.records-summary{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0 20px}.record-counter{flex:1;min-width:110px;background:#0d2234;border:1px solid var(--line);border-radius:12px;padding:12px}.record-counter strong{display:block;font-size:25px;color:var(--mint);font-variant-numeric:tabular-nums}.records-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}.record-card{border:1px solid var(--line);background:#0d2234;border-radius:14px;padding:14px;min-width:0}.record-card h3{font-size:15px;margin:0 0 4px}.record-card .minor{min-height:30px}.record-card .scoreline{font-size:14px;gap:8px}.record-card .scoreline span{white-space:nowrap}.scope-switch{display:flex;gap:6px;flex-wrap:wrap}.scope-switch button{border:1px solid var(--line);background:#0d2234;color:var(--txt);padding:9px 13px;border-radius:8px;font-weight:700;cursor:pointer}.scope-switch button[aria-pressed=true]{background:var(--mint);color:#05201d;border-color:var(--mint)}.record-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}</style></head><body><main class="wrap">
+.badge-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-top:12px}.badge-item{display:flex;gap:10px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:10px}.badge-item>span{font-size:23px}.badge-guide{margin-top:15px;padding-top:12px;border-top:1px solid var(--line)}.badge-guide summary{cursor:pointer;color:var(--mint);font-weight:700}.records-summary{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0 20px}.record-counter{flex:1;min-width:110px;background:#0d2234;border:1px solid var(--line);border-radius:12px;padding:12px}.record-counter strong{display:block;font-size:25px;color:var(--mint);font-variant-numeric:tabular-nums}.records-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}.record-card{border:1px solid var(--line);background:#0d2234;border-radius:14px;padding:14px;min-width:0}.record-card h3{font-size:15px;margin:0 0 4px}.record-card .minor{min-height:30px}.record-card .scoreline{font-size:14px;gap:8px}.record-card .scoreline span{white-space:nowrap}.scope-switch{display:flex;gap:6px;flex-wrap:wrap}.scope-switch button{border:1px solid var(--line);background:#0d2234;color:var(--txt);padding:9px 13px;border-radius:8px;font-weight:700;cursor:pointer}.scope-switch button[aria-pressed=true]{background:var(--mint);color:#05201d;border-color:var(--mint)}.record-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}#copy-code{background:#163d43;color:var(--mint);border:1px solid #45766e;border-radius:8px;padding:9px 14px;font:inherit;font-weight:700;cursor:pointer}
+#copy-code:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+#clock.last-call{color:var(--pink)}
+</style></head><body><main class="wrap">
 <header class="header"><div class="brand"><div class="brand-icon">✣</div><div><h1>RADIO ARCADE <span style="color:var(--mint)">LIVE</span></h1><p>THE ON-AIR GAME SHOW</p></div></div><span class="livepill" id="status-pill">CONNECTING</span></header>
 <div class="hero"><section class="card" aria-labelledby="current-title"><div class="topline"><div><p class="overline">NOW PLAYING</p><div class="micro" id="game-title">Waiting for the show</div></div><span class="tag" id="phase">STANDBY</span></div><h2 class="prompt" id="current-title">Tuning into the game…</h2><div class="idle-panel hidden" id="idle-panel"><span class="idle-symbol">✦</span><h3>Between shows, still on the air.</h3><p>Welcome to the Radio Arcade! Check back for the next round of trivia, Globus Geography, DX Challenge and more. Your game controller is the Radio Arcade app or Ragtime plugin, with answers sent over amateur radio.</p><div class="standby-note" id="idle-history">The next tournament has not started yet.</div></div><div class="choices" id="choices"></div><div class="footerline">Play with the Radio Arcade desktop app or Ragtime plugin. This website does not transmit, vote, or submit answers.</div></section>
-<aside class="card"><p class="overline">ENTER YOUR GAME CODE</p><div class="codeblock"><div class="digit" id="short-code">— — — —</div><div class="codes" id="extended-code">Extended challenge code appears here when available</div></div><p class="micro" style="margin:21px 0 6px" id="deadline-label">ROUND CLOCK</p><div class="time" id="clock">--:--</div><div class="show-date hidden" id="next-show-date"></div><div style="margin-top:10px" class="minor" id="round-label">Actual RF submissions are handled by your client.</div><!--WATCH--><p class="footnote">Spectate here; use your radio to compete. No account or app installation is required to watch.</p></aside></div>
+<aside class="card"><p class="overline">ENTER YOUR GAME CODE</p><div class="codeblock"><div class="digit" id="short-code">— — — —</div><div class="codes" id="extended-code">Extended challenge code appears here when available</div><button id="copy-code" type="button" hidden>Copy game code</button> <span id="copy-status" role="status" class="minor"></span></div><p class="micro" style="margin:21px 0 6px" id="deadline-label">ROUND CLOCK</p><div class="time" id="clock">--:--</div><div class="show-date hidden" id="next-show-date"></div><div style="margin-top:10px" class="minor" id="round-label">Actual RF submissions are handled by your client.</div><!--WATCH--><p class="footnote">Spectate here; use your radio to compete. No account or app installation is required to watch.</p></aside></div>
 <section class="card" style="margin-top:20px" aria-labelledby="how-to-play"><h2 class="small-title" id="how-to-play">New here? Play along on the radio</h2>
 <p class="detail">Watch for free in your browser. To compete, use your amateur radio station and Data2G with either the Ragtime plugin or the standalone Radio Arcade app.</p>
 <ol style="line-height:1.65;padding-left:22px"><li><b>Get Radio Arcade.</b> <a style="color:var(--mint)" href="https://github.com/tcarwash/radio_arcade/releases">Download releases</a> or read the <a style="color:var(--mint)" href="https://github.com/tcarwash/radio_arcade#start-playing">installation guide</a>. In Ragtime, install and enable the plugin from Settings → Plugins. Standalone players connect to their Data2G modem.</li>
@@ -81,18 +84,29 @@ body:before{content:"";position:fixed;inset:0;pointer-events:none;background-ima
 const el=id=>document.getElementById(id);
 let deadline=null,phase='standby';
 function label(id,text){el(id).textContent=text==null?'':String(text);}
+let playableCode='';
+el('copy-code').addEventListener('click',async()=>{
+ const code=playableCode;
+ if(!code)return;
+ try{await navigator.clipboard.writeText(code);if(code===playableCode)label('copy-status','Copied');}
+ catch{if(code===playableCode)label('copy-status','Select and copy '+code);}
+});
 function clock(){
+ el('clock').classList.remove('last-call');
  if(!deadline){label('clock','—');return;}
  const left=Math.max(0,Math.ceil((Number(deadline)*1000-Date.now())/1000));
+ el('clock').classList.toggle('last-call',phase==='open'&&left>0&&left<=10);
  const h=Math.floor(left/3600),m=Math.floor(left%3600/60),s=left%60;
  label('clock',h?`${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`:`${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`);
 }
 let recordScope='all_time',latestRecords={};
 function renderScores(id,rows,empty){
  const root=el(id);root.replaceChildren();
+ let rank=0;
  (rows||[]).slice(0,15).forEach((r,i)=>{
+  if(!i||r.points!==rows[i-1].points)rank=i+1;
   const row=document.createElement('div');row.className='scoreline';
-  const name=document.createElement('strong');name.textContent=`${i+1}. ${r.team==="Cyan"?"🔵 ":r.team==="Amber"?"🟠 ":""}${r.callsign} ${(r.badges||[]).slice(-3).map(b=>b.emoji).join("")}`;
+  const name=document.createElement('strong');name.textContent=`${rank}. ${r.team==="Cyan"?"🔵 ":r.team==="Amber"?"🟠 ":""}${r.callsign} ${(r.badges||[]).slice(-3).map(b=>b.emoji).join("")}`;
   name.title=[r.team,...(r.badges||[]).map(b=>b.title)].filter(Boolean).join(' · ');
   const pts=document.createElement('span');pts.textContent=Number(r.points||0).toLocaleString()+' pts';row.append(name,pts);root.append(row);
  });
@@ -127,7 +141,10 @@ function renderRecords(){
 el('records-event').addEventListener('click',()=>{recordScope='event';renderRecords();});
 el('records-all').addEventListener('click',()=>{recordScope='all_time';renderRecords();});
 function render(data){
- const active=!!data.active;const revealed=data.state==='revealed';phase=active?'live':'standby';
+ const active=!!data.active;const revealed=data.state==='revealed';phase=active&&!revealed?'open':'standby';
+ const code=active&&!revealed?(data.extended_code||data.round_code||''):'';
+ if(code!==playableCode)label('copy-status','');
+ playableCode=code;el('copy-code').hidden=!code;
  label('status-pill',active?'LIVE NOW':'STANDBY');label('phase',active?(revealed?'REVEALED':data.activity==='vote'?'VOTING':'ANSWERS OPEN'):'OFF AIR');
  label('game-title',active?data.title:'RADIO ARCADE LIVE');
  label('current-title',active?(data.prompt||'Ready for your next challenge'):'The Arcade Never Closes.');
@@ -138,7 +155,7 @@ function render(data){
  el('clock').classList.toggle('hidden',!active&&!data.schedule);
  el('next-show-date').classList.toggle('hidden',active||!data.schedule);
  label('next-show-date',data.schedule?`${data.schedule.title} · ${new Date(Number(data.schedule.starts_at)*1000).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})}`:'');
- label('round-label',active?'Enter the code in Radio Arcade Live, then confirm your RF answer.':(data.schedule?'Tune in for the next Arcade Live show.':'Schedule to be announced. Watch Twitch for stream updates.'));
+ label('round-label',active?(revealed?'Round closed. Watch for the next code.':'Open Live Games, load the code and transmit your entry.'):(data.schedule?'Tune in for the next Arcade Live show.':'Schedule to be announced. Watch Twitch for stream updates.'));
  const choices=el('choices');choices.replaceChildren();
  if(active){(data.options||[]).forEach((opt,i)=>{const div=document.createElement('div');div.className='choice';if(revealed&&(data.winning_choices||[]).includes(i))div.classList.add('winner');const n=document.createElement('b');n.textContent='ABCD'[i]||'?';const txt=document.createElement('span');txt.textContent=String(opt);div.append(n,txt);choices.append(div);});}
  label('sdr',active?(data.receiver?.name||'Receiver not reported'):'No active receiver');
