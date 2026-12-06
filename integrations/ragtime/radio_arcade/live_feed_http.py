@@ -69,6 +69,15 @@ def public_state(snapshot,receiver=None,*,stream_url=None):
         return cue
     rx=receiver or {}
     r=data.get('round') or {}
+    # v0.3.x understands short game-vote codes and uses the feed's options,
+    # but rejects extended bitmaps containing newly introduced game types.
+    # Keep the offline descriptor on the broadcast; advertise the short code
+    # to feed followers on those ballots.
+    if cue.get('game')=='game_vote' and cue.get('extended_code'):
+        try:
+            descriptor=int(cue['extended_code'].replace('-','')[4:],16)
+            if descriptor & 0x3ff0:cue['extended_code']=None
+        except (ValueError,TypeError):pass
     # Never publish a participant's self-reported grid, precise coordinates,
     # or full list of check-ins. The public leaderboard is already on stream.
     dx=cue.get('dx')

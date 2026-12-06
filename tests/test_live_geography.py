@@ -61,7 +61,8 @@ def test_geo_host_round_secret_not_derived_from_code(monkeypatch,tmp_path):
     host.close()
 
 
-def test_party_votes_can_select_geography_then_change_band(tmp_path):
+def test_party_votes_can_select_geography_then_change_band(tmp_path,monkeypatch):
+    monkeypatch.setattr("radio_arcade.live_games.random.sample",lambda games,n:games[:n])
     clock=Clock();host=LiveGames(tmp_path/'party.db',clock)
     host.start(1,mode='party',bands=['20m','40m'],vote_minutes=1,reveal_seconds=1)
     host.reveal();clock.advance(1);assert host.tick()

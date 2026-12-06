@@ -212,3 +212,19 @@ def test_badge_legend_matches_earned_catalog():
     assert 'What do the badges mean?' in page
     for b in guide:
         assert b['title'] in page and b['requirement'] in page
+
+def test_new_game_ballot_public_feed_keeps_old_clients_compatible(tmp_path,monkeypatch):
+    from radio_arcade.live_feed_http import public_state
+    t=[1000.]
+    host=LiveGames(tmp_path/'compat.db',lambda:t[0])
+    host.start(1,mode='party',reveal_seconds=1)
+    monkeypatch.setattr('radio_arcade.live_games.random.sample',lambda games,n:games[-n:])
+    host.reveal();t[0]+=2;assert host.tick()
+    snap=host.snapshot()
+    assert snap['round']['extended_code']
+    assert reconstruct(snap['round']['extended_code'])['choices']==snap['round']['choices']
+    cue=public_state(snap)
+    assert cue['extended_code'] is None
+    assert cue['round_code']==snap['round']['code']
+    assert cue['options']==snap['round']['choices']
+    host.close()
