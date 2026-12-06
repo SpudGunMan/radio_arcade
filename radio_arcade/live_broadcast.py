@@ -25,6 +25,33 @@ BLUE="#55B9FF"; PINK="#FF81AD"; PURPLE="#BDA5FF"
 ACCENTS=[MINT, BLUE, GOLD, PINK]
 
 
+# Each shape defines its star positions and the connections that light up.
+SKY_SHAPES = (
+    ('Beacon', ((100,105),(260,49),(420,105)), ((0,1),(1,2),(2,0))),
+    ('Kite', ((255,38),(365,75),(255,102),(145,75),(410,132)),
+     ((0,1),(1,2),(2,3),(3,0),(2,4))),
+    ('Big Dipper', ((40,51),(113,43),(190,55),(267,76),(365,59),(443,108),(310,120)),
+     ((0,1),(1,2),(2,3),(3,4),(4,5),(5,6),(6,3))),
+    ('Lightning', ((125,41),(327,41),(235,79),(405,122)), ((0,1),(1,2),(2,3))),
+    ('Hourglass', ((92,44),(414,44),(252,83),(92,122),(414,122),(252,122)),
+     ((0,1),(0,2),(1,2),(2,3),(2,4),(3,5),(5,4))),
+)
+
+
+def sky_progress(total):
+    """Return chart index, lit stars, and completed charts at this total."""
+    sizes = [len(stars) for _, stars, _ in SKY_SHAPES]
+    cycles, offset = divmod(max(0, total-1), sum(sizes))
+    if total:
+        offset += 1
+    chart = cycles * len(sizes)
+    for size in sizes:
+        if offset <= size:
+            return chart, offset, chart + (offset == size)
+        offset -= size
+        chart += 1
+
+
 def presentation_model(data,receiver=None,now=None):
     """Pure presentation model. The receiver countdown is never guessed."""
     now=time.time() if now is None else now
@@ -445,6 +472,7 @@ class BroadcastCanvas(QWidget):
     def draw_sky(self,p,sky,now):
         """Each accepted entry lights one star in the event's shared sky."""
         total=sky.get('total',0)
+        current_chart, progress, completed = sky_progress(total)
         key=(sky.get('event'),total)
         previous=getattr(self,'sky_key',None)
         if previous!=key:
@@ -452,31 +480,25 @@ class BroadcastCanvas(QWidget):
             self.sky_arrival=now if same_event else now-4
             if not same_event:
                 self.sky_encore_until=0
-            elif total//5>previous[1]//5:
+            elif completed>sky_progress(previous[1])[2]:
                 self.sky_encore_until=now+4
-                self.sky_completed=total-total%5
-                end=len(sky['recent'])-total%5
-                self.sky_crew=sky['recent'][end-5:end]
+                self.sky_completed=total if current_chart < completed else total-progress
+                _, crew_size, _ = sky_progress(self.sky_completed)
+                end=len(sky['recent'])-(total-self.sky_completed)
+                self.sky_crew=sky['recent'][end-crew_size:end]
             self.sky_key=key
         encore=now<self.sky_encore_until
         shown=self.sky_completed if encore else total
-        chart=max(0,shown-1)//5
-        lit=shown-chart*5
-        patterns=(
-            ('Kite', (65,110,55,112,66)),
-            ('Crown', (62,115,62,115,62)),
-            ('Wing', (115,80,55,72,100)),
-            ('Lightning', (115,82,102,63,48)),
-        )
-        name,heights=patterns[chart%len(patterns)]
+        chart, lit, _ = sky_progress(shown)
+        name, stars, links = SKY_SHAPES[chart % len(SKY_SHAPES)]
         calls=self.sky_crew if encore else sky.get('recent',[])[-lit:] if lit else []
         color=(MINT,BLUE,PINK,GOLD)[chart%4]
         age=now-self.sky_arrival
-        complete=lit==5
+        complete=lit==len(stars)
         self.box(p,1312,316,568,239,'#101E38',GOLD if complete else color,20,2)
         if encore:
             elapsed=4-(self.sky_encore_until-now)
-            # A short marquee gives all five contributors the whole masthead.
+            # A short marquee gives the contributors the whole masthead.
             self.box(p,661,24,1218,78,'#20253E',GOLD,17)
             self.text(p,688,29,name.upper()+' COMPLETE',14,GOLD,True)
             self.fitted_text(p,688,53,'   ·   '.join(calls),1150,size=24,min_size=13,color=INK)
@@ -494,15 +516,12 @@ class BroadcastCanvas(QWidget):
             y=372+(j*j*17)%127
             p.setPen(QColor('#38506D'))
             p.drawPoint(x,y)
-        for i,height in enumerate(heights):
-            x=1374+111*i
-            y=332+height
-            if i:
-                p.setPen(QPen(QColor(color if i<lit else STROKE),3 if i<lit else 1))
-                p.drawLine(x-111,332+heights[i-1],x,y)
-        for i,height in enumerate(heights):
-            x=1374+111*i
-            y=332+height
+        positions = [(1341+x, 331+y) for x,y in stars]
+        for start,end in links:
+            connected = max(start,end)<lit
+            p.setPen(QPen(QColor(color if connected else STROKE),3 if connected else 1))
+            p.drawLine(*positions[start],*positions[end])
+        for i,(x,y) in enumerate(positions):
             filled=i<lit
             if filled:
                 glow=QRadialGradient(x,y,28)
@@ -520,9 +539,9 @@ class BroadcastCanvas(QWidget):
                 ring=10+age*24
                 p.drawEllipse(QRectF(x-ring,y-ring,2*ring,2*ring));p.restore()
         message=(f'{calls[-1]} completed the {name}!' if complete else
-                 f'{5-lit} to go  ·  Play or vote to light a star')
+                 f'{len(stars)-lit} to go  ·  Play or vote to light a star')
         self.fitted_text(p,1338,502,message,502,size=22,min_size=16,color=GOLD if complete else INK)
-        self.text(p,1338,536,f'{total:,} EVENT ENTRIES   /   {total//5:,} CONSTELLATIONS',11,MUTED,True)
+        self.text(p,1338,536,f'{total:,} EVENT ENTRIES   /   {completed:,} CONSTELLATIONS',11,MUTED,True)
 
     def draw_reveal(self,p,result,compact=False):
         """Celebrate points in the question area; keep the current code and clock visible."""
