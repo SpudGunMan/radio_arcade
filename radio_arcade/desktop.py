@@ -1726,10 +1726,20 @@ class ArcadeWindow(QMainWindow):
         if (self.engine and not self.settings.observer_mode and
                 self.settings.transport=="broadcast" and self.settings.tx_enabled):
             gossip=QPushButton("📡 Share one score postcard (RF)")
-            gossip.clicked.connect(lambda: (
-                self._run(self.engine.send_score_gossip,lambda sent: self.footer_label.setText(
-                    "One score postcard submitted to Data2G" if sent else "Nothing to share")),dialog.accept()))
+            feedback=info_label("Shares local/received game high scores, not Arcade Live event points.","muted")
+            def share():
+                gossip.setEnabled(False)
+                feedback.setText("Submitting score postcard…")
+                def done(sent):
+                    gossip.setEnabled(True)
+                    feedback.setText("One score postcard submitted to Data2G · RF reception unconfirmed." if sent else "Postcard was not submitted.")
+                def failed(error):
+                    gossip.setEnabled(True)
+                    feedback.setText(str(error))
+                self._run(lambda:self.engine.send_score_gossip(explain=True),done,failed)
+            gossip.clicked.connect(share)
             body.addWidget(gossip)
+            body.addWidget(feedback)
         if self.engine:
             cluster=QPushButton("🌍 Report known bests to DX Cluster (internet)")
             cluster.setEnabled(bool(self.settings.dx_cluster_url))

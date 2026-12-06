@@ -815,11 +815,11 @@ class ArcadeService:
             raise ValueError("Live game host does not transmit answers")
         self._transmit(encode(submission(self.callsign,code.strip().upper(),answer,grid)))
 
-    def _transmit(self, frame: bytes) -> None:
+    def _transmit(self, frame: bytes) -> bool:
         self._last_tx_activity = time.monotonic()
         if not self.tx_enabled:
             self._emit("transmission_blocked", reason="TX is disabled")
-            return
+            return False
         packet = None
         try:
             packet = decode(frame)
@@ -851,15 +851,17 @@ class ArcadeService:
                             time.monotonic() - self._last_id_at >= ID_INTERVAL_SECONDS):
                         if not self._send_station_id():
                             self._emit("transport_send_error", error="station identification is required before transmitting")
-                            return
+                            return False
                     compact_frame = self._compact_packet(packet) if self.compact_turns else None
                     frame = compact_frame or frame
                     self.transport.send(frame)
                     self._sent_since_id = True
             else:
                 self.transport.send(frame)
+            return True
         except (OSError, RuntimeError, ValueError) as exc:
             self._emit("transport_send_error", error=str(exc))
+            return False
         finally:
             self._emit("transmission_complete", **details)
 
@@ -1938,28 +1940,34 @@ class ArcadeService:
         check=getattr(self.transport,"arcade_queue_idle",None)
         return bool(check()) if callable(check) else True
 
-    def send_score_gossip(self, *, auto=False) -> bool:
+    def send_score_gossip(self, *, auto=False, explain=False) -> bool:
         """One bounded broadcast, never sent by receive-only observers."""
-        if self.observer_mode or not self.tx_enabled or not getattr(self.transport, "supports_broadcast", not hasattr(self.transport,"connect_peer")):
+        def blocked(reason):
+            if explain:raise ValueError(reason)
             return False
+
+        if self.observer_mode or not self.tx_enabled:
+            return blocked("Enable TX in a player client to share scores.")
+        if not getattr(self.transport,"supports_broadcast",not hasattr(self.transport,"connect_peer")):
+            return blocked("Score postcards require broadcast transport.")
         from .score_gossip import encode_gossip,MAX_GOSSIP_PAYLOAD
         with self._lock:
-            # A manual postcard can be sent outside a match or on *our* idle
-            # turn. Never seize somebody else's turn or an outstanding queue.
-            if any(row["status"] in ("lobby","joining","invited") for row in self._sessions.values()):
-                return False
-            if any(row["status"] == "active" for row in self._sessions.values()) and not self._gossip_turn():
-                return False
-            if not self._gossip_transport_idle():
-                return False
-            if auto and (time.monotonic()-max(self._last_rx_activity,self._last_tx_activity)
-                         < self.GOSSIP_TRAFFIC_QUIET_S):
-                return False
-            if self.store.has_arcade_outgoing():
-                return False
             origins=self.store.arcade_gossip_origins()
             if not origins:
-                return False
+                return blocked("No local or heard game scores to share. Arcade Live event points are separate from RF score postcards.")
+            # Do not interfere with a pending invitation, another player's
+            # turn, or queued reliable game traffic.
+            if any(row["status"] in ("lobby","joining","invited") for row in self._sessions.values()):
+                return blocked("A game lobby or invitation is pending. Finish or cancel it before sharing scores.")
+            if any(row["status"]=="active" for row in self._sessions.values()) and not self._gossip_turn():
+                return blocked("Wait for your own idle turn or finish the active games before sharing scores.")
+            if not self._gossip_transport_idle():
+                return blocked("The modem transmit queue is busy. Retry when it is idle.")
+            if auto and (time.monotonic()-max(self._last_rx_activity,self._last_tx_activity)
+                         < self.GOSSIP_TRAFFIC_QUIET_S):
+                return blocked("Recent radio activity; waiting for a quiet period.")
+            if self.store.has_arcade_outgoing():
+                return blocked("Game messages are waiting for delivery. Retry when they are cleared.")
             # Only *locally witnessed* solo bests may use the sender-owned v3
             # annex. Heard third-party scores travel in the normal section
             # with their original callsign, never under this station's name.
@@ -1982,13 +1990,14 @@ class ArcadeService:
             solo_entries=([own_solos[self._gossip_solo_offset%len(own_solos)]]
                           if own_solos and origin==self.callsign else [])
             if not entries and not solo_entries:
-                return False
+                return blocked("No eligible score records for this postcard.")
             payload=encode_gossip(origin,self.callsign,entries,version=score_version,
                                   solo_entries=solo_entries)
             if len(payload)>MAX_GOSSIP_PAYLOAD:
-                return False
+                return blocked("Score postcard exceeds the payload limit.")
             packet=Packet(255,Kind.SCORE_GOSSIP,0,0,0,self.callsign,"*",payload)
-            self._transmit(encode(packet))
+            if not self._transmit(encode(packet)):
+                return blocked("Data2G did not accept the score postcard. Check TX and modem connection; retry when ready.")
             if all_scores:
                 self._gossip_main_offsets[origin]=(offset+len(entries))%len(all_scores)
             if solo_entries:

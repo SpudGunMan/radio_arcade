@@ -151,6 +151,28 @@ class GossipRotationTests(unittest.TestCase):
         self.assertEqual(self.postcard()[1][1],[(19,210)])
         self.assertEqual(self.postcard()[1][3],[(19,700)])
 
+    def test_manual_postcard_reports_empty_and_failed_transport_without_advancing(self):
+        sender=self.nodes['AG7SU']
+        with self.assertRaisesRegex(ValueError,"No local or heard game scores"):
+            sender.send_score_gossip(explain=True)
+        save_solo(sender.store,'AG7SU',19,700)
+        before=sender.store.load_arcade_gossip_rotation()
+        with patch.object(sender.transport,"send",side_effect=OSError("modem offline")):
+            self.assertFalse(sender.send_score_gossip())
+            with self.assertRaisesRegex(ValueError,"Data2G did not accept"):
+                sender.send_score_gossip(explain=True)
+        self.assertEqual(sender.store.load_arcade_gossip_rotation(),before)
+        self.assertEqual(self.postcard()[1][3],[(19,700)])
+
+    def test_manual_postcard_reports_pending_lobby(self):
+        sender=self.nodes['AG7SU']
+        save_solo(sender.store,'AG7SU',19,700)
+        sender.create_game("tic-tac-toe")
+        before=len(self.air.sent)
+        with self.assertRaisesRegex(ValueError,"lobby or invitation"):
+            sender.send_score_gossip(explain=True)
+        self.assertEqual(len(self.air.sent),before)
+
     def test_legacy_scores_rotate_as_legacy_without_version_laundering(self):
         sender=self.nodes['AG7SU']
         original=[(1,30000),(3,25000),(5,20000),(17,15000),(18,5000)]
