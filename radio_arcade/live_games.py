@@ -1,6 +1,7 @@
 """Persistent one-way live game host; no network or RF operations here."""
 from __future__ import annotations
 import json
+import math
 import random
 import re
 import secrets
@@ -56,6 +57,7 @@ GAMES = {
     "geography": ("Globus Geography", None, trivia_winners),
     "dx_checkin": ("DX Challenge · Longest Check-In", None, lambda _c,_n: []),
     "barricade": ("Barricade · Cyan vs Amber", lambda _seen:(-1,"Choose one move for your team.",list(ACTIONS),-1), lambda _c,_n: []),
+    "qrp": ("QRP Challenge · Whisper Wins", lambda _seen:(-1,"Lowest successfully decoded SNR wins.",["Check in"],-1), lambda _c,_n: []),
 }
 MODES = ("fixed", "party", "manual")
 
@@ -90,6 +92,9 @@ class LiveGames:
                     PRIMARY KEY(code,callsign,receiver,band));
             """)
             self.db.executescript("""
+                CREATE TABLE IF NOT EXISTS live_qrp_best(
+                    code INTEGER, callsign TEXT, snr REAL NOT NULL, receiver TEXT, band TEXT,
+                    PRIMARY KEY(code,callsign));
                 CREATE TABLE IF NOT EXISTS live_answer_grids(
                     code INTEGER, callsign TEXT, grid TEXT NOT NULL,
                     PRIMARY KEY(code,callsign));
@@ -263,7 +268,7 @@ class LiveGames:
         return barricade(self.db.execute('SELECT callsign,answer FROM live_entries WHERE code=?',(code,)))
 
     def _entry_wins(self,r,call,answer):
-        return (team_for(call) if r['game_key']=='barricade' else answer) in self._winners(r)
+        return (team_for(call) if r['game_key']=='barricade' else call if r['game_key']=='qrp' else answer) in self._winners(r)
 
     def _winners(self, r):
         if r["winners"] is not None:
@@ -282,6 +287,9 @@ class LiveGames:
                 winners=[row['callsign'] for row in leaders[:1]]
             elif key=='barricade':
                 winners=self._battle(r['code'])['winners']
+            elif key=='qrp':
+                leaders=self._qrp_leaders(r['code'])
+                winners=[x['callsign'] for x in leaders if x['snr']==leaders[0]['snr']]
             elif key in GAMES:
                 winners = GAMES[key][2](r["correct"],counts)
             else:
@@ -290,7 +298,7 @@ class LiveGames:
                 # A tie retains the current choice if possible; otherwise
                 # the displayed ballot order is a deterministic tie break.
                 tied = [i for i,n in enumerate(counts) if n == max(counts)]
-                winner = next((i for i in tied if options[i] == previous), tied[0])
+                winner = random.choice(tied) if key=="game_vote" and not sum(counts) else next((i for i in tied if options[i] == previous), tied[0])
                 winners = [winner]
                 column = "game_key" if key == "game_vote" else "band"
                 self.db.execute(f"UPDATE live_events SET {column}=? WHERE id=?", (options[winner],e["id"]))
@@ -340,11 +348,10 @@ class LiveGames:
             key = r["game_key"]
             bands = json.loads(e["bands"])
             if e["mode"] == "party" and key in GAMES:
-                # Four-choice ballots; alternate the final slot with Barricade.
                 games=list(GAMES)
-                n=self.db.execute("SELECT COUNT(*) FROM live_rounds WHERE event=? AND game_key='game_vote'",(e['id'],)).fetchone()[0]
-                options=games[:3]+[games[3+n%2]]
-                self._new_round(e,"game_vote",options)
+                # Canonical catalog order preserves the existing bitmap descriptor.
+                selected=set(random.sample(games,min(4,len(games))))
+                self._new_round(e,"game_vote",[key for key in games if key in selected])
             elif e["mode"] == "party" and key == "game_vote" and len(bands)>1:
                 self._new_round(e,"band_vote",bands)
             else:
@@ -352,7 +359,7 @@ class LiveGames:
             return True
 
     def receive(self,p, *, receiver=None, band=None, receiver_lat=None, receiver_lon=None,
-                diagnostic=None):
+                diagnostic=None, snr=None):
         def report(stage, reason):
             if diagnostic is not None:
                 diagnostic(stage, reason)
@@ -410,6 +417,18 @@ class LiveGames:
             if grid:
                 self.db.execute("INSERT OR IGNORE INTO live_answer_grids VALUES(?,?,?)",
                                 (p.session,p.source,grid))
+            qrp_added=False
+            if r['game_key']=='qrp':
+                try:
+                    value=float(snr) if not isinstance(snr,bool) else float('nan')
+                    if math.isfinite(value):
+                        qrp_added=bool(self.db.execute(
+                            """INSERT INTO live_qrp_best VALUES(?,?,?,?,?)
+                               ON CONFLICT(code,callsign) DO UPDATE SET
+                               snr=excluded.snr,receiver=excluded.receiver,band=excluded.band
+                               WHERE excluded.snr < live_qrp_best.snr""",
+                            (p.session,p.source,value,str(receiver or '')[:100],str(band or '')[:30])).rowcount)
+                except (ValueError,TypeError,OverflowError):pass
             position=valid_position(receiver_lat,receiver_lon)
             distance_added=False
             if grid and position is not None and receiver:
@@ -422,14 +441,14 @@ class LiveGames:
             band=str(band or "").strip()[:30]
             if not receiver:
                 report('accepted' if inserted else 'duplicate', 'answer_recorded' if inserted else 'answer_already_recorded')
-                return inserted
+                return inserted or qrp_added
             before=self.db.execute("""SELECT DISTINCT x.receiver,x.band FROM live_receptions x
                 JOIN live_rounds r ON x.code=r.code WHERE r.event=? AND x.callsign=?""", (e["id"],p.source)).fetchall()
             round_receivers={x[0] for x in self.db.execute("SELECT DISTINCT receiver FROM live_receptions WHERE code=? AND callsign=?", (p.session,p.source))}
             added=self.db.execute("INSERT OR IGNORE INTO live_receptions VALUES(?,?,?,?,?)", (p.session,p.source,receiver,band,now)).rowcount
             if not added:
                 report('accepted' if inserted else 'duplicate', 'answer_recorded' if inserted else 'reception_already_recorded')
-                return inserted or distance_added
+                return inserted or distance_added or qrp_added
             if receiver not in {x[0] for x in before}:
                 self._achievement(e,r,p.source,"New SDR",receiver,now)
             if band and band not in {x[1] for x in before}:
@@ -502,6 +521,10 @@ class LiveGames:
     def _achievement(self,e,r,call,title,detail,now):
         self.db.execute("INSERT INTO live_achievements(event,code,callsign,title,detail,created) VALUES(?,?,?,?,?,?)",
                         (e["id"],r["code"],call,title,detail,now))
+
+    def _qrp_leaders(self,code):
+        return [dict(x) for x in self.db.execute(
+            "SELECT callsign,snr,receiver,band FROM live_qrp_best WHERE code=? ORDER BY snr,callsign",(code,))]
 
     def _best_answer_km(self,code,call):
         return self.db.execute("SELECT MAX(km) FROM live_answer_distances WHERE code=? AND callsign=?",
@@ -592,6 +615,9 @@ class LiveGames:
             leaders=self._dx_leaders(r['code'])
             answer=(f"{leaders[0]['callsign']} · {leaders[0]['km']:,.0f} km via {leaders[0]['receiver']}"
                     if leaders else 'No scored check-ins this round')
+        elif key=='qrp':
+            leaders=self._qrp_leaders(r['code'])
+            answer=(', '.join(winners)+f" · {leaders[0]['snr']:+.1f} dB" if winners else 'No measured SNR this round')
         elif key=='barricade':
             answer=(winners[0]+' wins the battle!' if winners else 'Draw · both teams must participate')
         elif key=='geography' and winners:
@@ -654,8 +680,10 @@ class LiveGames:
                 else:
                     entries = [dict(callsign=x["callsign"],**({"correct":self._entry_wins(r,x["callsign"],x["answer"])} if revealed and not voting else {}))
                                for x in self.db.execute("SELECT * FROM live_entries WHERE code=? ORDER BY received,callsign",(r["code"],))]
+                qrp={x['callsign']:x for x in self._qrp_leaders(r['code'])} if key=='qrp' else {}
                 for entry in entries:
                     call=entry['callsign']
+                    if call in qrp:entry['snr']=qrp[call]['snr']
                     if key=='dx_checkin':
                         km=next((x['km'] for x in self._dx_leaders(r['code']) if x['callsign']==call),None)
                     else:km=self._best_answer_km(r['code'],call)
@@ -679,6 +707,7 @@ class LiveGames:
                     extended_code=format_extended(f'{r["code"]:04X}',r['descriptor']),question=('Share your 4-character grid. Furthest reception wins.' if key=='dx_checkin' else r["prompt"] or QUESTIONS[r["question"]][0]),
                     choices=json.loads(r["choices"]),deadline=r["deadline"],revealed=revealed,entries=entries,
                     game_key=key,title=GAMES[key][0] if key in GAMES else "Intermission",voting=voting,
+                    **({'qrp':{'leaders':list(qrp.values()),'checked_in':len(entries),'measured':len(qrp)}} if key=='qrp' else {}),
                     **({'battle':self._battle(r['code']) if revealed else {'participants':{t:sum(team_for(x['callsign'])==t for x in entries) for t in TEAMS}}} if key=='barricade' else {}),
                     **({'dx':dict(leaders=self._dx_leaders(r['code']),
                                   checked_in=len(entries),
@@ -687,7 +716,7 @@ class LiveGames:
                     **({"geo":dict(mode=mode_for_code(f'{r["code"]:04X}'),
                                    markers=map_points(f'{r["code"]:04X}'),
                                    **({"answer":winners[0],"country":markers_for_code(f'{r["code"]:04X}')[winners[0]].answer} if revealed and len(winners)==1 else {}))} if key == 'geography' else {}),
-                    **({"winners":winners,"correct":winners[0] if len(winners)==1 and key not in ('dx_checkin','barricade') else -1,"counts":self._counts(r)} if revealed else {}))
+                    **({"winners":winners,"correct":winners[0] if len(winners)==1 and key not in ('dx_checkin','barricade','qrp') else -1,"counts":self._counts(r)} if revealed else {}))
             return result
 
     def close(self):

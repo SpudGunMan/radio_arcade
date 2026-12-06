@@ -29,7 +29,7 @@ def make_descriptor(game, short_code, *, question_index=-1, choices=(), correct=
         return VERSION  # Built-in fixed prompt and choices, bank version 1.
     if game == 'geography':
         return VERSION | correct if 0<=correct<4 else None
-    if game in ('dx_checkin','barricade'):
+    if game in ('dx_checkin','barricade','qrp'):
         return VERSION
     if game == 'game_vote':
         keys=list(GAMES)
@@ -76,6 +76,9 @@ def reconstruct(code):
         if payload>3:raise ValueError('Unknown Geography variant')
         return dict(game=game,prompt=clue_for(short,payload),choices=[f'Map location {c}' for c in 'ABCD'],
                     geo=dict(markers=map_points(short)))
+    if game=='qrp':
+        if payload:raise ValueError('Unknown QRP variant')
+        return dict(game=game,prompt='Lowest successfully decoded SNR wins.',choices=['Check in'])
     if game=='barricade':
         if payload:raise ValueError('Unknown Barricade variant')
         from .live_progression import ACTIONS

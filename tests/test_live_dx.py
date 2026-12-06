@@ -127,7 +127,8 @@ def test_receiver_coordinates_only_from_valid_local_status(tmp_path):
     assert receiver_context(path,now)=={}
 
 
-def test_party_votes_select_dx_then_still_next_band(tmp_path):
+def test_party_votes_select_dx_then_still_next_band(tmp_path,monkeypatch):
+    monkeypatch.setattr("radio_arcade.live_games.random.sample",lambda games,n:games[:n])
     clock=Clock();host=LiveGames(tmp_path/'party.db',clock)
     host.start(1,mode='party',vote_minutes=1,reveal_seconds=1,bands=['20m','40m'])
     host.reveal();clock.advance(1);host.tick()

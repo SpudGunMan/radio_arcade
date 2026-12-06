@@ -97,7 +97,7 @@ services:
       - "${RAGTIME_TEST_BIND:-10.168.1.109}:${ARCADE_LIVE_FEED_PREVIEW_PORT:-6097}:8767"
     environment:
       APP_DIR: /workspace
-      APP_COMMAND: /opt/app-venv/bin/python -m radio_arcade.live_broadcast --demo --demo-game geography
+      APP_COMMAND: /opt/app-venv/bin/python -m radio_arcade.live_broadcast --demo --demo-game ${ARCADE_LIVE_PREVIEW_GAME:-geography}
       RADIO_ARCADE_LIVE_FEED_ENABLED: "1"
       RADIO_ARCADE_LIVE_FEED_BIND: "0.0.0.0"
       RADIO_ARCADE_LIVE_FEED_PORT: "8767"
@@ -123,7 +123,7 @@ services:
       - "${RAGTIME_TEST_BIND:-10.168.1.109}:${ARCADE_DX_FEED_PREVIEW_PORT:-6096}:8767"
     environment:
       APP_DIR: /workspace
-      APP_COMMAND: /opt/app-venv/bin/python -m radio_arcade.live_broadcast --demo --demo-game dx_checkin
+      APP_COMMAND: /opt/app-venv/bin/python -m radio_arcade.live_broadcast --demo --demo-game ${ARCADE_DX_PREVIEW_GAME:-dx_checkin}
       RADIO_ARCADE_LIVE_FEED_ENABLED: "1"
       RADIO_ARCADE_LIVE_FEED_BIND: "0.0.0.0"
       RADIO_ARCADE_LIVE_FEED_PORT: "8767"

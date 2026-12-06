@@ -50,3 +50,59 @@ def test_barricade_end_to_end(tmp_path):
     assert d['profiles']['AG7SU']['team_wins']==1
     assert 'winning_choices' not in public_cue(d)
     host.close()
+
+def test_qrp_lowest_snr_retry_and_unknown(tmp_path):
+    import math
+    from radio_arcade.wire import encode
+    from radio_arcade.service import ArcadeService
+    host=LiveGames(tmp_path/'qrp.db')
+    host.start(60,game='qrp')
+    r=host.snapshot()['round'];code=r['code']
+    assert code.startswith('8') and reconstruct(r['extended_code'])['choices']==['Check in']
+    p=submission('AG7SU',code,'A')
+    assert host.receive(p,receiver='sdr1',band='40m',snr=-2.5)
+    assert host.receive(p,receiver='sdr1',band='40m',snr=-12.25)
+    assert not host.receive(p,receiver='sdr1',band='40m',snr=-5)
+    assert not host.receive(p,receiver='sdr1',band='40m',snr=-12.25)
+    assert host.receive(submission('N6XYZ',code,'A'),snr=None)
+    assert not host.receive(submission('N6XYZ',code,'B'),snr=-99)
+    assert not host.receive(submission('N6XYZ',code,'A'),snr=float('nan'))
+    assert not host.receive(submission('N6XYZ',code,'A'),snr=True)
+    svc=object.__new__(ArcadeService)
+    svc.callsign='HOST';svc.live_games=host;svc._emit=lambda *a,**kw:None
+    svc.receive_frame(encode(submission('K1ABC',code,'A')),ref={'snr':-9.5})
+    r=host.snapshot()['round']
+    assert r['qrp']['checked_in']==3 and r['qrp']['measured']==2
+    assert [x['snr'] for x in r['qrp']['leaders']]==[-12.25,-9.5]
+    assert host.reveal()
+    assert host.snapshot()['game']==[{'callsign':'AG7SU','points':100}]
+    assert 'winning_choices' not in public_cue(host.snapshot())
+    assert not host.receive(p,snr=-20)
+    host.close()
+
+def test_four_random_games_and_no_vote_fallback(tmp_path,monkeypatch):
+    from radio_arcade.live_games import GAMES
+    from radio_arcade.live_extended import reconstruct
+    from radio_arcade import live_games
+    t=[1000]
+    host=LiveGames(tmp_path/'vote.db',lambda:t[0])
+    host.start(1,mode='party',reveal_seconds=1)
+    selected=['minority','dx_checkin','barricade','qrp']
+    def sample(population,n):
+        assert population==list(GAMES) and n==4
+        return selected[::-1]
+    monkeypatch.setattr(live_games.random,'sample',sample)
+    host.reveal();t[0]+=2;assert host.tick()
+    r=host.snapshot()['round']
+    assert r['choices']==[GAMES[key][0] for key in selected]
+    assert reconstruct(r['extended_code'])['choices']==r['choices']
+    seen=[]
+    def choice(items):
+        seen.append(list(items));return items[-1]
+    monkeypatch.setattr(live_games.random,'choice',choice)
+    host.reveal()
+    assert seen==[[0,1,2,3]]
+    assert host.snapshot()['round']['winners']==[3]
+    t[0]+=2;assert host.tick()
+    assert host.snapshot()['round']['game_key']=='qrp'
+    host.close()

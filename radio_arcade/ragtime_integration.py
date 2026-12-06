@@ -617,6 +617,8 @@ class RagtimeTransport:
                    if window and window.can_raise and packet.kind == Kind.ROLL_CALL
                    and (frame == message.data or compact_received)
                    and message.path == "broadcast" else None)
+            if isinstance(packet,Packet) and packet.kind==Kind.LIVE_SUBMISSION:
+                ref={"snr":getattr(message,"snr",None)}
             if self._cq_retry_timer is not None and self._pending_cq is not None:
                 self._cq_retry_timer.cancel()
                 self._cq_retry_timer = None

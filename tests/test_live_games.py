@@ -11,7 +11,8 @@ class Clock:
 def answer(host, call, choice):
     return host.receive(decode(encode(submission(call, host.snapshot()["round"]["code"], choice))))
 
-def test_party_game_and_band_votes_persist_and_do_not_score(tmp_path):
+def test_party_game_and_band_votes_persist_and_do_not_score(tmp_path,monkeypatch):
+    monkeypatch.setattr("radio_arcade.live_games.random.sample",lambda games,n:games[:n])
     clock = Clock()
     path = tmp_path / "live.db"
     host = LiveGames(path, clock)

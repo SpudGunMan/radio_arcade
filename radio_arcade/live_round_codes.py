@@ -16,6 +16,7 @@ GAME_CODES = {
     'geography': (5, 'Globus Geography'),
     'dx_checkin': (6, 'DX Challenge · Longest Check-In'),
     'barricade': (7, 'Barricade · Cyan vs Amber'),
+    'qrp': (8, 'QRP Challenge · Whisper Wins'),
 }
 BY_TYPE = {item[0]: (key,item[1]) for key,item in GAME_CODES.items()}
 NONCE_SIZE = 1 << 12

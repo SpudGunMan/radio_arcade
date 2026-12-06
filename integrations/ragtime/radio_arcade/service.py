@@ -1784,7 +1784,7 @@ class ArcadeService:
                                   band=provenance.get('band') or 'unknown')
                 if self.live_games.receive(packet,receiver=provenance.get('id'),
                         band=provenance.get('band'),receiver_lat=provenance.get('lat'),
-                        receiver_lon=provenance.get('lon'),diagnostic=report):
+                        receiver_lon=provenance.get('lon'),diagnostic=report,snr=(ref or {}).get('snr')):
                     self._emit('live_games_updated')
                 return  # Never enter the normal game ACK / invite path.
             if self._score_witness is not None:

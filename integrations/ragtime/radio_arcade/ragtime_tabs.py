@@ -847,6 +847,7 @@ class NativeArcadeTabs:
         p=self._live_player
         cue=self._live_matching_cue()
         values=cue.get('options',[]) if cue else (p['challenge'] or {}).get('choices',[])
+        if p['game']=='qrp' and not values:values=['Check in']
         return [(letter,str(values[i]) if i<len(values) else 'Select '+letter)
                 for i,letter in enumerate('ABCD'[:len(values)] if values else 'ABCD')]
 

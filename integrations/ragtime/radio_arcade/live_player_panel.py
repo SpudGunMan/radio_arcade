@@ -97,7 +97,7 @@ class LivePlayerPanel(QFrame):
     def _show_inputs(self,dx):
         self.grid_line.setVisible(dx)
         self.share_distance.setVisible(bool(self.code and not dx and self.distance_capable and self.game not in ("game_vote","band_vote")))
-        for button in self.buttons:button.setVisible(bool(self.code) and not dx)
+        for i,button in enumerate(self.buttons):button.setVisible(bool(self.code) and not dx and (self.game!='qrp' or i==0))
         if self.map:self.map.setVisible(not dx and self.game=='geography')
         self._ready()
 
@@ -118,6 +118,9 @@ class LivePlayerPanel(QFrame):
         self.code=code;self.challenge=challenge;self.game=hint['game_key'];self.choice=None
         self.input.setText(code)
         self.heading.setText(hint['title']+'  ·  '+short)
+        if self.game=='qrp':
+            challenge=challenge or {'prompt':'Lowest successfully decoded SNR wins.','choices':['Check in']}
+            self.challenge=challenge
         if self.game=='barricade':
             from .live_progression import team_for,ACTIONS
             team=team_for(getattr(self.engine,'callsign',''))

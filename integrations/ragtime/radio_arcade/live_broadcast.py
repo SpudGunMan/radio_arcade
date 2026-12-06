@@ -38,7 +38,7 @@ def presentation_model(data,receiver=None,now=None):
     leaders=(ballot or {}).get('leaders',[])
     if r.get('revealed'):leaders=r.get('winners',[])
     return dict(phase=data.get('phase') or 'ready', label=label, timer=remaining,
-        code=r.get('code'), extended_code=r.get('extended_code'), geo=r.get('geo'), dx=r.get('dx'), battle=r.get('battle'), title=r.get('title') or 'The party is getting started',
+        code=r.get('code'), extended_code=r.get('extended_code'), geo=r.get('geo'), dx=r.get('dx'), battle=r.get('battle'), qrp=r.get('qrp'), title=r.get('title') or 'The party is getting started',
         prompt=r.get('question') or 'Waiting for the next game', choices=r.get('choices',[]),
         voting=voting, revealed=r.get('revealed',False), counts=counts,
         leaders=leaders, total=sum(counts),
@@ -315,6 +315,17 @@ class BroadcastCanvas(QWidget):
                 self.text(p,76,562,'Be the first station to check in',34,MINT,True)
                 self.wrapped(p,76,628,'Load the game code, enter your approximate four-character Maidenhead grid, then transmit your DX check-in.',1120,112,size=25,min_size=17,max_lines=3,color=INK,bold=False)
             self.fitted_text(p,76,826,f"{dx['checked_in']} CHECKED IN   ·   {dx['located']} SCORED   ·   SELF-REPORTED GRIDS",1170,size=18,min_size=13,color=MUTED)
+        elif d.get('qrp'):
+            qrp=d['qrp'];leaders=qrp.get('leaders',[])
+            self.text(p,76,524,'WEAKEST DECODED SIGNAL WINS',22,MINT,True)
+            if leaders:
+                for i,row in enumerate(leaders[:5]):
+                    y=568+i*49
+                    self.box(p,76,y,1176,44,'#173B3C' if i==0 else PANEL,None,9)
+                    self.fitted_text(p,93,y+7,f"{i+1}. {row['callsign']}",680,size=23,min_size=15,color=INK)
+                    self.text(p,1229,y+7,f"{row['snr']:+.1f} dB",25,GOLD if i==0 else MINT,True,align='right')
+            else:self.text(p,76,600,'Waiting for a measured reception',30,MUTED,True)
+            self.text(p,76,828,f"{qrp['checked_in']} HEARD · {qrp['measured']} MEASURED",17,MUTED,True)
         elif d.get('battle'):
             battle=d['battle']
             for i,(team,color) in enumerate((('Cyan','#53CDE5'),('Amber','#E7B85F'))):
@@ -511,10 +522,10 @@ class DemoSource:
                         packet=checkin_packet(source,r['code'],grid)
                     else:
                         answer='ABCD'[(i+int(r['code'][-1],16))%len(r['choices'])]
-                        packet=submission(source,r['code'],answer)
+                        packet=submission(source,r['code'],answer,grid=['CN85','EM10','FN31','IO91','DO30','PM95'][i] if not r.get('voting') else None)
                     loc=self.positions[i%3]
                     self.live.receive(packet,receiver=f'kiwi-{i%3}',band=['40m','20m','2m'][i%3],
-                                      receiver_lat=loc[0],receiver_lon=loc[1])
+                                      receiver_lat=loc[0],receiver_lon=loc[1],snr=[-3.2,4.1,-9.8,-12.4,0.5,-6.7][i])
                     self.sent.add(key)
         return self.live.snapshot()
     def receiver(self):
@@ -550,7 +561,7 @@ def main(argv=None):
     p.add_argument('--db',type=Path,help='Local Arcade Live SQLite database, no radio required')
     p.add_argument('--status-file',default='/run/radio/tuning-status.json')
     p.add_argument('--demo',action='store_true',help='Synthetic players and receivers; never sends RF')
-    p.add_argument('--demo-game',choices=('trivia','minority','geography','dx_checkin'),default='trivia',
+    p.add_argument('--demo-game',choices=('trivia','minority','geography','dx_checkin','barricade','qrp'),default='trivia',
                    help='First simulated minigame (requires --demo)')
     p.add_argument('--windowed',action='store_true')
     p.add_argument('--sounds',action='store_true',help='Play broadcast-only effects through broadcast_fx')
