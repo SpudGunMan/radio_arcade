@@ -396,6 +396,9 @@ class BroadcastCanvas(QWidget):
                 self.text(p,x+62,y+4,action.upper(),18,INK,True)
                 self.fitted_text(p,x+62,y+30,help_text,495,size=16,min_size=13,color=MUTED)
             status=('No winner · draw or missing team' if not battle.get('winners') else battle['winners'][0]+' wins · highest integrity') if revealed else 'PROJECTED INTEGRITY  ·  ONE MOVE PER STATION  ·  FINAL AT THE BUZZER'
+            waiting=[side for side,counts in battle['teams'].items() if not sum(counts)]
+            if not revealed and len(waiting)==1:
+                status=f'WAITING FOR {waiting[0].upper()}  ·  CO-OP TRAINING FORT IF NO OPPONENT JOINS'
             self.fitted_text(p,76,832,status,1170,size=16,min_size=12,color=MUTED)
         elif d.get('geo'):
             geo=d['geo'];paint_geo_map(p,QRectF(76,522,1178,305),geo['markers'],reveal=geo.get('answer') if d['revealed'] else None)
@@ -626,6 +629,14 @@ class BroadcastCanvas(QWidget):
                      max_lines=2,color=GOLD,bold=True)
         all_awards=result.get('awards',[])
         winners=sum(x['points']>0 for x in all_awards)
+        if result.get('answer','').endswith(' · Co-op'):
+            self.text(p,76,513,'CO-OP RESULT  /  TRAINING FORT',19,MINT,True)
+            for i,row in enumerate(awards):
+                x=76+(i%2)*590;y=558+(i//2)*74
+                self.box(p,x,y,570,62,'#184A43',MINT,10)
+                self.fitted_text(p,x+15,y+13,row['callsign'],340,size=23,min_size=14,color=INK)
+                self.text(p,x+550,y+13,'CREW',18,MINT,True,align='right')
+            return
         self.text(p,76,513,f'{winners} SCORING OPERATORS  /  {sum(x["points"] for x in all_awards):,} POINTS AWARDED',19,MINT,True)
         if not awards:
             self.text(p,76,606,'No submissions scored this round',28,MUTED,True)

@@ -47,14 +47,29 @@ def team_for(callsign):
     digits=re.findall(r'\d',base)
     return TEAMS[int(digits[-1])%2] if digits else None
 
-def barricade(actions):
+def barricade(actions, *, practice=False):
     """One action per station, normalized by team size. Both sides must play."""
     counts={t:[0]*4 for t in TEAMS}
     for call,action in actions:
         t=team_for(call)
         if t and 0<=action<4:counts[t][action]+=1
-    if not all(sum(v) for v in counts.values()):
+    present = [side for side in TEAMS if sum(counts[side])]
+    if practice and len(present) == 1:
+        crew = present[0]
+        opponent = next(side for side in TEAMS if side != crew)
+        defense = dict(counts, **{opponent: [1, 0, 0, 0]})
+        health = _barricade_health(defense)
+        return dict(winners=[], teams=counts, health=health, practice=dict(
+            crew=crew, opponent=opponent, breached=health[crew] > health[opponent]))
+    if len(present) < 2:
         return dict(winners=[],teams=counts,health={t:100 for t in TEAMS})
+    health = _barricade_health(counts)
+    best = max(health.values())
+    winners = [side for side in TEAMS if health[side] == best]
+    return dict(winners=winners if len(winners)==1 else [],teams=counts,health=health)
+
+
+def _barricade_health(counts):
     def ratios(t):
         return [n/sum(counts[t]) for n in counts[t]]
     health={}
@@ -62,9 +77,7 @@ def barricade(actions):
         build,attack,repair,scout=ratios(team)
         _,incoming,_,enemy_scout=ratios(other)
         health[team]=round(max(0,min(140,100+30*build+20*repair-65*incoming*(1+.8*enemy_scout))),3)
-    best=max(health.values())
-    winners=[t for t in TEAMS if health[t]==best]
-    return dict(winners=winners if len(winners)==1 else [],teams=counts,health=health)
+    return health
 
 def earned_badges(stats):
     return [dict(id=k,emoji=emoji,title=title) for k,emoji,title,n,field in BADGES

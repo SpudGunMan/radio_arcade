@@ -326,8 +326,8 @@ class LiveGames:
         self.db.execute("UPDATE live_events SET game_key=? WHERE id=?",(game,e['id']))
         return game
 
-    def _battle(self,code):
-        return barricade(self.db.execute('SELECT callsign,answer FROM live_entries WHERE code=?',(code,)))
+    def _battle(self,code,*,practice=False):
+        return barricade(self.db.execute('SELECT callsign,answer FROM live_entries WHERE code=?',(code,)), practice=practice)
 
     def _entry_wins(self,r,call,answer):
         return (team_for(call) if r['game_key']=='barricade' else call if r['game_key']=='qrp' else answer) in self._winners(r)
@@ -699,7 +699,16 @@ class LiveGames:
             leaders=self._qrp_leaders(r['code'])
             answer=(', '.join(winners)+f" · {leaders[0]['snr']:+.1f} dB" if winners else 'No measured SNR this round')
         elif key=='barricade':
-            answer=(winners[0]+' wins the battle!' if winners else 'Draw · both teams must participate')
+            battle=self._battle(r['code'],practice=True)
+            practice=battle.get('practice')
+            if practice:
+                crew=practice['crew']
+                verdict='breached the training fort' if practice['breached'] else 'held off by the training fort'
+                answer=f'{crew} {verdict} · Co-op'
+            elif winners:
+                answer=winners[0]+' wins the battle!'
+            else:
+                answer='Draw' if any(map(sum,battle['teams'].values())) else 'No stations joined the battle'
         elif key=='geography' and winners:
             index=winners[0]
             answer=f'{chr(65+index)} · {markers_for_code(code)[index].answer}'
@@ -856,7 +865,7 @@ class LiveGames:
                     choices=json.loads(r["choices"]),deadline=r["deadline"],revealed=revealed,entries=entries,
                     game_key=key,title=GAMES[key][0] if key in GAMES else "Intermission",voting=voting,
                     **({'qrp':{'leaders':list(qrp.values()),'checked_in':len(entries),'measured':len(qrp)}} if key=='qrp' else {}),
-                    **({'battle':self._battle(r['code'])} if key=='barricade' else {}),
+                    **({'battle':self._battle(r['code'],practice=revealed)} if key=='barricade' else {}),
                     **({'dx':dict(leaders=self._dx_leaders(r['code']),
                                   checked_in=len(entries),
                                   located=len(self._dx_leaders(r['code'])),
