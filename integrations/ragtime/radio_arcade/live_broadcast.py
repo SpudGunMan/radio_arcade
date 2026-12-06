@@ -71,6 +71,7 @@ def presentation_model(data,receiver=None,now=None):
         last_result=data.get('last_result'),
         profiles=data.get('profiles',{}), achievements=data.get('achievements',[]), submissions=len(r.get('entries',[])),
         moves={x['callsign']:x['move'] for x in r.get('entries',[]) if x.get('move')},
+        distances={x['callsign']:x['km'] for x in r.get('entries',[]) if x.get('km') is not None},
         participants=[x['callsign'] for x in r.get('entries',[]) if x.get('callsign')],
         receiver=rx.get('receiver') or 'Receiver not reported',
         receiver_country=rx.get('country'),receiver_grid=rx.get('grid'),
@@ -227,7 +228,8 @@ class BroadcastCanvas(QWidget):
             self.draw_board(painter,display,notice)
             if reveal and (display['code']==reveal['code'] or display['revealed']):self.draw_reveal(painter,reveal)
             elif reveal:self.draw_reveal(painter,reveal,compact=True)
-            elif reception:self.draw_reception(painter,reception,display['moves'].get(reception[0]) if reception[2]==display['code'] else None)
+            elif reception:self.draw_reception(painter,reception,display['moves'].get(reception[0]) if reception[2]==display['code'] else None,
+                                               dict(display['sky'].get('medals',[])).get(reception[0],0))
             painter.end()
         except Exception as exc:
             # Keep rendering alive after a transient SQLite/receiver-status error.
@@ -300,7 +302,11 @@ class BroadcastCanvas(QWidget):
         self.fitted_text(p,700,42,d['title'],740,size=25,min_size=17,color=INK)
         if participants:
             self.text(p,1500,29,f'LAST HEARD  /  {len(participants)} IN PLAY',13,accent,True)
-            self.fitted_text(p,1500,53,participants[-1],350,size=28,min_size=19,color=INK)
+            latest=participants[-1]
+            km=d['distances'].get(latest)
+            self.fitted_text(p,1500,49,latest,350,size=24,min_size=17,color=INK)
+            if km is not None:
+                self.text(p,1500,87,f'{km:,.0f} km',14,accent,True)
         else:
             self.pill(p,1500,40,stage,accent=accent,fill=PANEL,w=350,h=43,size=17)
         p.setPen(QPen(QColor(STROKE),1));p.drawLine(40,114,1880,114)
@@ -432,12 +438,15 @@ class BroadcastCanvas(QWidget):
         self.draw_sky(p,d['sky'],now)
         self.box(p,1312,567,568,309,SURFACE,STROKE,20)
         self.text(p,1340,580,'EVENT STANDINGS',18,GOLD,True)
+        medals=dict(d['sky'].get('medals',[]))
         for i,row in enumerate(scores):
             if i==0 or row.get('points')!=scores[i-1].get('points'):
                 rank=i+1
             y=615+i*28
             self.text(p,1340,y,str(rank),15,GOLD if rank==1 else MUTED,True)
             self.fitted_text(p,1383,y,self.player_label(row.get('callsign','?'),d.get('profiles',{})),325,size=17,min_size=12,color=INK)
+            count=medals.get(row.get('callsign'))
+            if count:self.text(p,1745,y,f'★ {count}',14,GOLD,True,align='right')
             self.text(p,1840,y,f"{row.get('points',0):,}",17,GOLD,True,align='right')
         if not scores:
             self.text(p,1340,643,'Points appear after the reveal.',18,MUTED)
@@ -547,7 +556,7 @@ class BroadcastCanvas(QWidget):
             call,count=medals[int(now/4)%len(medals)]
             footer=f'{completed:,} COMPLETE   /   {call} · {count} CREW MEDAL'+('S' if count!=1 else '')
         else:
-            footer='COMPLETE A CONSTELLATION TO EARN A CREW MEDAL'
+            footer='CREW MEDALS EARN GOLD STARS ON AIR'
         self.fitted_text(p,1338,534,footer,500,size=13,min_size=10,color=MUTED)
 
     def draw_reveal(self,p,result,compact=False):
@@ -586,7 +595,7 @@ class BroadcastCanvas(QWidget):
         badges=''.join(x['emoji'] for x in profile.get('badges',[])[-3:])
         return ' '.join(x for x in (team,call,badges) if x)
 
-    def draw_reception(self,p,reception,move=None):
+    def draw_reception(self,p,reception,move=None,medals=0):
         """Big animated lower-third; question, clock and codes stay readable."""
         call,title,code=reception[:3]
         distance=reception[3] if len(reception)>3 else {}
@@ -608,12 +617,14 @@ class BroadcastCanvas(QWidget):
         p.restore()
         self.text(p,79,y+30,'RX',44,BG,True)
         self.text(p,200,y+13,(move.upper()+'  ·  MOVE RECEIVED') if move else title+'  ·  YOU MADE IT ON AIR!',23,GOLD,True)
-        self.fitted_text(p,200,y+47,call,1090,size=57,min_size=35,color=INK)
+        self.fitted_text(p,200,y+47,call,775,size=57,min_size=35,color=INK)
+        if medals:
+            self.text(p,200,y+119,f'★ {medals} CREW MEDAL'+('S' if medals!=1 else ''),11,GOLD,True)
         self.pill(p,1520,y+48,'ROUND '+code,accent=MINT,fill='#164940',w=290,h=50,size=22)
         if distance.get('km') is not None:
             detail=f"{distance['km']:,.0f} km"
             if distance.get('multiplier') is not None:detail+=f"  ·  {distance['multiplier']:.2f}× SCORE"
-            self.fitted_text(p,200,y+108,detail,1080,size=20,min_size=15,color=MINT)
+            self.fitted_text(p,1000,y+53,detail,498,size=23,min_size=15,color=MINT)
         self.text(p,1290,y+105,'SIGNAL CONFIRMED',17,MINT,True)
         p.restore()
 
