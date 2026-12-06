@@ -778,19 +778,22 @@ class LiveGames:
                     FROM live_rounds r JOIN live_dx_checkins a USING(code) WHERE r.event=?
                 ) ORDER BY ordinal, received, sequence
             """, (event, event))
-            calls = [row[0] for row in rows]
+            calls = []
             medals = {}
-            start = 0
+            crew = set()
             chart = 0
-            while start < len(calls):
+            for row in rows:
+                call = row[0]
+                if call in crew:
+                    continue
+                crew.add(call)
+                calls.append(call)
                 _, stars, _ = SKY_SHAPES[chart % len(SKY_SHAPES)]
-                end = start + len(stars)
-                if end > len(calls):
-                    break
-                for call in set(calls[start:end]):
-                    medals[call] = medals.get(call, 0) + 1
-                start = end
-                chart += 1
+                if len(crew) == len(stars):
+                    for member in crew:
+                        medals[member] = medals.get(member, 0) + 1
+                    crew.clear()
+                    chart += 1
             leaders = sorted(medals.items(), key=lambda row: (-row[1], row[0]))
             self._sky_snapshot = dict(event=event, total=len(calls), recent=calls[-10:], medals=leaders)
             self._sky_key = key

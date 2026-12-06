@@ -549,7 +549,7 @@ class BroadcastCanvas(QWidget):
                 ring=10+age*24
                 p.drawEllipse(QRectF(x-ring,y-ring,2*ring,2*ring));p.restore()
         message=(f'{calls[-1]} completed the {name}!' if complete else
-                 f'{len(stars)-lit} to go  ·  Play or vote to light a star')
+                 f'{len(stars)-lit} more stations to complete the {name}')
         self.fitted_text(p,1338,502,message,502,size=22,min_size=16,color=GOLD if complete else INK)
         medals=sky.get('medals',[])
         if medals:
