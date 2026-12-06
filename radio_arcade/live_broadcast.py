@@ -387,20 +387,7 @@ class BroadcastCanvas(QWidget):
         elif d.get('battle'):
             from .live_progression import ACTIONS,ACTION_HELP
             battle=d['battle'];revealed=d['revealed']
-            for i,(team,color) in enumerate((('Cyan','#53CDE5'),('Amber','#E7B85F'))):
-                x=75+i*595
-                self.box(p,x,520,575,140,PANEL,STROKE,14)
-                self.text(p,x+18,532,team.upper(),25,color,True)
-                hp=battle['health'][team]
-                moves=battle['teams'][team]
-                leading=team in battle['winners']
-                badge=('WINNER' if revealed else 'AHEAD') if leading else ('EVEN DIGIT' if i==0 else 'ODD DIGIT')
-                self.text(p,x+550,535,badge,15,GOLD if leading else MUTED,True,align='right')
-                self.text(p,x+18,568,f"{hp:.1f} integrity",24,INK,True)
-                self.text(p,x+550,570,f"{sum(moves)} moves",18,color,True,align='right')
-                self.box(p,x+18,607,535,14,'#263A4A',None,6)
-                if hp:self.box(p,x+18,607,535*hp/140,14,color,None,6)
-                self.fitted_text(p,x+18,630,'  ·  '.join(f'{a} {n}' for a,n in zip(ACTIONS,moves)),535,size=16,min_size=12,color=INK)
+            self.draw_barricade_field(p,d,now)
             for i,(action,help_text) in enumerate(zip(ACTIONS,ACTION_HELP)):
                 x=75+(i%2)*595;y=673+(i//2)*72
                 self.box(p,x,y,575,64,'#172E42',None,10)
@@ -478,6 +465,68 @@ class BroadcastCanvas(QWidget):
         # with the roster; reception celebrations retain the full lower third.
         if notice and notice.get('title') not in ('Answer received','Check-in heard'):
             self.fitted_text(p,1012,1018,notice.get('callsign','')+' · '+notice.get('title',''),825,size=13,min_size=10,color=GOLD)
+
+    def draw_barricade_field(self,p,d,now):
+        from .live_progression import ACTIONS, TEAMS, team_for
+
+        battle=d['battle']
+        self.box(p,75,518,1178,143,'#171F38',STROKE,14)
+        self.box(p,81,623,1166,32,'#26394B',None,8)
+        p.fillRect(QRectF(81,645,1166,4),QColor('#3E5362'))
+        latest=next(reversed(d['moves']),None)
+        move_key=(d['code'],len(d['moves']),latest)
+        if getattr(self,'battle_move_key',None)!=move_key:
+            self.battle_move_key=move_key
+            self.battle_move_at=now
+        age=now-self.battle_move_at
+        team=team_for(latest) if latest else None
+        move=d['moves'].get(latest)
+        colors=('#53CDE5','#E7B85F')
+        for i,(side,color) in enumerate(zip(TEAMS,colors)):
+            x=100 if i==0 else 944
+            fort=394 if i==0 else 835
+            hp=battle['health'][side]
+            counts=battle['teams'][side]
+            self.text(p,x,525,side.upper(),20,color,True)
+            self.text(p,x,553,f'{hp:.1f} INTEGRITY',16,INK,True)
+            self.box(p,x,580,270,8,'#35465A',None,3)
+            if hp:self.box(p,x,580,270*hp/140,8,color,None,3)
+            self.fitted_text(p,x,594,'  '.join(f'{action[0]} {n}' for action,n in zip(ACTIONS,counts)),270,size=15,min_size=12,color=MUTED)
+            if side in battle['winners']:
+                self.text(p,x+270,530,'AHEAD',13,GOLD,True,align='right')
+            # Block sprites keep the opposing forts legible at stream scale.
+            p.fillRect(QRectF(fort,587,101,58),QColor('#35465A'))
+            for block in range(3):
+                p.fillRect(QRectF(fort+block*34,575,25,21),QColor(color))
+            for row in range(3):
+                for brick in range(3 if row!=1 else 2):
+                    bx=fort+4+brick*32+(15 if row==1 else 0)
+                    p.fillRect(QRectF(bx,600+row*14,28,10),QColor(color).darker(140+row*15))
+            p.fillRect(QRectF(fort+41,622,20,23),QColor(BG))
+        if team and age<3.2:
+            side=TEAMS.index(team)
+            origin,target=(495,835) if side==0 else (835,495)
+            color=colors[side]
+            self.fitted_text(p,505,532,f'{latest} · {move.upper()}',320,size=19,min_size=12,color=color)
+            t=min(1,age/1.15)
+            if move=='Attack':
+                x=origin+(target-origin)*t
+                y=613-43*math.sin(math.pi*t)
+                p.fillRect(QRectF(x-6,y-6,12,12),QColor(GOLD))
+            elif move=='Scout':
+                x=origin+(target-origin)*.65*math.sin(math.pi*t)
+                p.fillRect(QRectF(x-9,568,18,7),QColor(color))
+                p.fillRect(QRectF(x-4,561,8,20),QColor(color))
+            else:
+                for j in range(3):
+                    x=origin+(-1 if side==0 else 1)*(12+j*21)
+                    y=620-t*48+j*5
+                    p.fillRect(QRectF(x,y,12,12),QColor(color if move=='Build' else MINT))
+            if move=='Attack' and t==1 and age<1.65:
+                for dx,dy in ((-10,-12),(5,-21),(15,0),(-14,8)):
+                    p.fillRect(QRectF(target+dx,613+dy,7,7),QColor(PINK))
+        elif not d['moves']:
+            self.fitted_text(p,503,543,'MAKE THE FIRST MOVE',324,size=17,min_size=12,color=MUTED)
 
     def draw_sky(self,p,sky,now):
         """Each accepted entry lights one star in the event's shared sky."""
