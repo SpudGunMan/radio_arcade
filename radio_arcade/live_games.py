@@ -14,7 +14,7 @@ from .live_extended import make_descriptor,format_extended
 from .live_geography import clue_for, map_points, mode_for_code, markers_for_code
 from .live_dx import encode_grid, decode_grid, distance_km, dx_points, valid_position
 from .live_presets import resolve_timing
-from .live_progression import multiplier, team_for, earned_badges, barricade, ACTIONS, TEAMS, BARRICADE_PROMPT
+from .live_progression import multiplier, team_for, earned_badges, barricade, ACTIONS, TEAMS, BARRICADE_PROMPT, SKY_SHAPES
 
 TRIVIA = 20
 POINTS = 100
@@ -779,7 +779,20 @@ class LiveGames:
                 ) ORDER BY ordinal, received, sequence
             """, (event, event))
             calls = [row[0] for row in rows]
-            self._sky_snapshot = dict(event=event, total=len(calls), recent=calls[-10:])
+            medals = {}
+            start = 0
+            chart = 0
+            while start < len(calls):
+                _, stars, _ = SKY_SHAPES[chart % len(SKY_SHAPES)]
+                end = start + len(stars)
+                if end > len(calls):
+                    break
+                for call in set(calls[start:end]):
+                    medals[call] = medals.get(call, 0) + 1
+                start = end
+                chart += 1
+            leaders = sorted(medals.items(), key=lambda row: (-row[1], row[0]))
+            self._sky_snapshot = dict(event=event, total=len(calls), recent=calls[-10:], medals=leaders)
             self._sky_key = key
         return self._sky_snapshot
 

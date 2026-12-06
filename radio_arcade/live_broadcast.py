@@ -25,18 +25,7 @@ BLUE="#55B9FF"; PINK="#FF81AD"; PURPLE="#BDA5FF"
 ACCENTS=[MINT, BLUE, GOLD, PINK]
 
 
-# Each shape defines its star positions and the connections that light up.
-SKY_SHAPES = (
-    ('Beacon', ((100,105),(260,49),(420,105)), ((0,1),(1,2),(2,0))),
-    ('Kite', ((255,38),(365,75),(255,102),(145,75),(410,132)),
-     ((0,1),(1,2),(2,3),(3,0),(2,4))),
-    ('Big Dipper', ((40,51),(113,43),(190,55),(267,76),(365,59),(443,108),(310,120)),
-     ((0,1),(1,2),(2,3),(3,4),(4,5),(5,6),(6,3))),
-    ('Lightning', ((125,41),(327,41),(235,79),(405,122)), ((0,1),(1,2),(2,3))),
-    ('Hourglass', ((92,44),(414,44),(252,83),(92,122),(414,122),(252,122)),
-     ((0,1),(0,2),(1,2),(2,3),(2,4),(3,5),(5,4))),
-)
-
+from .live_progression import SKY_SHAPES
 
 def sky_progress(total):
     """Return chart index, lit stars, and completed charts at this total."""
@@ -500,7 +489,7 @@ class BroadcastCanvas(QWidget):
             elapsed=4-(self.sky_encore_until-now)
             # A short marquee gives the contributors the whole masthead.
             self.box(p,661,24,1218,78,'#20253E',GOLD,17)
-            self.text(p,688,29,name.upper()+' COMPLETE',14,GOLD,True)
+            self.text(p,688,29,name.upper()+' COMPLETE   /   +1 CREW MEDAL PER STATION',14,GOLD,True)
             self.fitted_text(p,688,53,'   ·   '.join(calls),1150,size=24,min_size=13,color=INK)
             p.save()
             for j in range(34):
@@ -541,7 +530,13 @@ class BroadcastCanvas(QWidget):
         message=(f'{calls[-1]} completed the {name}!' if complete else
                  f'{len(stars)-lit} to go  ·  Play or vote to light a star')
         self.fitted_text(p,1338,502,message,502,size=22,min_size=16,color=GOLD if complete else INK)
-        self.text(p,1338,536,f'{total:,} EVENT ENTRIES   /   {completed:,} CONSTELLATIONS',11,MUTED,True)
+        medals=sky.get('medals',[])
+        if medals:
+            call,count=medals[int(now/4)%len(medals)]
+            footer=f'{completed:,} COMPLETE   /   {call} · {count} CREW MEDAL'+('S' if count!=1 else '')
+        else:
+            footer='COMPLETE A CONSTELLATION TO EARN A CREW MEDAL'
+        self.fitted_text(p,1338,534,footer,500,size=13,min_size=10,color=MUTED)
 
     def draw_reveal(self,p,result,compact=False):
         """Celebrate points in the question area; keep the current code and clock visible."""

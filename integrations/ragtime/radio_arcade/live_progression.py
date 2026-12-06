@@ -69,3 +69,16 @@ def barricade(actions):
 def earned_badges(stats):
     return [dict(id=k,emoji=emoji,title=title) for k,emoji,title,n,field in BADGES
             if stats.get(field,0)>=n]
+
+
+# Each shape defines its star positions and the connections that light up.
+SKY_SHAPES = (
+    ('Beacon', ((100,105),(260,49),(420,105)), ((0,1),(1,2),(2,0))),
+    ('Kite', ((255,38),(365,75),(255,102),(145,75),(410,132)),
+     ((0,1),(1,2),(2,3),(3,0),(2,4))),
+    ('Big Dipper', ((40,51),(113,43),(190,55),(267,76),(365,59),(443,108),(310,120)),
+     ((0,1),(1,2),(2,3),(3,4),(4,5),(5,6),(6,3))),
+    ('Lightning', ((125,41),(327,41),(235,79),(405,122)), ((0,1),(1,2),(2,3))),
+    ('Hourglass', ((92,44),(414,44),(252,83),(92,122),(414,122),(252,122)),
+     ((0,1),(0,2),(1,2),(2,3),(2,4),(3,5),(5,4))),
+)
