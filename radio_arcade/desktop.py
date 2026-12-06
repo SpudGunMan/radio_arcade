@@ -1017,6 +1017,8 @@ class EventBridge(QObject):
 class ArcadeWindow(QMainWindow):
     def __init__(self, settings: Settings, embedded_engine: ArcadeService | None = None):
         super().__init__()
+        from PySide6.QtGui import QIcon
+        self.setWindowIcon(QIcon(str(Path(__file__).with_name("web_assets") / "arcade-brand-icon.png")))
         self._embedded_engine = embedded_engine
         self.settings = settings
         self.engine: ArcadeService | None = None

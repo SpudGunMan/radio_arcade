@@ -199,6 +199,11 @@ class FeedHandler(BaseHTTPRequestHandler):
             body=landing_html(self.feed.stream_url,self.feed.stream_label).encode('utf-8')
             self._headers(200,body,'text/html; charset=utf-8')
             return
+        if path in ('/arcade-brand-icon.png','/arcade-brand-logo.png'):
+            from pathlib import Path
+            body=(Path(__file__).with_name('web_assets')/path[1:]).read_bytes()
+            self._headers(200,body,'image/png')
+            return
         if path=='/healthz':
             body=b'{"ok":true}'
             self._headers(200,body,'application/json; charset=utf-8')

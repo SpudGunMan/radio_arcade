@@ -704,6 +704,7 @@ class ArcadeRequestHandler(BaseHTTPRequestHandler):
                        "/app.js": "app.js", "/style.css": "style.css",
                        "/wayfarer.css": "wayfarer.css",
                        "/tank-teal.png": "tank-teal.png", "/tank-amber.png": "tank-amber.png",
+                       "/arcade-brand-icon.png": "arcade-brand-icon.png",
                        "/globus-icon.png": "globus-icon.png",
                        "/world-conquest-globus-icon.png": "world-conquest-globus-icon.png"}
         name = asset_names.get(path)

@@ -12,7 +12,7 @@ import random
 import time
 from pathlib import Path
 from PySide6.QtCore import Qt, QRectF, QTimer
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QRadialGradient, QPainter, QPainterPath, QPen, QBrush
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QRadialGradient, QPainter, QPainterPath, QPen, QBrush, QPixmap, QIcon
 from PySide6.QtWidgets import QApplication, QWidget
 from .live_presentation import countdown, VoteMotion, AchievementFeed, ReceptionCelebration, RevealCelebration
 from .live_receivers import next_switch, read_status, sdr_grid
@@ -102,6 +102,9 @@ class BroadcastCanvas(QWidget):
         self.snapshot=snapshot
         self.receiver=receiver or (lambda:{})
         self.demo=demo
+        assets=Path(__file__).with_name('web_assets')
+        self.brand_icon=QPixmap(str(assets/'arcade-brand-icon.png'))
+        self.setWindowIcon(QIcon(self.brand_icon))
         from .live_sounds import BroadcastSounds
         self.sounds=BroadcastSounds(self,enabled=sounds)
         self.motion=VoteMotion()
@@ -295,7 +298,10 @@ class BroadcastCanvas(QWidget):
         stage,accent=('TEAM BATTLE',PINK) if d.get('battle') else ('DISTANCE CHALLENGE',MINT) if d.get('dx') else ('QRP CHALLENGE',GOLD) if d.get('qrp') else ('MAP CHALLENGE',BLUE) if d.get('geo') else ('LIVE BALLOT',PURPLE) if vote else ('ON THE AIR',BLUE)
         # One simple masthead. A separate hero row contains the actionable information.
         self.box(p,40,30,64,64,'#153E3D',None,16)
-        self.text(p,54,44,'RA',23,MINT,True)
+        if self.brand_icon.isNull():
+            self.text(p,54,44,'RA',23,MINT,True)
+        else:
+            p.drawPixmap(QRectF(40,30,64,64),self.brand_icon,QRectF(self.brand_icon.rect()))
         self.text(p,124,31,'RADIO ARCADE',32,INK,True)
         self.pill(p,508,43,'DEMO' if self.demo else 'LIVE',accent=BG,fill=GOLD if self.demo else MINT,w=125,h=34,size=16)
         self.text(p,125,77,'THE ON-AIR GAME SHOW',13,MUTED,True)
@@ -571,7 +577,7 @@ class BroadcastCanvas(QWidget):
                 p.setPen(QPen(QColor(ACCENTS[j%4]),2))
                 p.drawLine(x,y,x+2,y+4)
             p.restore()
-        self.text(p,1336,329,'RELAY SKY',18,color,True)
+        self.text(p,1336,329,'CONSTELLATION',18,color,True)
         self.text(p,1852,330,f'{chart+1:02d}  /  '+name.upper(),16,INK,True,align='right')
         for j in range(40):
             x=1330+(j*137)%527
