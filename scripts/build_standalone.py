@@ -27,7 +27,13 @@ def build(output,suffix):
         exe=base/'Contents'/'MacOS'/'Radio Arcade'
     if not exe.is_file():raise RuntimeError('Standalone executable missing')
     smokeenv=dict(env,QT_QPA_PLATFORM='offscreen')
-    subprocess.run([str(exe),'--package-smoke-test'],env=smokeenv,check=True,timeout=90)
+    smoke_log = output / 'standalone-smoke.log'
+    smokeenv['RADIO_ARCADE_PACKAGE_SMOKE_LOG'] = str(smoke_log)
+    try:
+        subprocess.run([str(exe),'--package-smoke-test'],env=smokeenv,check=True,timeout=90)
+    finally:
+        if smoke_log.is_file():
+            print(smoke_log.read_text(encoding='utf-8').strip(), flush=True)
     # macOS app bundles contain symlinks. ditto preserves their layout.
     dest=ROOT/'dist'/('radio-arcade-standalone-'+suffix)
     dest.parent.mkdir(parents=True,exist_ok=True)

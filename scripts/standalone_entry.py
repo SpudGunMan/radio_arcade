@@ -39,7 +39,20 @@ def smoke():
 
 if __name__=='__main__':
     if '--package-smoke-test' in sys.argv:
-        smoke()
+        import os
+        log = os.environ.get('RADIO_ARCADE_PACKAGE_SMOKE_LOG')
+        if log:
+            import contextlib
+            import traceback
+            with open(log, 'w', encoding='utf-8', buffering=1) as output:
+                with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                    try:
+                        smoke()
+                    except Exception:
+                        traceback.print_exc()
+                        sys.exit(1)
+        else:
+            smoke()
     else:
         from radio_arcade.desktop import main
         main()

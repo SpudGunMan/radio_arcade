@@ -78,6 +78,12 @@ jobs:
               assert manifest['python_runtime']=='bundled'
               assert manifest['companion']['requires_python'] is False
               assert 'RadioArcadePlugin' in ' '.join(manifest['run'])
+      - name: Install Qt runtime libraries for Linux builds
+        if: matrix.platform == 'unix'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-util1 libxcb-xkb1 libxkbcommon-x11-0
       - name: Install standalone build dependencies
         run: python -m pip install "PySide6>=6.6,<7"
       - name: Build and smoke-test standalone desktop
