@@ -448,7 +448,7 @@ class NativeArcadeTabs:
         self._live_auto_follow = False
         self._live_player = {'code':'','typing':'','choice':None,'challenge':None,
                              'game':None,'status':'Enter a game code or join a show · no RF yet',
-                             'grid':'','remember':False,'submitted':False,'distance_opt_in':False}
+                             'grid':'','remember':False,'submitted':False}
         self.selected_move_revisions = {}
         self.dots_selected = {}
         # Unread chat is keyed by session, so it survives closing/reopening a
@@ -859,10 +859,8 @@ class NativeArcadeTabs:
         if cue and cue.get('state')=='revealed':return False
         if cue and isinstance(cue.get('deadline'),(int,float)) and cue['deadline']<=time.time():return False
         if p['game']=='dx_checkin':
-            from .live_dx import normalize_grid
-            try:normalize_grid(p['grid'])
-            except ValueError:return False
-            return True
+            from .live_dx_profile import configured_grid
+            return bool(configured_grid(e))
         return p['choice'] in dict(self._live_choices())
 
     def _schedule_live(self):
@@ -926,20 +924,19 @@ class NativeArcadeTabs:
                 if player['game']=='barricade' and engine:
                     from .live_progression import team_for
                     side.append(ui.label('YOUR TEAM · '+str(team_for(engine.callsign) or 'Unassigned')))
+                from .live_dx_profile import configured_grid
+                grid=configured_grid(engine)
                 if player['game']=='dx_checkin':
-                    side.append(ui.label('Your locator · '+(player['grid'] or 'Not set')))
-                    bottom=[ui.label('Your locator'),ui.entry('live-grid',value=player['grid'],placeholder='CN85',max=4,live=True),
-                            ui.button('live-transmit','Transmit check-in',enabled=self._live_can_send())]
+                    side.append(ui.label('Station grid · '+(grid or 'Not set')))
+                    if not grid:side.append(ui.button('live-edit-grid','Set station locator in Ragtime Settings'))
                 else:
-                    from .live_dx_profile import remembered_grid
                     matching=self._live_matching_cue()
-                    grid=remembered_grid(engine) if engine else ''
-                    if grid and matching and matching.get('distance_scoring') and player['game'] not in ('game_vote','band_vote'):
-                        side.append(ui.button('live-distance-opt-in',
-                            ('Grid bonus ON · '+grid) if player.get('distance_opt_in') else ('Share '+grid+' for distance bonus')))
-                    side.append(ui.choice('live-choice',[ui.option(ch,ch+' · '+label[:45])
-                        for ch,label in self._live_choices()],value=player['choice'],tip='Selection is local only'))
-                side.append(ui.button('live-transmit','Retry RF' if player.get('submitted') else 'Transmit check-in' if player['game']=='dx_checkin' else 'Transmit answer / vote',
+                    if grid and (not self._live_auto_follow or player['game']=='qrp' or (matching and matching.get('distance_scoring'))):
+                        side.append(ui.label('Station grid · '+grid))
+                    if player['game']!='qrp':
+                        side.append(ui.choice('live-choice',[ui.option(ch,ch+' · '+label[:45])
+                            for ch,label in self._live_choices()],value=player['choice'],tip='Selection is local only'))
+                side.append(ui.button('live-transmit','Retry RF' if player.get('submitted') else 'Transmit check-in' if player['game'] in ('dx_checkin','qrp') else 'Transmit answer / vote',
                                       enabled=self._live_can_send()))
             previous=(cue or {}).get('previous_answer') or {}
             if previous.get('answer'):
@@ -969,7 +966,7 @@ class NativeArcadeTabs:
         """All preparation happens in the Live tab, never by RF or a popup."""
         from .live_round_codes import split_code,code_hint
         from .live_extended import reconstruct
-        from .live_dx_profile import remembered_grid
+        from .live_dx_profile import configured_grid
         player=self._live_player
         code=str(code or '').strip().upper()
         try:
@@ -993,8 +990,11 @@ class NativeArcadeTabs:
                 lambda letter:self._live_control('live-choice',letter,'pick')):
                 player['status']='Choose on Globus or the Arcade Live board · no automatic RF'
         if hint['game_key']=='dx_checkin':
-            player['grid']=remembered_grid(self._engine())
-            player['status']='Check your locator, then click Transmit check-in'
+            player['grid']=configured_grid(self._engine())
+            player['status']='Transmit your configured station grid'
+        elif hint['game_key']=='qrp':
+            player['choice']='A'
+            player['status']='Ready to transmit QRP check-in'
         self.changed()
         return True
 
@@ -1003,20 +1003,12 @@ class NativeArcadeTabs:
         e=self._engine()
         if not self._live_can_send():
             return
+        from .live_dx_profile import configured_grid
         if p['game']=='dx_checkin':
-            from .live_dx import normalize_grid
-            from .live_dx_profile import save_grid
-            try:grid=normalize_grid(p['grid'])
-            except ValueError as exc:
-                p['status']=str(exc);self.changed();return
-            def send():
-                if p['remember']:save_grid(e,grid)
-                e.submit_live_checkin(p['code'],grid)
-            ok=self._perform(send)
+            ok=self._perform(lambda:e.submit_live_checkin(p['code'],configured_grid(e)))
         elif p['choice'] in 'ABCD' if p['choice'] else False:
-            from .live_dx_profile import remembered_grid
             cue=self._live_matching_cue()
-            grid=remembered_grid(e) if p.get('distance_opt_in') and cue and cue.get('distance_scoring') and p['game'] not in ('game_vote','band_vote') else None
+            grid=configured_grid(e) if not self._live_auto_follow or p['game']=='qrp' or (cue and cue.get('distance_scoring')) else None
             ok=self._perform(lambda:e.submit_live_answer(p['code'],p['choice'],grid=grid) if grid else e.submit_live_answer(p['code'],p['choice']))
         else:return
         if ok:
@@ -1156,36 +1148,13 @@ class NativeArcadeTabs:
             else:self.changed()
         elif control=='live-load-code':
             self._live_load_code(self._live_player['typing'])
-        elif control=='live-distance-opt-in':
-            p=self._live_player
-            p['distance_opt_in']=not p.get('distance_opt_in',False)
-            self.changed()
         elif control=='live-choice':
             if self._live_player['code'] and isinstance(value,str) and value in dict(self._live_choices()):
                 self._live_player['choice']=value
                 self._live_player['status']=value+' selected locally · click Transmit to send'
                 self.changed()
-        elif control=='live-grid':
-            self._live_player['grid']=str(value or '').strip().upper()[:4]
-            self._live_player['remember']=False
-            self.changed()
         elif control=='live-edit-grid':
-            p=self._live_player
-            code=p['code']
-            from .live_dx import normalize_grid
-            def set_grid(values):
-                if values is None or p['code']!=code:return
-                try:p['grid']=normalize_grid(values.get('grid',''))
-                except ValueError as exc:p['status']=str(exc);self.changed();return
-                p['remember']=values.get('remember')=='yes'
-                p['status']='Grid ready · transmit when ready';self.changed()
-            self.plugin.ask('DX Challenge · Your grid',fields=[
-                ui.text_field('grid',label='Four-character Maidenhead grid',value=p['grid'],max=4),
-                ui.choice_field('remember',[ui.option('yes','Remember locally'),ui.option('no','This round only')],value='yes' if p['remember'] else 'no')],
-                text='Only the approximate four-character grid is sent with your explicit RF check-in.',ok='Use grid',cancel='Cancel',tab='arcade:live',on_answer=set_grid)
-        elif control=='live-remember-grid':
-            self._live_player['remember']=bool(value)
-            self.changed()
+            self.plugin.tell('Open Ragtime Settings and set your station Maidenhead locator. Arcade Live will use its first four characters automatically.',title='Station locator')
         elif control=='live-transmit':
             self._live_transmit()
         elif control=='live-feeds':
@@ -1278,8 +1247,11 @@ class NativeArcadeTabs:
         for line in lines[:4]:text(pad,y,line,16,bold=True);y+=21
         y+=10
         if p['game']=='dx_checkin':
-            button('live-edit-grid','YOUR GRID  ·  '+(p['grid'] or 'SET LOCATOR'),y,False);y+=56
-        else:
+            from .live_dx_profile import configured_grid
+            grid=configured_grid(self._engine())
+            if grid:text(pad,y,'STATION GRID  ·  '+grid,18,bold=True);y+=32
+            else:button('live-edit-grid','SET LOCATOR IN RAGTIME SETTINGS',y,False);y+=56
+        elif p['game']!='qrp':
             choices=self._live_choices()
             # Use a single column on narrow canvases, preserving full labels.
             for letter,label in choices:
@@ -1289,7 +1261,7 @@ class NativeArcadeTabs:
                                    variant='primary' if p['choice']==letter else 'secondary')
                 y+=44
         if self._live_can_send():
-            label='RETRY RF SUBMISSION' if p.get('submitted') else 'TRANSMIT CHECK-IN' if p['game']=='dx_checkin' else 'TRANSMIT '+str(p['choice'] or '')
+            label='RETRY RF SUBMISSION' if p.get('submitted') else 'TRANSMIT CHECK-IN' if p['game'] in ('dx_checkin','qrp') else 'TRANSMIT '+str(p['choice'] or '')
             button('live-send',label,y);y+=53
         elif matching and matching.get('state')=='revealed':
             previous=matching.get('previous_answer') or {}

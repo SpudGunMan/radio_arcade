@@ -48,3 +48,31 @@ def test_empty_records_and_page(tmp_path):
     for label in ('All-time leaderboard','Longest distance','Lowest SNR','Most check-ins','Most SDRs'):
         assert label in page
     h.close()
+
+def test_snr_from_all_games_and_votes_rejects_changed_answers(tmp_path):
+    h=LiveGames(tmp_path/'all-snr.db')
+    h.start(60,game='trivia',mode='manual')
+    code=h.snapshot()['round']['code']
+    assert h.receive(submission('AG7SU',code,'A'),receiver='west',snr=-4.0)
+    h.receive(submission('AG7SU',code,'A'),receiver='west',snr=-12.5)
+    assert not h.receive(submission('AG7SU',code,'B'),receiver='west',snr=-99)
+    h.reveal();h.next_round('dx_checkin')
+    code=h.snapshot()['round']['code']
+    assert h.receive(checkin_packet('N6XYZ',code,'CN85'),receiver='west',snr=-15)
+    assert not h.receive(checkin_packet('N6XYZ',code,'FN31'),receiver='west',snr=-99)
+    h.end()
+    h.start(60,mode='party',reveal_seconds=1)
+    h.reveal()
+    # Use a controlled clock to advance into voting.
+    import time
+    t=time.time()
+    h.clock=lambda:t+10
+    assert h.tick()
+    code=h.snapshot()['round']['code']
+    assert h.receive(submission('W7XYZ',code,'A'),snr=-18)
+    s=public_state(h.snapshot(include_records=True))
+    assert s['records']['all_time']['lowest_snr']==[
+        {'callsign':'W7XYZ','value':-18.0},
+        {'callsign':'N6XYZ','value':-15.0},
+        {'callsign':'AG7SU','value':-12.5}]
+    h.close()

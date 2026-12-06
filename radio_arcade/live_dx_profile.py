@@ -1,7 +1,5 @@
-"""Optional local convenience preference; a grid is NEVER inferred or fetched.
-
-Nothing is stored until the player explicitly opts to remember a grid. The
-2-byte packed grid is transmitted only by an explicit DX Check-In action.
+"""Station locator and legacy local DX preference. Never infer a location.
+New Live submissions use only the configured four-character station square.
 """
 from __future__ import annotations
 from pathlib import Path
@@ -24,9 +22,12 @@ def station_grid(locator):
     return value[:4]
 
 
-def remembered_grid(engine):
+def configured_grid(engine):
     provider=getattr(engine,'station_locator',None)
-    grid=station_grid(provider() if callable(provider) else provider)
+    return station_grid(provider() if callable(provider) else provider)
+
+def remembered_grid(engine):
+    grid=configured_grid(engine)
     if grid:return grid
     try:
         path=grid_path(engine)

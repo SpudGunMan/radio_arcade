@@ -15,7 +15,7 @@ class StubEngine:
     def snapshot(self):
         return {'active':False,'round':None,'game':[],'all_time':[],
                 'mode':None,'band':None,'achievements':[]}
-    def submit_live_answer(self,code,answer):self.sent.append((code,answer))
+    def submit_live_answer(self,code,answer,grid=None):self.sent.append((code,answer,grid) if grid else (code,answer))
 
 
 @pytest.mark.parametrize('code,expected_title,answer',[
@@ -97,7 +97,8 @@ def test_standalone_dx_checkin_requires_explicit_opt_in(monkeypatch):
     panel=dialog.findChild(LivePlayerPanel)
     assert panel.load('6B7E')
     assert not panel.send.isEnabled() and not engine.checkins
-    panel.grid_entry.setText('CN85')
+    engine.station_locator='CN85pm'
+    panel._ready()
     assert panel.send.isEnabled() and not engine.checkins
     panel.send.click()
     assert engine.checkins==[('6B7E','CN85')]
@@ -205,4 +206,31 @@ def test_live_controls_use_dark_palette_and_hide_pin(monkeypatch):
     assert 'QDialog { background-color:#081B2B' in css
     assert 'QTextBrowser { background:#10273A' in css
     assert not any('246810' in label.text() for label in dialog.findChildren(QLabel))
+    dialog.close();parent.close()
+
+def test_qrp_configured_grid_and_one_click_no_automatic_rf():
+    from radio_arcade.live_player_panel import LivePlayerPanel
+    app=QApplication.instance() or QApplication([])
+    parent=QWidget();engine=StubEngine();parent.engine=engine
+    engine.station_locator='CN85pm'
+    show_live_games(parent);dialog=parent._live_dialog
+    panel=dialog.findChild(LivePlayerPanel)
+    assert panel.load('807E-4000')
+    assert not engine.sent and panel.send.isEnabled()
+    panel.send.click()
+    assert engine.sent==[('807E-4000','A','CN85')]
+    dialog.close();parent.close()
+
+def test_manual_trivia_auto_includes_configured_grid():
+    from radio_arcade.live_player_panel import LivePlayerPanel
+    app=QApplication.instance() or QApplication([])
+    parent=QWidget();engine=StubEngine();parent.engine=engine
+    engine.station_locator='FN31ab'
+    show_live_games(parent);dialog=parent._live_dialog
+    panel=dialog.findChild(LivePlayerPanel)
+    assert panel.load('1ABC')
+    panel.select('B')
+    assert not engine.sent
+    panel.send.click()
+    assert engine.sent==[('1ABC','B','FN31')]
     dialog.close();parent.close()

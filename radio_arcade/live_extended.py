@@ -85,7 +85,7 @@ def reconstruct(code):
         return dict(game=game,prompt=BARRICADE_PROMPT,choices=list(ACTIONS))
     if game=='dx_checkin':
         if payload:raise ValueError('Unknown DX challenge variant')
-        return dict(game=game,prompt='Share your 4-character grid. Furthest reception wins.',choices=[])
+        return dict(game=game,prompt='Transmit your station grid. Furthest reception wins.',choices=[])
     if game=='game_vote':
         keys=list(GAMES)
         if payload==0 or payload & ~((1<<len(keys))-1):raise ValueError('Unknown game vote options')

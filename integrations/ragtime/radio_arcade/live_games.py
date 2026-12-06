@@ -100,6 +100,9 @@ class LiveGames:
                 CREATE TABLE IF NOT EXISTS live_last_heard(
                     event TEXT, callsign TEXT, heard REAL NOT NULL,
                     PRIMARY KEY(event,callsign));
+                CREATE TABLE IF NOT EXISTS live_snr_best(
+                    code INTEGER, callsign TEXT, receiver TEXT, band TEXT, snr REAL NOT NULL,
+                    PRIMARY KEY(code,callsign,receiver,band));
                 CREATE TABLE IF NOT EXISTS live_qrp_best(
                     code INTEGER, callsign TEXT, snr REAL NOT NULL, receiver TEXT, band TEXT,
                     PRIMARY KEY(code,callsign));
@@ -189,7 +192,7 @@ class LiveGames:
     def _new_round(self, event, game_key, options=None):
         eid = event["id"]
         if game_key == "dx_checkin":
-            index,prompt,choices,correct=-1,'Share your 4-character grid. Furthest reception wins.',[], -1
+            index,prompt,choices,correct=-1,'Transmit your station grid. Furthest reception wins.',[], -1
             minutes=event['minutes']
         elif game_key == "geography":
             # Code first: its nibble/nonce reconstructs the four map markers
@@ -422,6 +425,15 @@ class LiveGames:
                 self._new_round(e,game)
             return True
 
+    def _record_snr(self,code,call,receiver,band,snr):
+        try:value=float(snr) if not isinstance(snr,bool) else float('nan')
+        except (ValueError,TypeError,OverflowError):return False
+        if not math.isfinite(value):return False
+        return bool(self.db.execute("""INSERT INTO live_snr_best VALUES(?,?,?,?,?)
+            ON CONFLICT(code,callsign,receiver,band) DO UPDATE SET snr=excluded.snr
+            WHERE excluded.snr<live_snr_best.snr""",
+            (code,call,str(receiver or '').strip()[:100],str(band or '').strip()[:30],value)).rowcount)
+
     def receive(self,p, *, receiver=None, band=None, receiver_lat=None, receiver_lon=None,
                 diagnostic=None, snr=None):
         def report(stage, reason):
@@ -452,7 +464,7 @@ class LiveGames:
                     report('rejected', 'invalid_dx_grid')
                     return False
                 return self._receive_dx(e,r,p.source,grid,receiver,band,receiver_lat,receiver_lon,
-                                        report=report)
+                                        report=report,snr=snr)
             if len(p.payload) not in (1,3) or p.payload[0]>=len(json.loads(r['choices'])):
                 report('rejected', 'invalid_choice')
                 return False
@@ -474,6 +486,7 @@ class LiveGames:
                 report('rejected', 'changed_answer_after_submission')
                 return False
             self._heard(e["id"],p.source,now)
+            self._record_snr(p.session,p.source,receiver,band,snr)
             if r["game_key"] not in GAMES:
                 report('accepted' if inserted else 'duplicate', 'vote_recorded' if inserted else 'vote_already_recorded')
                 return inserted
@@ -523,7 +536,7 @@ class LiveGames:
             report('accepted', 'answer_recorded' if inserted else 'new_receiver_reception')
             return True
 
-    def _receive_dx(self,e,r,callsign,grid,receiver,band,lat,lon,*,report=None):
+    def _receive_dx(self,e,r,callsign,grid,receiver,band,lat,lon,*,report=None,snr=None):
         report=report or (lambda *_args: None)
         now=self.clock()
         prior=self.db.execute('SELECT grid FROM live_dx_checkins WHERE code=? AND callsign=?',
@@ -532,6 +545,7 @@ class LiveGames:
             report('rejected', 'changed_grid_after_checkin')
             return False  # Cannot switch claimed location mid-round.
         self._heard(e["id"],callsign,now)
+        self._record_snr(r["code"],callsign,receiver,band,snr)
         fresh=self.db.execute('INSERT OR IGNORE INTO live_dx_checkins VALUES(?,?,?,?)',
                               (r['code'],callsign,grid,now)).rowcount==1
         if fresh:self._achievement(e,r,callsign,'Check-in heard','Approximate grid self-reported',now)
@@ -725,10 +739,11 @@ class LiveGames:
         """Historical reception records; no grids, answers, or raw RF metadata."""
         scope=" AND r.event=?" if event is not None else ""
         args=(event,) if event is not None else ()
-        def top(source,metric,aggregate,order,*,extra=""):
+        def top(source,metric,aggregate,order,*,extra="",include_votes=False):
+            game_filter="1=1" if include_votes else "r.game_key NOT IN ('game_vote','band_vote')"
             sql=f"""SELECT x.callsign,{aggregate}({metric}) AS value FROM ({source}) x
                 JOIN live_rounds r ON x.code=r.code
-                WHERE r.game_key NOT IN ('game_vote','band_vote'){scope}{extra}
+                WHERE {game_filter}{scope}{extra}
                 GROUP BY x.callsign ORDER BY value {order},x.callsign LIMIT 10"""
             return [dict(row) for row in self.db.execute(sql,args)]
         participation="""SELECT code,callsign FROM live_entries
@@ -745,7 +760,7 @@ class LiveGames:
             WHERE r.revealed IS NOT NULL AND r.game_key NOT IN ('game_vote','band_vote'){scope}""",args).fetchone()[0]
         return dict(totals=totals,
             longest_distance=top(distance,"x.km","MAX","DESC"),
-            lowest_snr=top("SELECT code,callsign,snr FROM live_qrp_best","x.snr","MIN","ASC"),
+            lowest_snr=top("SELECT code,callsign,snr FROM live_snr_best UNION ALL SELECT code,callsign,snr FROM live_qrp_best","x.snr","MIN","ASC",include_votes=True),
             most_checkins=top(participation,"DISTINCT x.code","COUNT","DESC"),
             most_receivers=top(receivers,"DISTINCT x.receiver","COUNT","DESC",extra=" AND x.receiver<>''"))
 
@@ -801,7 +816,7 @@ class LiveGames:
                     result["ballot"] = dict(counts=counts,total=sum(counts),
                         leaders=[i for i,n in enumerate(counts) if n==max(counts) and n>0])
                 result["round"] = dict(code=f'{r["code"]:04X}',
-                    extended_code=format_extended(f'{r["code"]:04X}',r['descriptor']),question=('Share your 4-character grid. Furthest reception wins.' if key=='dx_checkin' else r["prompt"] or QUESTIONS[r["question"]][0]),
+                    extended_code=format_extended(f'{r["code"]:04X}',r['descriptor']),question=('Transmit your station grid. Furthest reception wins.' if key=='dx_checkin' else r["prompt"] or QUESTIONS[r["question"]][0]),
                     choices=json.loads(r["choices"]),deadline=r["deadline"],revealed=revealed,entries=entries,
                     game_key=key,title=GAMES[key][0] if key in GAMES else "Intermission",voting=voting,
                     **({'qrp':{'leaders':list(qrp.values()),'checked_in':len(entries),'measured':len(qrp)}} if key=='qrp' else {}),

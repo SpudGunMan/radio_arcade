@@ -54,3 +54,7 @@ stack points. Check-ins without a known receiver location are unscored.
   is open. A submitted answer is not a delivery acknowledgment.
 - No suitable radio setup yet? Practice offline in the game library, or
   spectate on the show's website.
+
+### Station locator and reception records
+
+Set your Maidenhead station locator in Settings (Ragtime station settings for the plugin). Arcade Live sends the first four characters automatically with explicit check-ins and answers when the host supports locator-bearing submissions. Manual game codes assume a current host; following an older feed without distance-scoring support keeps the legacy answer format. DX requires a configured locator; QRP and other games can still be played without one. No locator is inferred from the computer's location. SNR records use receiver-reported packet metadata, not additional RF payload.

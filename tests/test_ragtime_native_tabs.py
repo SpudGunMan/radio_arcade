@@ -198,7 +198,7 @@ class NativeTabTests(unittest.TestCase):
         pump(self.a,self.b)
         assert tabs._live_player['grid']=='CN85'
         assert len(self.b.sent)==before
-        tabs.control('arcade:live','live-grid','FN31','change')
+        self.b.set_station(locator='FN31ab')
         pump(self.a,self.b)
         assert tabs._live_can_send()
         tabs.control('arcade:live','live-transmit',None,'')
@@ -211,7 +211,7 @@ class NativeTabTests(unittest.TestCase):
         self.ab.tabs.control('arcade:live','live-code','6ABC','done')
         pump(self.a,self.b)
         assert self.ab.tabs._live_player['game']=='dx_checkin'
-        self.ab.tabs.control('arcade:live','live-grid','CN85','done')
+        self.b.set_station(locator='CN85pm')
         pump(self.a,self.b)
         assert len(self.b.sent)==before
         self.ab.tabs.control('arcade:live','live-transmit',None,'')

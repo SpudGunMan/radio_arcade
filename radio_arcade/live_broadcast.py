@@ -313,7 +313,7 @@ class BroadcastCanvas(QWidget):
                     self.text(p,1233,y+8,f"{entry['km']:,.0f} km",20,MINT,True,align='right')
             else:
                 self.text(p,76,562,'Be the first station to check in',34,MINT,True)
-                self.wrapped(p,76,628,'Load the game code, enter your approximate four-character Maidenhead grid, then transmit your DX check-in.',1120,112,size=25,min_size=17,max_lines=3,color=INK,bold=False)
+                self.wrapped(p,76,628,'Load the game code and transmit your DX check-in. Set your station locator in Settings first.',1120,112,size=25,min_size=17,max_lines=3,color=INK,bold=False)
             self.fitted_text(p,76,826,f"{dx['checked_in']} CHECKED IN   ·   {dx['located']} SCORED   ·   SELF-REPORTED GRIDS",1170,size=18,min_size=13,color=MUTED)
         elif d.get('qrp'):
             qrp=d['qrp'];leaders=qrp.get('leaders',[])

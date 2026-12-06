@@ -74,6 +74,13 @@ def show_live_games(parent):
     from .live_player_panel import LivePlayerPanel
     from PySide6.QtWidgets import QScrollArea
     player=LivePlayerPanel(e,d)
+    def station_settings():
+        edit=getattr(parent,'_edit_settings',None)
+        if callable(edit):edit()
+        else:QMessageBox.information(d,'Station locator','Set your station locator in Settings, then return to Arcade Live.')
+        if parent.engine is not e:d.close()
+        else:player._ready()
+    player.open_settings.connect(station_settings)
     player_scroll=QScrollArea(d)
     player_scroll.setObjectName('arcade-player-scroll')
     player_scroll.setWidgetResizable(True)
@@ -111,14 +118,13 @@ def show_live_games(parent):
                 player.feed_blocked=True
                 player.status.setText('Round changed or closed · waiting for show')
                 player._ready();return
-        from .live_dx_profile import save_grid,remembered_grid
+        from .live_dx_profile import configured_grid
         def send():
             if answer in 'ABCD' and len(answer)==1:
-                grid=remembered_grid(e) if follow_show[0] and player.distance_capable and player.share_distance.isChecked() else None
+                grid=configured_grid(e) if player.distance_capable else None
                 if grid:e.submit_live_answer(code,answer,grid=grid)
                 else:e.submit_live_answer(code,answer)
             else:
-                if remember:save_grid(e,answer)
                 e.submit_live_checkin(code,answer)
             player.sent()
         action(send)

@@ -70,7 +70,7 @@ body:before{content:"";position:fixed;inset:0;pointer-events:none;background-ima
 <div class="records-summary" id="records-summary"></div>
 <div class="records-grid">
 <section class="record-card"><h3>🛰️ Longest distance</h3><p class="minor">Best reception using a self-reported locator.</p><div id="longest-distance"></div></section>
-<section class="record-card"><h3>📶 Lowest SNR</h3><p class="minor">Weakest measured decoded QRP reception.</p><div id="lowest-snr"></div></section>
+<section class="record-card"><h3>📶 Lowest SNR</h3><p class="minor">Weakest measured decoded Live submission, including votes.</p><div id="lowest-snr"></div></section>
 <section class="record-card"><h3>🎮 Most check-ins</h3><p class="minor">Distinct played rounds; votes and retries excluded.</p><div id="most-checkins"></div></section>
 <section class="record-card"><h3>🌐 Most SDRs</h3><p class="minor">Distinct identified receivers that heard a station.</p><div id="most-receivers"></div></section>
 </div><p class="footnote">Records use saved reception metadata. Missing locator or SNR measurements do not count as zero.</p>

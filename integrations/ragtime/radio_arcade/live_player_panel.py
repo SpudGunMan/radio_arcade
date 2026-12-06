@@ -6,14 +6,14 @@ labelled Transmit button invokes an RF operation from the hosting window.
 from __future__ import annotations
 from PySide6.QtCore import Signal,Qt
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QLineEdit,QLabel,
-    QPushButton,QGridLayout,QFrame,QCheckBox)
+    QPushButton,QGridLayout,QFrame)
 from .live_round_codes import split_code,code_hint
 from .live_extended import reconstruct
 from .live_geo_client import GeoMapWidget
-from .live_dx_profile import remembered_grid,save_grid
-from .live_dx import normalize_grid
+from .live_dx_profile import configured_grid
 
 class LivePlayerPanel(QFrame):
+    open_settings=Signal()
     transmit=Signal(str,str,bool)  # code, A-D OR 4-char grid, remember location
 
     def __init__(self,engine,parent=None):
@@ -72,17 +72,12 @@ class LivePlayerPanel(QFrame):
             self.buttons.append(button)
         self.grid_line=QWidget();grid_row=QHBoxLayout(self.grid_line)
         grid_row.setContentsMargins(0,0,0,0)
-        self.grid_entry=QLineEdit();self.grid_entry.setMaxLength(4)
-        self.grid_entry.setPlaceholderText('e.g. CN85')
-        self.grid_entry.textChanged.connect(self._ready)
-        grid_row.addWidget(QLabel('Your 4-char grid:'))
-        grid_row.addWidget(self.grid_entry)
-        self.remember=QCheckBox('Remember grid locally')
-        grid_row.addWidget(self.remember)
+        self.grid_label=QLabel('Station grid not set')
+        grid_row.addWidget(self.grid_label,1)
+        self.grid_settings=QPushButton('Open station settings')
+        self.grid_settings.clicked.connect(self.open_settings.emit)
+        grid_row.addWidget(self.grid_settings)
         root.addWidget(self.grid_line)
-        self.share_distance=QCheckBox("Share my 4-character grid for distance bonus")
-        self.share_distance.setVisible(False)
-        root.addWidget(self.share_distance)
         controls=QHBoxLayout();root.addLayout(controls)
         self.status=QLabel('Ready to choose · no RF sent')
         self.status.setWordWrap(True)
@@ -95,9 +90,8 @@ class LivePlayerPanel(QFrame):
         self._show_inputs(False)
 
     def _show_inputs(self,dx):
-        self.grid_line.setVisible(dx)
-        self.share_distance.setVisible(bool(self.code and not dx and self.distance_capable and self.game not in ("game_vote","band_vote")))
-        for i,button in enumerate(self.buttons):button.setVisible(bool(self.code) and not dx and (self.game!='qrp' or i==0))
+        self.grid_line.setVisible(dx or bool(self.code and configured_grid(self.engine) and self.distance_capable))
+        for i,button in enumerate(self.buttons):button.setVisible(bool(self.code) and not dx and self.game!='qrp')
         if self.map:self.map.setVisible(not dx and self.game=='geography')
         self._ready()
 
@@ -116,6 +110,7 @@ class LivePlayerPanel(QFrame):
             self._ready();return False
         self.distance_capable=False
         self.code=code;self.challenge=challenge;self.game=hint['game_key'];self.choice=None
+        self.distance_capable=True
         self.input.setText(code)
         self.heading.setText(hint['title']+'  ·  '+short)
         if self.game=='qrp':
@@ -145,20 +140,20 @@ class LivePlayerPanel(QFrame):
             button.setText(label+' · '+str(choices[i]) if i<len(choices) else label)
             button.setChecked(False)
         if self.game=='dx_checkin':
-            self.grid_entry.setText(remembered_grid(self.engine))
             self.send.setText('Transmit DX check-in')
+        elif self.game=='qrp':self.choice='A';self.send.setText('Transmit QRP check-in')
         else:self.send.setText('Transmit '+('vote' if hint['activity']=='vote' else 'answer'))
-        self.status.setText('Check your locator, then transmit' if self.game=='dx_checkin' else 'Choose an answer, then transmit')
+        self.status.setText('Transmit your configured station grid' if self.game=='dx_checkin' else 'Ready to transmit QRP check-in' if self.game=='qrp' else 'Choose an answer, then transmit')
         self._show_inputs(self.game=='dx_checkin')
         return True
 
     def apply_cue(self,cue):
         if not cue:return
-        self.distance_capable=bool(cue.get("distance_scoring") and self.game not in ("dx_checkin","game_vote","band_vote") and remembered_grid(self.engine))
-        self.share_distance.setVisible(self.distance_capable)
+        self.distance_capable=bool(cue.get("distance_scoring") or self.game=="qrp")
+        self.grid_line.setVisible(self.game=='dx_checkin' or bool(configured_grid(self.engine) and self.distance_capable))
         if cue.get('prompt'):self.prompt.setText(str(cue['prompt']))
         options=cue.get('options') or []
-        if options and self.game!='dx_checkin':
+        if options and self.game not in ('dx_checkin','qrp'):
             for i,button in enumerate(self.buttons):
                 button.setVisible(i<len(options))
                 if i<len(options):button.setText('ABCD'[i]+' · '+str(options[i]))
@@ -176,19 +171,19 @@ class LivePlayerPanel(QFrame):
 
     def _ready(self,*_):
         ok=bool(self.code and (self.choice in 'ABCD' if self.choice else False))
-        if self.game=='dx_checkin':
-            try:normalize_grid(self.grid_entry.text());ok=bool(self.code)
-            except ValueError:ok=False
+        grid=configured_grid(self.engine)
+        self.grid_label.setText('Station grid · '+grid if grid else 'Set your station locator in Settings to check in')
+        self.grid_settings.setVisible(self.game=='dx_checkin' and not grid)
+        if self.game=='dx_checkin':ok=bool(self.code and grid)
         self.send.setEnabled(ok and not self.feed_blocked and self.engine.tx_enabled and not self.engine.observer_mode)
 
     def _send(self):
         if not self.send.isEnabled() or not self.code:return
         choice=self.choice
         if self.game=='dx_checkin':
-            try:choice=normalize_grid(self.grid_entry.text())
-            except ValueError:return
+            choice=configured_grid(self.engine)
         if not choice:return
-        self.transmit.emit(self.code,choice,bool(self.game=='dx_checkin' and self.remember.isChecked()))
+        self.transmit.emit(self.code,choice,False)
 
     def sent(self,ok=True):
         if ok:self.status.setText('RF submission requested · no reception confirmation available')

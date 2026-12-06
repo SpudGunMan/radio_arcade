@@ -855,7 +855,7 @@ class SettingsDialog(QDialog):
         self.locator = QLineEdit(settings.locator)
         self.locator.setPlaceholderText("CN85 or CN85pm (optional)")
         self.locator.setMaxLength(8)
-        self.locator.setToolTip("DX check-ins send only the four-character square.")
+        self.locator.setToolTip("Arcade Live submissions use only the configured four-character square when supported by the host.")
         self.host = QLineEdit(settings.host)
         self.transport = QComboBox()
         self.transport.addItem("Broadcast · KISS", "broadcast")
