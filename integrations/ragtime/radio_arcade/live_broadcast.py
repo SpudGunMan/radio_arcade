@@ -301,7 +301,10 @@ class BroadcastCanvas(QWidget):
             self.box(p,40,30,64,64,'#153E3D',None,16)
             self.text(p,54,44,'RA',23,MINT,True)
         else:
+            p.save()
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             p.drawPixmap(QRectF(40,30,64,64),self.brand_icon,QRectF(self.brand_icon.rect()))
+            p.restore()
         self.text(p,124,31,'RADIO ARCADE',32,INK,True)
         self.pill(p,508,43,'DEMO' if self.demo else 'LIVE',accent=BG,fill=GOLD if self.demo else MINT,w=125,h=34,size=16)
         self.text(p,125,77,'THE ON-AIR GAME SHOW',13,MUTED,True)
