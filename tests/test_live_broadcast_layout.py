@@ -6,7 +6,7 @@ pytest.importorskip('PySide6')
 from PySide6.QtCore import Qt, QEvent
 from PySide6.QtGui import QFont, QFontMetrics, QImage, QKeyEvent
 from PySide6.QtWidgets import QApplication
-from radio_arcade.live_broadcast import BroadcastCanvas
+from radio_arcade.live_broadcast import BG, BroadcastCanvas
 
 
 def sample_state(*, voting, code, choices, counts=None, scores=None, notice=False):
@@ -98,7 +98,7 @@ def test_header_pills_fit_and_layout_preserves_aspect_ratio():
         assert not hasattr(board,'_last_draw_error')
         # 4:3/16:10 windows letterbox rather than stretch or overlap text.
         if abs(w/h-16/9)>.05:
-            assert frame.pixelColor(0,0).name()=='#07121f'
+            assert frame.pixelColor(0,0).name()==BG.lower()
     board.close()
 
 

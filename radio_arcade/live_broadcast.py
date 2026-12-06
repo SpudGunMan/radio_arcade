@@ -19,8 +19,8 @@ from .live_receivers import next_switch, read_status, sdr_grid
 from .live_geo_map import paint_geo_map
 from .live_sdr_minimap import paint_sdr_minimap
 
-BG="#07121F"; SURFACE="#102437"; PANEL="#152C42"; STROKE="#315066"
-INK="#EFF9FE"; MUTED="#92B1C7"; MINT="#46E7B6"; GOLD="#FFCB67"
+BG="#050509"; SURFACE="#141424"; PANEL="#1d1d32"; STROKE="#30304a"
+INK="#f5f7ff"; MUTED="#9292ae"; MINT="#46E7B6"; GOLD="#FFCB67"
 BLUE="#55B9FF"; PINK="#FF81AD"; PURPLE="#BDA5FF"
 ACCENTS=[MINT, BLUE, GOLD, PINK]
 

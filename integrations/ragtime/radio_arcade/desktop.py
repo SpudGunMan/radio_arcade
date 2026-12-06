@@ -2038,14 +2038,14 @@ class ArcadeWindow(QMainWindow):
     def _apply_style(self):
         self.setStyleSheet("""
             QWidget#root {
-                background: qradialgradient(cx:0.5, cy:0, radius: 1.2, fx:0.5, fy:0, stop:0 #141f32, stop:0.45 #0b111b, stop:1 #06090e);
-                color: #f1f5f9;
-                font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', system-ui, sans-serif;
+                background: qradialgradient(cx:0.5, cy:0, radius: 1.2, fx:0.5, fy:0, stop:0 #21163b, stop:0.45 #0d0d18, stop:1 #050509);
+                color: #f5f7ff;
+                font-family: 'Space Grotesk', 'Inter', 'Segoe UI', sans-serif;
                 font-size: 13px;
             }
             QFrame#topbarFrame {
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #131c2d, stop:1 #0c1421);
-                border: 1px solid rgba(100, 160, 240, 0.16);
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1d1d32, stop:1 #141424);
+                border: 1px solid rgba(146, 146, 174, 0.16);
                 border-radius: 14px;
             }
             QMenu#tableActionsMenu { background:#111d2a; color:#e2e8f0; border:1px solid #38536a; padding:5px; }
@@ -2058,8 +2058,8 @@ class ArcadeWindow(QMainWindow):
                 border-radius: 16px;
             }
             QFrame#card {
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #111a28, stop:1 #0b111c);
-                border: 1px solid rgba(100, 160, 240, 0.14);
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #141424, stop:1 #0d0d18);
+                border: 1px solid rgba(146, 146, 174, 0.14);
                 border-radius: 18px;
             }
             QLabel#brand {
@@ -2069,7 +2069,7 @@ class ArcadeWindow(QMainWindow):
                 letter-spacing: 1.5px;
             }
             QLabel#eyebrow {
-                color: #00f5c4;
+                color: #00f5ff;
                 font-size: 10px;
                 font-weight: 800;
                 letter-spacing: 1.8px;
@@ -2087,7 +2087,7 @@ class ArcadeWindow(QMainWindow):
                 letter-spacing: -0.5px;
             }
             QLabel#muted {
-                color: #8292a8;
+                color: #9292ae;
                 font-size: 12px;
             }
             QLabel#statusText {
@@ -2101,8 +2101,8 @@ class ArcadeWindow(QMainWindow):
             }
             QLabel#turnBadge {
                 background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0f2b26, stop:1 #081d1a);
-                color: #00f5c4;
-                border: 1px solid rgba(0, 245, 196, 0.35);
+                color: #00f5ff;
+                border: 1px solid rgba(0, 245, 255, 0.35);
                 border-radius: 10px;
                 padding: 5px 9px;
                 font-weight: 750;
@@ -2110,8 +2110,8 @@ class ArcadeWindow(QMainWindow):
             }
             QLabel#turnBadge[turn="mine"] {
                 background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #043d34, stop:1 #065548);
-                color: #00f5c4;
-                border: 1px solid #00f5c4;
+                color: #00f5ff;
+                border: 1px solid #00f5ff;
             }
             QLabel#turnBadge[turn="waiting"] {
                 background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #3d2305, stop:1 #4d2d07);
@@ -2129,7 +2129,7 @@ class ArcadeWindow(QMainWindow):
                 border: 1px solid #a855f7;
             }
             QLabel#players {
-                background: #090f18;
+                background: #0d0d18;
                 color: #cbd5e1;
                 border: 1px solid #1a283a;
                 border-radius: 12px;
@@ -2151,7 +2151,7 @@ class ArcadeWindow(QMainWindow):
             QPushButton {
                 background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1a2638, stop:1 #131c2a);
                 color: #e2e8f0;
-                border: 1px solid rgba(100, 160, 240, 0.2);
+                border: 1px solid rgba(146, 146, 174, 0.2);
                 border-radius: 9px;
                 padding: 8px 14px;
                 font-weight: 600;
@@ -2159,12 +2159,12 @@ class ArcadeWindow(QMainWindow):
             }
             QPushButton:hover {
                 background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #23334a, stop:1 #192537);
-                border-color: rgba(0, 245, 196, 0.45);
+                border-color: rgba(0, 245, 255, 0.45);
                 color: #ffffff;
             }
             QPushButton:pressed {
                 background: #0e1520;
-                border-color: #00f5c4;
+                border-color: #00f5ff;
             }
             QPushButton#forfeitGame {
                 color: #fca5a5;
@@ -2199,51 +2199,51 @@ class ArcadeWindow(QMainWindow):
                 color: #02201d;
                 font-weight: 800;
                 font-size: 13px;
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #00f5c4, stop:1 #06d6a0);
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #00f5ff, stop:1 #a9dfff);
                 border: none;
                 border-radius: 10px;
                 padding: 9px 18px;
             }
             QPushButton#primaryButton:disabled { background:#1d2b39; color:#8b9db0; border:1px solid #34495e; }
             QPushButton#primaryButton:hover:enabled {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #38ffd9, stop:1 #22e6b2);
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #75fbff, stop:1 #c5eaff);
                 color: #011412;
             }
             QPushButton#primaryButton:pressed:enabled {
-                background: #00d9ae;
+                background: #54cadc;
             }
             QLineEdit, QComboBox, QSpinBox {
-                background: #090f18;
-                color: #f1f5f9;
-                border: 1px solid #1f2f44;
+                background: #0d0d18;
+                color: #f5f7ff;
+                border: 1px solid #30304a;
                 border-radius: 8px;
                 padding: 8px 10px;
-                selection-background-color: #00f5c4;
+                selection-background-color: #00f5ff;
                 selection-color: #02201d;
                 font-size: 12px;
             }
             QLineEdit:hover, QComboBox:hover, QSpinBox:hover {
-                border-color: rgba(100, 160, 240, 0.35);
+                border-color: rgba(146, 146, 174, 0.35);
             }
             QLineEdit:focus, QComboBox:focus, QSpinBox:focus {
-                border: 1px solid #00f5c4;
+                border: 1px solid #00f5ff;
                 background: #0c1420;
             }
             QComboBox QAbstractItemView {
                 background: #0f1724;
-                color: #f1f5f9;
+                color: #f5f7ff;
                 border: 1px solid #23344a;
                 border-radius: 8px;
                 padding: 4px;
                 selection-background-color: #173248;
-                selection-color: #00f5c4;
+                selection-color: #00f5ff;
             }
             QListWidget { background:transparent; border:0; outline:0; }
             QScrollArea#toolsScroll, QWidget#toolsViewport, QScrollArea#boardScroll, QWidget#boardViewport,
             QWidget#toolsContent, QWidget#boardHost { background:transparent; border:0; }
             QWidget#scorchedHost, QWidget#scorchedMapColumn,
             QWidget#scorchedViewport, QWidget#scorchedControlsViewport,
-            QScrollArea#battlefieldScroll, QScrollArea#scorchedControlsScroll { background:#090f18; border:0; }
+            QScrollArea#battlefieldScroll, QScrollArea#scorchedControlsScroll { background:#0d0d18; border:0; }
             QWidget#scorchedControls { background:#0c1522; border:1px solid rgba(100,160,240,0.14); border-radius:14px; }
             QSlider#scorchedAngle::groove:horizontal, QSlider#scorchedPower::groove:horizontal {
                 height: 6px;
@@ -2252,19 +2252,19 @@ class ArcadeWindow(QMainWindow):
                 border-radius: 3px;
             }
             QSlider#scorchedAngle::sub-page:horizontal, QSlider#scorchedPower::sub-page:horizontal {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0284c7, stop:1 #00f5c4);
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0284c7, stop:1 #00f5ff);
                 border-radius: 3px;
             }
             QSlider#scorchedAngle::handle:horizontal, QSlider#scorchedPower::handle:horizontal {
                 background: #ffffff;
-                border: 2px solid #00f5c4;
+                border: 2px solid #00f5ff;
                 width: 14px;
                 margin-top: -5px;
                 margin-bottom: -5px;
                 border-radius: 7px;
             }
             QSlider#scorchedAngle::handle:horizontal:hover, QSlider#scorchedPower::handle:horizontal:hover {
-                background: #00f5c4;
+                background: #00f5ff;
                 border: 2px solid #ffffff;
             }
             QPushButton#scorchedFire {
@@ -2303,9 +2303,9 @@ class ArcadeWindow(QMainWindow):
             QListWidget::item:hover { background:#141f2e; }
             QListWidget#sessionList::item { padding:0; margin:4px 0; border-radius:11px; border:1px solid transparent; background:rgba(255,255,255,0.02); }
             QListWidget#sessionList::item:hover { background:rgba(255,255,255,0.045); border:1px solid rgba(100,160,240,0.2); }
-            QListWidget#sessionList::item:selected { background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #142a38,stop:1 #0f202c); border:1px solid rgba(0,245,196,0.38); border-left:3px solid #00f5c4; }
+            QListWidget#sessionList::item:selected { background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #142a38,stop:1 #0f202c); border:1px solid rgba(0,245,196,0.38); border-left:3px solid #00f5ff; }
             QWidget#sessionCardWidget { background:transparent; }
-            QLabel#sessionGlyphIcon { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #18283a,stop:1 #111d2c); border:1px solid rgba(0,245,196,0.25); border-radius:9px; color:#00f5c4; font-size:16px; font-weight:bold; }
+            QLabel#sessionGlyphIcon { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #18283a,stop:1 #111d2c); border:1px solid rgba(0,245,196,0.25); border-radius:9px; color:#00f5ff; font-size:16px; font-weight:bold; }
             QLabel#sessionGameTitle { color:#ffffff; font-size:13px; font-weight:750; }
             QLabel#sessionPlayersLine { color:#94a3b8; font-size:11px; }
             QLabel#sessionActivityLine { color:#64748b; font-size:10px; }
@@ -2317,31 +2317,31 @@ class ArcadeWindow(QMainWindow):
             QListWidget#chatList::item { padding:4px; margin:2px 0; background:transparent; border:none; color:transparent; }
             QTabWidget#compactTabs::pane { border:0; }
             QTabWidget#compactTabs QTabBar::tab { background:#141e2c; color:#94a3b8; padding:9px 14px; min-height:22px; border:1px solid #23344a; border-radius:8px; margin:2px; font-weight:600; }
-            QTabWidget#compactTabs QTabBar::tab:selected { background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #043d34,stop:1 #065548); color:#00f5c4; border-color:#00f5c4; font-weight:800; }
+            QTabWidget#compactTabs QTabBar::tab:selected { background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #043d34,stop:1 #065548); color:#00f5ff; border-color:#00f5ff; font-weight:800; }
             QSplitter::handle:horizontal { width:5px; background:transparent; }
             QSplitter::handle:horizontal:hover { background:rgba(0,245,196,0.5); border-radius:2px; }
             QScrollBar:vertical { background:transparent; width:7px; margin:2px; }
             QScrollBar::handle:vertical { background:#1e2c3e; border-radius:3px; min-height:25px; }
-            QScrollBar::handle:vertical:hover { background:#00f5c4; }
+            QScrollBar::handle:vertical:hover { background:#00f5ff; }
             QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical { height:0; }
             QScrollBar:horizontal { background:transparent; height:7px; margin:2px; }
             QScrollBar::handle:horizontal { background:#1e2c3e; border-radius:3px; min-width:25px; }
-            QScrollBar::handle:horizontal:hover { background:#00f5c4; }
+            QScrollBar::handle:horizontal:hover { background:#00f5ff; }
             QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal { height:0; }
             QDialog#arcadeInfoDialog, QScrollArea#arcadeInfoScroll, QWidget#arcadeInfoViewport, QWidget#arcadeInfoHost, QWidget#gameLibrary { background:#101926; color:#e2e8f0; border:0; }
             QFrame#libraryCard { background:#172638; border:1px solid #315064; border-radius:10px; }
             QWidget#gameLibrary QLabel, QWidget#arcadeInfoHost QLabel { background:transparent; color:#e4edf5; }
             QWidget#gameLibrary QLabel#muted, QWidget#arcadeInfoHost QLabel#muted { color:#a9bacd; }
             QDialog { background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #121c2d,stop:1 #0a111c); }
-            QDialog#settingsDialog { background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #121c2d,stop:1 #0a111c); color:#f1f5f9; border:1px solid rgba(100,160,240,0.2); border-radius:18px; }
+            QDialog#settingsDialog { background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #121c2d,stop:1 #0a111c); color:#f5f7ff; border:1px solid rgba(100,160,240,0.2); border-radius:18px; }
             QDialog#settingsDialog QScrollArea#settingsFormScroll,
             QDialog#settingsDialog QWidget#settingsFormHost,
             QDialog#settingsDialog QScrollArea#settingsFormScroll QWidget#qt_scrollarea_viewport { background:transparent; border:0; }
             QDialog#settingsDialog QLabel { background:transparent; color:#e2e8f0; }
             QDialog#settingsDialog QLabel#muted { color:#94a3b8; }
             QDialog#settingsDialog QLineEdit, QDialog#settingsDialog QComboBox,
-            QDialog#settingsDialog QSpinBox { min-height:34px; background:#090f18; color:#f1f5f9; border:1px solid #1f2f44; border-radius:7px; padding:6px 9px; selection-background-color:#00f5c4; selection-color:#02201d; }
-            QDialog#settingsDialog QComboBox QAbstractItemView { background:#0f1724; color:#f1f5f9; selection-background-color:#173248; selection-color:#00f5c4; }
+            QDialog#settingsDialog QSpinBox { min-height:34px; background:#0d0d18; color:#f5f7ff; border:1px solid #30304a; border-radius:7px; padding:6px 9px; selection-background-color:#00f5ff; selection-color:#02201d; }
+            QDialog#settingsDialog QComboBox QAbstractItemView { background:#0f1724; color:#f5f7ff; selection-background-color:#173248; selection-color:#00f5ff; }
             QDialog#settingsDialog QCheckBox { color:#d7e0ec; spacing:8px; }
             QDialog#settingsDialog QCheckBox::indicator { width:18px; height:18px; }
             QLabel#dialogTitle { font-size:23px; font-weight:800; color:#ffffff; letter-spacing:-0.3px; }

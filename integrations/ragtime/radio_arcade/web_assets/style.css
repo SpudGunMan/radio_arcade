@@ -1,22 +1,22 @@
 :root {
   color-scheme: dark;
-  --bg: #070b12;
-  --panel: rgba(16, 24, 38, .88);
-  --panel-raised: #131d2e;
-  --surface: #0a111c;
-  --surface-hover: #152336;
-  --line: rgba(100, 160, 240, .12);
-  --line-bright: rgba(0, 245, 196, .32);
-  --text: #f1f5f9;
-  --muted: #94a3b8;
+  --bg: #050509;
+  --panel: #141424;
+  --panel-raised: #1d1d32;
+  --surface: #0d0d18;
+  --surface-hover: #1d1d32;
+  --line: #30304a;
+  --line-bright: rgba(0, 245, 255, .32);
+  --text: #f5f7ff;
+  --muted: #9292ae;
   --quiet: #64748b;
-  --mint: #00f5c4;
+  --mint: #39ff88;
   --mint-deep: #059669;
-  --violet: #a855f7;
-  --amber: #fbbf24;
+  --violet: #7928ff;
+  --amber: #ffe600;
   --red: #f87171;
-  --radius: 18px;
-  font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', system-ui, sans-serif;
+  --radius: 12px;
+  font-family: -apple-system, BlinkMacSystemFont, 'Space Grotesk', 'Inter', 'Segoe UI', system-ui, sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   font-feature-settings: 'ss01' on;
@@ -27,20 +27,20 @@
 body {
   margin: 0; min-height: 100vh; color: var(--text);
   background:
-    radial-gradient(ellipse at 50% -20%, rgba(66, 91, 132, .2), transparent 58%),
-    radial-gradient(ellipse at 95% 86%, rgba(87, 66, 122, .1), transparent 36%),
+    radial-gradient(ellipse at 50% -20%, rgba(121, 40, 255, .17), transparent 58%),
+    radial-gradient(ellipse at 95% 86%, rgba(255, 0, 212, .08), transparent 36%),
     var(--bg);
 }
 button, input, select { font: inherit; }
 button { color: inherit; }
-button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #a993f5; outline-offset: 2px; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #00f5ff; outline-offset: 2px; }
 .app-frame { min-height: 100vh; display: flex; flex-direction: column; }
 .mobile-nav { display: none; }
 .optional { color: var(--quiet); font-weight: 400; }
 .topbar {
   height: 68px; padding: 0 clamp(18px, 3vw, 44px); display: flex; align-items: center;
   gap: 27px; border-bottom: 1px solid rgba(190, 208, 240, .09);
-  background: rgba(9, 14, 22, .79); backdrop-filter: blur(22px); position: sticky; top: 0; z-index: 5;
+  background: rgba(13, 13, 24, .90); backdrop-filter: blur(22px); position: sticky; top: 0; z-index: 5;
 }
 .brand { display: inline-flex; align-items: center; gap: 11px; color: #e9e3ff; text-decoration: none; font: 700 15px 'Space Grotesk', sans-serif; letter-spacing: .115em; white-space: nowrap; }
 .brand b { color: #fff; font-weight: 700; }
@@ -58,7 +58,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .icon-button { width: 34px; height: 34px; border-radius: 11px; border: 1px solid var(--line); background: rgba(255,255,255,.035); color: #aebbd0; cursor: pointer; font-size: 17px; transition: .18s ease; }
 .icon-button:hover { color: #fff; background: rgba(255,255,255,.09); border-color: var(--line-bright); }
 .workspace { flex: 1; min-height: calc(100vh - 68px); padding: 22px clamp(14px, 2.1vw, 32px) 24px; display: grid; grid-template-columns: minmax(230px, 265px) minmax(480px, 1fr) minmax(250px, 302px); gap: 15px; max-width: 1920px; width: 100%; margin: 0 auto; }
-.panel { background: linear-gradient(158deg, rgba(18, 26, 39, .94), rgba(13, 20, 31, .94)); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 14px 42px rgba(0,0,0,.14), inset 0 1px 0 rgba(255,255,255,.025); min-width: 0; }
+.panel { background: linear-gradient(158deg, var(--panel), var(--surface)); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 14px 42px rgba(0,0,0,.14), inset 0 1px 0 rgba(255,255,255,.025); min-width: 0; }
 .lobby-panel, .station-panel { min-height: min(800px, calc(100vh - 116px)); display: flex; flex-direction: column; overflow: hidden; }
 .lobby-panel { padding: 20px 16px 15px; overflow-y: auto; }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 2px; }
@@ -104,7 +104,7 @@ select.field, .settings-card select { appearance: none; background-image: linear
 #peer-input { margin-top: 9px; }
 .button { min-height: 37px; padding: 0 13px; border-radius: 8px; background: rgba(255,255,255,.035); border: 1px solid rgba(184,202,235,.14); color: #dce4ef; cursor: pointer; font-size: 11px; font-weight: 600; transition: .17s ease; }
 .button:hover:not(:disabled) { background: rgba(255,255,255,.085); border-color: rgba(184,202,235,.25); }
-.button.primary { border-color: rgba(157, 222, 194, .35); color: #08150f; background: linear-gradient(110deg, #a1e7c9, #80d4b2); box-shadow: 0 5px 18px rgba(88, 189, 147, .12); }
+.button.primary { border-color: rgba(157, 222, 194, .35); color: #08150f; background: linear-gradient(110deg, #00f5ff, #a9dfff); box-shadow: 0 5px 18px rgba(88, 189, 147, .12); }
 .tx-toggle { min-height: 34px; white-space: nowrap; color: #08150f; border-color: rgba(157, 222, 194, .35); background: linear-gradient(110deg, #a1e7c9, #80d4b2); }
 .tx-toggle.tx-off { color: #f3bf7a; border-color: rgba(243,191,122,.35); background: rgba(243,191,122,.08); }
 .tx-activity { max-width: min(38vw, 470px); color: #aebbd0; font: 600 10px 'Space Grotesk', sans-serif; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -121,7 +121,7 @@ select.field, .settings-card select { appearance: none; background-image: linear
 .session-actions .button:last-child { color: #f3bf7a; border-color: rgba(243,191,122,.25); }
 .action-input { min-height: 34px; border: 1px solid rgba(184,202,235,.13); border-radius: 8px; background: rgba(6,12,20,.62); color: #e7edf6; padding: 0 10px; font-size: 11px; width: 100%; }
 .action-row { display: flex; gap: 6px; }
-.arena-panel { padding: 23px clamp(18px, 2vw, 30px) 15px; display: flex; flex-direction: column; min-height: min(800px, calc(100vh - 116px)); overflow: hidden; position: relative; background: radial-gradient(ellipse at 50% 20%, rgba(66, 78, 117, .105), transparent 55%), linear-gradient(160deg, rgba(17, 24, 37, .98), rgba(11, 17, 27, .98)); }
+.arena-panel { padding: 23px clamp(18px, 2vw, 30px) 15px; display: flex; flex-direction: column; min-height: min(800px, calc(100vh - 116px)); overflow: hidden; position: relative; background: radial-gradient(ellipse at 50% 20%, rgba(66, 78, 117, .105), transparent 55%), linear-gradient(160deg, var(--panel), var(--surface)); }
 .arena-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 15px; min-height: 65px; }
 .arena-head .eyebrow { margin-bottom: 8px; }
 .arena-head h1 { font: 600 clamp(24px, 2.3vw, 32px)/1.13 'Space Grotesk', sans-serif; letter-spacing: -.055em; margin-bottom: 5px; color: #f1f2fa; }
