@@ -32,7 +32,7 @@ FRAGMENT_MAGIC = b"\x00\xf1\x01"
 _FRAGMENT = struct.Struct("!3s8sBBH")
 MAX_FRAME = 240
 MAX_PENDING = 64
-ASSEMBLY_TTL = 180.0
+ASSEMBLY_TTL = 600.0
 
 
 def fragment(frame: bytes, room: int) -> list[bytes]:
@@ -96,6 +96,8 @@ class Reassembler:
         if prior is not None and prior != piece:
             del self.pending[key]
             return None
+        if prior is None:
+            row["time"] = now
         row["pieces"][index] = piece
         if sum(len(value) for value in row["pieces"].values()) > total:
             del self.pending[key]
@@ -197,6 +199,9 @@ class RagtimeTransport:
         with self._lock:
             return (not self._waiting and self._active is None
                     and self._pending_cq is None and not self._stopped)
+
+    def retry_min_delay(self) -> float:
+        return 30.0
 
     def app_retries_ready(self):
         """Do not spend reliable-game retry attempts while Ragtime owns a send.

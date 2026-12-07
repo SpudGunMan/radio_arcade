@@ -33,6 +33,7 @@ class ConnectedConnection:
         self.closed = threading.Event()
         self.connected = threading.Event()
         self.peer: str | None = None
+        self._tx_buffer_bytes = 0
         self._responses: queue.Queue[str] = queue.Queue()
         self._command_lock = threading.Lock()
         self._send_lock = threading.Lock()
@@ -83,6 +84,13 @@ class ConnectedConnection:
             return self.peer
         return None
 
+    def app_retries_ready(self) -> bool:
+        """Avoid piling duplicate app retries onto a busy Data2G ARQ buffer."""
+        return self.connected.is_set() and self._tx_buffer_bytes == 0
+
+    def retry_min_delay(self) -> float:
+        return 10.0
+
     def _read_commands(self) -> None:
         buf = bytearray()
         try:
@@ -100,17 +108,26 @@ class ConnectedConnection:
                         fields = line.split()
                         if len(fields) >= 3:
                             self.peer = (fields[2] if fields[1].upper() == self.callsign else fields[1]).upper()
+                        self._tx_buffer_bytes = 0
                         self.connected.set()
                         self.on_status("connected", self.peer)
                     elif line.startswith("DISCONNECTED"):
                         peer = self.peer
                         self.connected.clear()
                         self.peer = None
+                        self._tx_buffer_bytes = 0
                         with self._receive_lock:
                             self._receive_buffer.clear()
                             self._expected = None
                         self.on_status("disconnected", peer)
-                    elif line.startswith("REGISTERED ") or line.startswith("IAMALIVE") or line.startswith("BUFFER "):
+                    elif line.startswith("BUFFER "):
+                        parts = line.split()
+                        if len(parts) >= 2:
+                            try:
+                                self._tx_buffer_bytes = max(0, int(parts[1]))
+                            except ValueError:
+                                pass
+                    elif line.startswith("REGISTERED ") or line.startswith("IAMALIVE"):
                         continue
                     # Other status lines (PTT, BUSY, MODE) do not affect game transport.
         except OSError:

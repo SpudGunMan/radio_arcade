@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import random
 import sqlite3
 import threading
 import time
@@ -298,10 +299,18 @@ class SessionStore:
             group["player"] = callsign
         return [games[game_id] for game_id in sorted(games)]
 
-    def has_arcade_outgoing(self) -> bool:
+    def has_arcade_outgoing(self, session: str | None = None, target: str | None = None) -> bool:
         """Read-only; checking gossip eligibility must not consume retries."""
+        clauses = [f"attempts < {self._retry_limit_sql()}"]
+        params: list[Any] = []
+        if session is not None:
+            clauses.append("session=?")
+            params.append(session)
+        if target is not None:
+            clauses.append("target=?")
+            params.append(target.upper())
         with self._lock:
-            return self.db.execute(f"SELECT EXISTS(SELECT 1 FROM outbox WHERE attempts < {self._retry_limit_sql()})").fetchone()[0] != 0
+            return self.db.execute(f"SELECT EXISTS(SELECT 1 FROM outbox WHERE {' AND '.join(clauses)})", params).fetchone()[0] != 0
 
     def load_arcade_gossip_rotation(self) -> tuple[int, int, dict[str, int]]:
         """Resume round-robin offsets after an app restart."""
@@ -570,10 +579,11 @@ class SessionStore:
             row = self.db.execute("SELECT data FROM private_game_data WHERE session=?", (session,)).fetchone()
         return json.loads(row["data"]) if row else {}
 
-    def save_outgoing(self, session: str, target: str, kind: int, sequence: int, frame: bytes) -> None:
+    def save_outgoing(self, session: str, target: str, kind: int, sequence: int, frame: bytes,
+                      *, initial_delay: float = 3.0) -> None:
         with self._lock, self.db:
             self.db.execute("INSERT OR REPLACE INTO outbox VALUES(?,?,?,?,?,?,?,?)",
-                            (session, target, kind, sequence, frame, 1, time.time() + 3.0, ""))
+                            (session, target, kind, sequence, frame, 1, time.time() + max(1.0, initial_delay), ""))
 
     @staticmethod
     def _retry_limit_sql() -> str:
@@ -591,12 +601,29 @@ class SessionStore:
                                        (now, target.upper())).fetchall()
             for row in rows:
                 attempts = row["attempts"] + 1
-                delay = min(300, 2 ** min(attempts, 8))
+                delay = min(300, 2 ** min(attempts, 8)) * random.uniform(0.85, 1.15)
                 self.db.execute("UPDATE outbox SET attempts=?,next_at=? WHERE session=? AND target=? AND kind=? AND sequence=?",
                                 (attempts, now + delay, row["session"], row["target"], row["kind"], row["sequence"]))
         return [{"session": row["session"], "target": row["target"], "kind": row["kind"],
                  "sequence": row["sequence"], "frame": bytes(row["frame"]), "attempts": row["attempts"] + 1}
                 for row in rows]
+
+    def defer_outgoing_failure(self, session: str, target: str, kind: int, sequence: int,
+                               delay: float = 5.0) -> None:
+        """Undo a failed local send attempt so socket/queue errors don't burn retry budget."""
+        with self._lock, self.db:
+            self.db.execute(
+                "UPDATE outbox SET attempts=MAX(1, attempts-1), next_at=? WHERE session=? AND target=? AND kind=? AND sequence=?",
+                (time.time() + max(0.5, delay), session, target, kind, sequence))
+
+    def enforce_retry_floor(self, session: str, target: str, kind: int, sequence: int,
+                            attempts: int, min_delay: float) -> None:
+        """Ensure slow-mode retries respect both exponential backoff and transport TX time."""
+        delay = max(min_delay, min(300.0, 2 ** min(attempts, 8))) * random.uniform(0.85, 1.15)
+        with self._lock, self.db:
+            self.db.execute(
+                "UPDATE outbox SET next_at=MAX(next_at, ?) WHERE session=? AND target=? AND kind=? AND sequence=?",
+                (time.time() + delay, session, target, kind, sequence))
 
     def failed_outgoing(self, session=None) -> list[dict[str, Any]]:
         with self._lock:

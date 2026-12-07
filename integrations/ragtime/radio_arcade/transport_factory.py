@@ -171,6 +171,14 @@ class BroadcastConnection(KissConnection):
                 pass
         return frames
 
+    def retry_min_delay(self) -> float:
+        """Pace retries to at least the estimated round-trip burst time of the active mode."""
+        info = self.gear_modes.get(self.modem_mode) if hasattr(self, "gear_modes") else None
+        if not info or not info.get("bps"):
+            return 0.0
+        tx_s = (40 * 8) / float(info["bps"])
+        return max(3.0, min(60.0, tx_s * 2.5 + 3.0))
+
     def send(self, payload: bytes) -> None:
         if self.broadcast_framing == "ragtime":
             frames = self._compat.tx(payload)
